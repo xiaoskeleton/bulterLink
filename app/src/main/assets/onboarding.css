@@ -98,3 +98,18 @@ label.setup-switch { cursor: pointer; }
   .setup-heading { margin-bottom: 19px; }
   .household-setup button.setup-submit { justify-self: stretch; }
 }
+
+body.household-network-paused #standby,body.household-network-paused #subtitle{display:none!important}
+.household-network-dialog{
+ width:min(500px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;margin:auto;
+ padding:clamp(18px,4vw,32px);border:1px solid var(--border);border-radius:22px;
+ background:var(--panel,#142838);color:var(--text,#edf4f5);box-shadow:0 24px 75px #00101965
+}
+.household-network-dialog::backdrop{background:#08121be0}
+.household-network-dialog h2{margin:0 0 10px;font-size:clamp(20px,4vw,26px)}
+.household-network-dialog p{margin:8px 0;color:var(--muted,#9fafbd);line-height:1.55}
+.household-network-dialog dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:9px 16px;margin:18px 0}
+.household-network-dialog dt{color:var(--muted,#9fafbd)}
+.household-network-dialog dd{margin:0;overflow-wrap:anywhere}
+.household-network-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.household-network-dialog [role=alert]:empty{display:none}
