@@ -1,3 +1,4 @@
+import {localPreviewUrl} from './live-preview.mjs';
 import {screenMask} from './screen-mask.mjs';
 import {spawn} from 'node:child_process';import {randomUUID} from 'node:crypto';import fs from 'node:fs';import path from 'node:path';import {ffmpeg} from './video-tools.mjs';import {digest} from './crypto.mjs';import {Media} from './media.mjs';
 import {visualScore} from './visual-gate.mjs';
@@ -9,7 +10,7 @@ export class Inputs{
  source(id){return this.sources().find(s=>s.id===id)}
  ownerId(id){const source=this.source(id),preferred=source?.processorNode;
   const loopback=[source?.videoUrl,source?.audioUrl].filter(Boolean).some(url=>/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::|\/|$)/i.test(url));if(loopback&&preferred)return preferred;if(preferred&&(preferred===this.n.id||this.n.mesh.live().some(p=>p.id===preferred)))return preferred;const ids=[this.n.id,...this.n.mesh.live().map(p=>p.id)].filter(Boolean).sort();return ids[javaHash(id)%ids.length]}
- status(){return this.sources().map(s=>{const owner=this.ownerId(s.id),feed=this.feeds.get(s.id),peer=this.n.mesh.live().find(p=>p.id===owner),remote=(peer?.resources?.external_inputs||[]).find(x=>x.id===s.id);return{id:s.id,name:s.name||s.id,room:s.room||'',external:true,assigned_node_id:owner,owner_node_id:owner,online:s.enabled!==false&&(owner===this.n.id?!!feed?.networkOnline():!!remote?.online),camera:!!s.videoUrl,audio_input:!!s.audioUrl,enabled:s.enabled!==false,recording:owner===this.n.id?!!feed?.recording:!!remote?.recording,error:feed?.outageError||remote?.error||''}})}
+ status(){return this.sources().map(s=>{const owner=this.ownerId(s.id),feed=this.feeds.get(s.id),peer=this.n.mesh.live().find(p=>p.id===owner),remote=(peer?.resources?.external_inputs||[]).find(x=>x.id===s.id);return{id:s.id,name:s.name||s.id,room:s.room||'',external:true,assigned_node_id:owner,owner_node_id:owner,online:s.enabled!==false&&(owner===this.n.id?!!feed?.networkOnline():!!remote?.online),camera:!!s.videoUrl,live_video:owner===this.n.id&&!!localPreviewUrl(s),audio_input:!!s.audioUrl,enabled:s.enabled!==false,recording:owner===this.n.id?!!feed?.recording:!!remote?.recording,error:feed?.outageError||remote?.error||''}})}
  async tick(){
   if(!this.n.running||this.reconciling)return;
   const pending=this.reconcile();

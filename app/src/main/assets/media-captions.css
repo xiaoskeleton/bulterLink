@@ -5,7 +5,7 @@
 .media-caption-line span{overflow-wrap:anywhere}
 #subtitle .subtitle-line+.subtitle-line{margin-top:4px;padding-top:4px;border-top:1px solid var(--border)}
 .terminal-card .terminal-feed{grid-column:1;grid-row:2;min-width:0}
-.terminal-card .terminal-media img{position:absolute;inset:0;border-radius:0;object-fit:cover;opacity:1;filter:none}
+.terminal-card .terminal-media :is(img,.external-live-video){position:absolute;inset:0;border-radius:0;object-fit:cover;opacity:1;filter:none}
 .terminal-card .terminal-media .frame-stamp,.dashboard-preview-viewport .frame-stamp,.dashboard-preview-expanded .frame-stamp{background:none;text-shadow:0 1px 3px #000,0 0 5px #000}
 .dashboard-camera-card[data-preview=true] .dashboard-preview-eye{background:var(--surface);color:var(--ink)}
 .dashboard-preview-feed{position:absolute;inset:0;z-index:1;display:flex;flex-direction:column;border-radius:inherit;overflow:hidden}

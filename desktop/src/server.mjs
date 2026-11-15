@@ -5,6 +5,7 @@ import{MeshCrypto}from'./crypto.mjs';
 import{renameSync}from'node:fs';
 import http from 'node:http';
 import {attachUiChannel} from './ui-channel.mjs';
+import {localPreviewUrl,streamLocalPreview} from './live-preview.mjs';
 import {once} from 'node:events';
 import path from 'node:path';
 import os from 'node:os';
@@ -65,6 +66,12 @@ export async function createServers(node,{uiPort=18900,meshPort=node.meshPort,ui
  }
  if(req.method==='GET'&&url.pathname==='/'){res.setHeader('Set-Cookie','xiaoyun_ui='+session+'; HttpOnly; SameSite=Strict; Path=/');let html=readFileSync(path.join(assets,'index.html'),'utf8');html=html.replace('<meta charset="UTF-8">','<meta charset="UTF-8"><meta name="desktop-csrf" content="'+csrf+'"><meta name="desktop-ui-version" content="'+uiVersion()+'">').replace('<script src="agent.js">','<script src="desktop-bridge.js"></script><script src="agent.js">');html+='\n<link rel="stylesheet" href="desktop.css"><script src="desktop-capture.js"></script><script src="desktop-ui.js"></script>';res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});res.end(html);return}
  if(url.pathname.startsWith('/ui/')){if(!cookie)throw Error('管理台会话已失效，请刷新页面');if(req.method==='POST'&&(req.headers['x-home-csrf']!==csrf||req.headers.origin&&!['http://127.0.0.1:'+uiPort,'http://localhost:'+uiPort].includes(req.headers.origin)))throw Error('管理台请求来源无效');
+ if(url.pathname==='/ui/input-video'&&req.method==='GET'){
+  const id=url.searchParams.get('device'),sourceUrl=localPreviewUrl(node.inputs.source(id));
+  if(!node.running||!sourceUrl||node.inputs.ownerId(id)!==node.id)throw Error('此节点当前未接入该视频来源');
+  streamLocalPreview(node,res,sourceUrl);
+  return;
+ }
  if(url.pathname==='/ui/live-video'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'multipart/x-mixed-replace; boundary=frame','Cache-Control':'no-store','Connection':'keep-alive'});res.flushHeaders();const send=jpeg=>{if(res.destroyed||res.writableLength>1500000)return;res.write('--frame\r\nContent-Type: image/jpeg\r\nContent-Length: '+jpeg.length+'\r\n\r\n');res.write(jpeg);res.write('\r\n')};try{send(Buffer.from(node.media.preview().jpeg,'base64'))}catch{}node.events.on('video-frame',send);res.once('close',()=>node.events.off('video-frame',send));return}
  if(url.pathname==='/ui/events'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive'});res.write('event: connected\ndata: {}\n\n');res.write('data: '+JSON.stringify({type:'ui_version',version:uiVersion()})+'\n\n');const onEvent=event=>res.write('data: '+JSON.stringify(event)+'\n\n'),keep=setInterval(()=>res.write('data: '+JSON.stringify({type:'ui_version',version:uiVersion()})+'\n\n'),15000);node.uiClients++;node.events.on('event',onEvent);req.on('close',()=>{clearInterval(keep);node.events.off('event',onEvent);node.uiClients--});return}
  if(url.pathname==='/ui/command'&&req.method==='POST'){const b=JSON.parse((await readBody(req)).toString());const started=performance.now(),result=await node.command(b.operation,b.data||{});res.setHeader('Server-Timing','app;dur='+(performance.now()-started).toFixed(2));json(res,result);return}

@@ -2,6 +2,7 @@ let terminalRoom='全屋';
 function terminalConsoleArt(){return '<svg viewBox="0 0 140 140" class="product-vector" aria-hidden="true"><defs><linearGradient id="console-edge" x2="1" y2="1"><stop stop-color="#9eb8c5"/><stop offset="1" stop-color="#293d49"/></linearGradient></defs><rect x="8" y="29" width="124" height="76" rx="10" fill="url(#console-edge)"/><rect x="12" y="33" width="116" height="68" rx="7" fill="#0e2431"/><circle cx="16" cy="67" r="1.5" fill="#799aaa"/><rect x="49" y="53" width="8" height="21" rx="4" fill="#9fcdbd"/><rect x="82" y="53" width="8" height="21" rx="4" fill="#9fcdbd"/><path d="M57 112h27" stroke="#88a1ab" stroke-width="5" stroke-linecap="round"/></svg>'}
 function terminalCaptureState(s,t){
  const r=t.resources||{};
+ if(t.external)return {audio:r.enabled!==false&&!!r.audio_input,video:r.enabled!==false&&!!(r.preview||r.camera)};
  return {audio:r.microphone_active===true||(t.self&&s.microphone===true),video:!!r.capture?.running||!!r.capture?.camera||!!r.recording,...r.capture_desired,...s.data?.['config/terminal_capture']?.nodes?.[t.id]};
 }
 function terminalGo(page){if(page!=='总览'){clearTimeout(homeRoomIdleTimer);homeRoomIdleContext=null}current=page;lastSnapshotSignature='';lastTouch=Date.now();document.querySelector('.drawer')?.remove();document.querySelector('main').scrollTop=0;return render(state?{snapshot:state}:{}).finally(scheduleRefresh)}

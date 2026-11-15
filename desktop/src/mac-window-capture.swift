@@ -81,7 +81,7 @@ struct MacWindowCapture {
         let scale = min(1, 1280 / window.frame.width)
         config.width = Int(window.frame.width * scale)
         config.height = Int(window.frame.height * scale)
-        config.minimumFrameInterval = CMTime(value: 1, timescale: 8)
+        config.minimumFrameInterval = CMTime(value: 1, timescale: 24)
         config.showsCursor = false
         config.capturesAudio = false
         config.ignoreShadowsSingleWindow = true
