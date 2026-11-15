@@ -21,7 +21,7 @@ async function terminalHome(main,s,knownDevices){
  main.classList.add('terminal-page');const [r,catalog]=await Promise.all([knownDevices||api('devices'),api('rooms.list')]),devices=r.devices||[];lastDevicesSignature=JSON.stringify(r);
  const view=homeRoomView(s,catalog.rooms||[]),room=view.name;
  const inRoom=d=>view.id&&d.room_id?d.room_id===view.id:!!room&&d.room===room;
- const shown=devices.filter(d=>inRoom(d)&&d.source!=='mesh-terminal'&&!d.terminal);
+ const shown=devices.filter(inRoom);
  const cameras=(s.terminals||[]).filter(t=>inRoom(t)&&terminalPreviewAvailable(s,t));
  const top=el('div',undefined,'terminal-statusbar'),place=btn('',homeRoomPicker,'terminal-location');place.innerHTML=terminalIcon('pin');place.append(el('span',room||'选择房间','terminal-room-name'));const chevron=el('i',undefined,'room-chevron');chevron.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>';place.append(chevron);place.setAttribute('aria-haspopup','dialog');place.setAttribute('aria-label','浏览房间设备：'+(room||'选择房间'));place.title='选择要查看的房间';top.append(place);
  const metrics=el('div',undefined,'terminal-top-metrics');
@@ -50,7 +50,8 @@ async function terminalHome(main,s,knownDevices){
 function homeDashboardDeviceId(device){return device.did||device.id}
 function homeDashboardArrangement(devices,settings){
  const ranks=new Map((settings.order||[]).map((id,index)=>[id,index]));
- return {ordered:sortHouseholdDevices(devices).slice().sort((a,b)=>(ranks.get(homeDashboardDeviceId(a))??Infinity)-(ranks.get(homeDashboardDeviceId(b))??Infinity)||0),
+ const terminal=d=>householdDeviceGroup(d)===2;
+ return {ordered:sortHouseholdDevices(devices).sort((a,b)=>(ranks.get(homeDashboardDeviceId(a))??Infinity)-(ranks.get(homeDashboardDeviceId(b))??Infinity)||Number(terminal(a))-Number(terminal(b))),
   hidden:new Set(settings.hidden||[])};
 }
 async function saveHomeDashboardLayout(view,order,hidden){
@@ -159,7 +160,7 @@ function homeDashboardLayoutButton(view,devices,hidden){
     const id=homeDashboardDeviceId(device),off=visibility.has(id),row=el('li',undefined,'dashboard-layout-row');
     row.dataset.hidden=String(off);
     const number=el('span',String(index+1).padStart(2,'0'),'dashboard-layout-number');
-    const kind=el('span',undefined,'dashboard-layout-icon');kind.innerHTML=terminalIcon(householdDeviceGroup(device)===1?'camera':householdDeviceGroup(device)===3?'levels':'power');
+    const kind=el('span',undefined,'dashboard-layout-icon');kind.innerHTML=terminalIcon(householdDeviceGroup(device)===2?'terminal':householdDeviceGroup(device)===1?'camera':householdDeviceGroup(device)===3?'levels':'power');
     const name=el('strong',device.name||id),status=el('span',off?'已隐藏':'显示中','dashboard-layout-state'),controls=el('div',undefined,'dashboard-layout-actions');
     function move(delta){
      const next=index+delta;[order[index],order[next]]=[order[next],order[index]];

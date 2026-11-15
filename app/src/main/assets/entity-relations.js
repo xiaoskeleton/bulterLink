@@ -244,6 +244,7 @@ async function entityRelationPanel(parent,anchor){
  const branches=new Map(),collapsed=new Map();
  const view={x:0,y:0,positions:new Map()};
  let selected=anchor,offset=0,generation=0,selection=0;
+ const relationPages=new Map();
  const tools=el('div',undefined,'relation-graph-tools');
  function icon(button,label,path){
   button.title=label;button.setAttribute('aria-label',label);
@@ -411,8 +412,9 @@ async function entityRelationPanel(parent,anchor){
   if(request!==generation)return;
   const branchData=await Promise.allSettled([...branches.values()].map(async entity=>[idOf(entity),await load(entity)]));
   if(request!==generation)return;
+  relationPages.set(offset,data.relations||[]);
   const visible=row=>!collapsed.has(idOf(row.from))&&!collapsed.has(idOf(row.to));
-  const candidates=new Map((data.relations||[]).filter(visible).map(r=>[r.id,r]));
+  const candidates=new Map([...relationPages.values()].flat().filter(visible).map(r=>[r.id,r]));
   const reached=new Set([...(anchor?[idOf(anchor)]:[]),...[...candidates.values()].flatMap(row=>[idOf(row.from),idOf(row.to)])]);
   const unresolved=new Map(branchData.flatMap(result=>result.status==='fulfilled'?[result.value]:[]));
   let progressed=true;
@@ -445,14 +447,12 @@ async function entityRelationPanel(parent,anchor){
   canvas.replaceChildren();
   if(nodes.size)canvas.append(drawRelationGraph(rows,[...nodes.values()],root,select,toggle,open,collapsed,branches,selected&&idOf(selected),loadImage,view));
   else canvas.append(el('p','暂无符合条件的关系','relation-empty'));
-  pagination.hidden=!data.has_more&&!offset;
-  previous.disabled=!offset;next.disabled=!data.has_more;
+  next.hidden=!data.has_more||!(data.next_offset>offset);
   next.dataset.offset=data.next_offset||0;
  }
  const header=el('div',undefined,'relation-header'),actions=el('div',undefined,'relation-header-actions');
- const pagination=el('div',undefined,'relation-pagination'),previous=btn('上一页',()=>page(Math.max(0,offset-10))),next=btn('下一页',()=>page(Number(next.dataset.offset)));
- pagination.hidden=true;pagination.append(previous,next);
- function page(value){offset=value;branches.clear();collapsed.clear();return refresh()}
+ const next=scrollMore(async()=>{const previous=offset;offset=Number(next.dataset.offset);try{await refresh()}catch(error){if(offset!==0)offset=previous;throw error}},'relation-pagination');
+ function page(){offset=0;next.hidden=true;relationPages.clear();branches.clear();collapsed.clear();return refresh()}
  const resetView=icon(btn('',()=>{view.x=view.y=0;view.positions.clear();return refresh()},'relation-graph-tool'),'复位视图','M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6m5-3h8m-4-4v8');
  const fullscreen=btn('',toggleFullscreen,'relation-graph-tool');
  const updateFullscreenIcon=()=>icon(fullscreen,layer?'退出全屏':'全屏',layer?'M9 3v6H3m18 0h-6V3m0 18v-6h6M3 15h6v6':'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6');
@@ -488,9 +488,9 @@ async function entityRelationPanel(parent,anchor){
  submit.type='submit';filters.onsubmit=event=>{event.preventDefault();void page(0).catch(e=>notify(e.message))};
  kind.onchange=()=>void page(0).catch(e=>notify(e.message));filters.append(search,kind,submit);
  const guide=el('div',undefined,'relation-canvas-footer');
- guide.append(el('small','拖动空白移动画布 · 拖动节点调整位置 · 双击节点展开或收起关系','muted'),pagination);
+ guide.append(el('small','拖动空白移动画布 · 拖动节点调整位置 · 双击节点展开或收起关系','muted'));
  tools.append(toggleBranch,collapse,resetView,fullscreen);
- stage.append(canvas,tools);results.append(stage,guide);panel.append(header,filters,results,profile);parent.append(panel);
+ stage.append(canvas,tools);results.append(stage,guide);panel.append(header,filters,results,profile,next);parent.append(panel);
  if(anchor)void select(anchor);else void select(null);
  try{await refresh()}catch(error){canvas.replaceChildren(el('p',error.message,'relation-empty'))}
 }

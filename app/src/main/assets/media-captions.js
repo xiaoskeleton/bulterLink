@@ -114,7 +114,7 @@ function renderTerminalTranscriptHistory(dialog,device){
   const field=el('label',label,'transcript-filter-field');field.append(control);filters.append(field);
  }
  filters.append(submit);
- const list=el('div',undefined,'transcript-history-list'),status=el('p','','muted'),next=btn('加载更早记录',()=>load(false));
+ const list=el('div',undefined,'transcript-history-list'),status=el('p','','muted'),next=scrollMore(()=>load(false));
  status.setAttribute('role','status');next.hidden=true;dialog.append(filters,status,list,next);
  let revision=0,cursor='',query={};
  async function load(reset){

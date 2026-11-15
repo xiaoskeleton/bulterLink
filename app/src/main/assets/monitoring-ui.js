@@ -60,7 +60,7 @@ async function monitorRecordsPage(main,s,camera,filterHost){
   filterHost.append(period,search,submit);
  }else{submit.type='submit';filters.append(period,search,submit);main.append(filters)}
  const records=new Map(),list=el('div',undefined,'observation-list'),status=el('p','','muted');
- const more=btn('加载更早记录',()=>load(true),'monitor-more');
+ const more=scrollMore(()=>load(true),'monitor-more');
  more.hidden=true;main.append(status,list,more);
  let before='',range='',query='',revision=0;
  async function load(older){
@@ -213,8 +213,8 @@ async function householdObjectsPage(main,s){
  query.type='search';query.placeholder='搜索名称、颜色或外观';query.maxLength=100;query.setAttribute('aria-label','搜索物品');
  types.setAttribute('aria-label','物品类别');rooms.setAttribute('aria-label','物品房间');
  submit.type='submit';form.append(query,types,rooms,submit);
- const results=el('div',undefined,'object-gallery'),status=el('p','','muted'),sentinel=el('div',undefined,'object-gallery-sentinel');
- status.setAttribute('role','status');sentinel.setAttribute('aria-hidden','true');
+ const results=el('div',undefined,'object-gallery'),status=el('p','','muted'),sentinel=scrollMore(()=>load(false),'object-gallery-sentinel');
+ status.setAttribute('role','status');
  main.append(form,results,status,sentinel);
  let selecting='';
  const selectedObjects=new Map();
@@ -226,8 +226,7 @@ async function householdObjectsPage(main,s){
  let offset=0,revision=0,loading=false,hasMore=false,catalogRevision='';
  let pendingCatalogRefresh=false,refreshTimer;
  const scrollRoot=document.querySelector('main');
- const observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting))load(false)},{root:scrollRoot,rootMargin:'0px 0px 160px'});
- const cleanup=new MutationObserver(()=>{if(!sentinel.isConnected&&(!main.contains(sentinel)||current!=='物品')){mergeBar.remove();observer.disconnect();cleanup.disconnect();clearTimeout(refreshTimer);window.removeEventListener('object-catalog-changed',catalogChanged)}});
+ const cleanup=new MutationObserver(()=>{if(!sentinel.isConnected&&(!main.contains(sentinel)||current!=='物品')){mergeBar.remove();cleanup.disconnect();clearTimeout(refreshTimer);window.removeEventListener('object-catalog-changed',catalogChanged)}});
  cleanup.observe(scrollRoot,{childList:true});
  const loaded=new Set();
  const sections=new Map();
@@ -252,7 +251,7 @@ async function householdObjectsPage(main,s){
  async function load(reset,preserve=false){
   if(!reset&&(loading||!hasMore||!sentinel.isConnected))return;
   const token=++revision,selected=types.value,room=rooms.value,scroll=scrollRoot.scrollTop;loading=true;
-  if(reset)pendingCatalogRefresh=false;observer.unobserve(sentinel);
+  if(reset){pendingCatalogRefresh=false;sentinel.hidden=true}
   status.textContent='正在读取物品…';
   let rearm=false;
   try{
@@ -307,7 +306,7 @@ async function householdObjectsPage(main,s){
    const start=reset?0:offset;offset=r.next_offset;hasMore=!!r.has_more&&offset>start;rearm=hasMore;
    status.textContent=results.childNodes.length?'':'暂无符合条件的物品截图';
   }catch(error){if(token===revision&&(sentinel.isConnected||main.contains(sentinel))){status.textContent=error.message+' ';status.append(btn('重试',()=>load(reset)))}}
-  finally{if(token===revision){loading=false;if(rearm)observer.observe(sentinel)}}
+  finally{if(token===revision){loading=false;sentinel.hidden=!rearm}}
  }
  function refreshSelection(){
   toggle.textContent=selecting==='merge'?'取消合并':selecting==='delete'?'取消删除':'合并重复物品';

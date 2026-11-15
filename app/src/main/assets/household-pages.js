@@ -145,7 +145,7 @@ function appendSwitch(parent,label,value,change){const row=el('div',undefined,'t
 function appendRange(parent,label,value,range,change,unit=''){const row=el('label',undefined,'typed-control range-control'),text=el('span',label),i=el('input'),reading=el('output',value+unit);i.type='range';i.min=range[0];i.max=range[1];i.step=range[2]||1;i.value=value;i.setAttribute('aria-label',label);let saved=+value;i.oninput=()=>reading.textContent=i.value+unit;i.onchange=async()=>{i.disabled=true;try{await change(+i.value);saved=+i.value}catch(e){i.value=saved;reading.textContent=saved+unit;notify(e.message)}finally{i.disabled=false}};row.append(text,i,reading);parent.append(row);return i}
 async function familyPage(main,s){pageHeading(main,'家人和伙伴','身份、偏好与近期生活资料',btn('新增成员',()=>memberAddWizard(),'primary'));const grid=el('div',undefined,'family-grid'),observed=el('div',undefined,'family-grid');for(const[k,p]of Object.entries(s.data).sort(([,a],[,b])=>(a?.observed_number||0)-(b?.observed_number||0)))if(/^people\/[^/]+\/profile$/.test(k)&&!['merged','removed'].includes(p.status)){ const c=el('button',undefined,'family-card');c.onclick=()=>memberAssetsPanel(p.id);const portrait=el('div',undefined,'family-portrait'),appearance=s.data['people/'+p.id+'/appearance'];if(appearance){const photo=el('img');photo.alt=p.name;memberPortrait(photo,p.id,appearance);portrait.append(photo)}else portrait.append(el('span',(p.name||'家').slice(0,1)));const copy=el('div');copy.append(el('small',p.status==='observed'?(p.kind==='pet'?'陌生宠物':'陌生人'):p.kind==='pet'?'宠物伙伴':'家庭成员'),el('h3',p.name),el('p',p.status==='observed'?(p.first_seen_ms?'首次看到 · '+monitorDate(new Date(p.first_seen_ms).toISOString()):'未登记档案'):compactIntro(p.details)||'添加介绍、偏好和近期情况'));const counts=el('div',undefined,'member-counts');counts.dataset.member=p.id;paintMemberCounts(counts,memberSummaryCache[p.id]);c.append(portrait,copy,counts);(p.status==='observed'?observed:grid).append(c)}main.append(grid);refreshMemberCounts(grid);if(observed.children.length){const section=el('section',undefined,'observed-members-section');section.append(el('h2','陌生档案'),observed);main.append(section);refreshMemberCounts(observed)}if(!grid.childNodes.length)main.append(card('欢迎家人加入','建立每个人和宠物的独立资料，再录入声纹与形象。'))}
 let operationFilterValues={};
-async function operationsPage(main){const shell=el('section',undefined,'records-workspace records-operations');main.append(shell);const wrap=el('div',undefined,'operation-table-wrap'),table=el('table',undefined,'operation-table'),head=el('thead'),titles=el('tr'),filters=el('tr'),body=el('tbody'),cols=[['actor','操作人'],['input','输入设备'],['device','操作设备'],['event','事件'],['content','操作内容'],['result','操作结果']],selected=operationFilterValues,choices=new Map(),selects={};let offset=0,seq=0,busy=false,lastPoll=0,signature='';for(const[key,label]of cols){titles.append(el('th',label));const th=el('th'),select=el('select');select.setAttribute('aria-label','筛选'+label);choices.set(key,new Set(selected[key]?[selected[key]]:[]));selects[key]=select;select.onchange=()=>{selected[key]=select.value;load(true).catch(fail)};th.append(select);filters.append(th)}function options(rows){for(const[key,label]of cols){for(const row of rows)if(row[key])choices.get(key).add(row[key]);const select=selects[key];const values=[...choices.get(key)].sort((a,b)=>a.localeCompare(b,'zh-CN'));const optionSignature=JSON.stringify(values);if(select.dataset.choices!==optionSignature){select.replaceChildren();const all=el('option','全部'+label);all.value='';select.append(all);for(const value of values){const option=el('option',value);option.value=value;select.append(option)}select.value=selected[key]||'';select.dataset.choices=optionSignature}}}options([]);head.append(titles,filters);table.append(head,body);wrap.append(table);const status=el('p','','muted'),more=btn('加载更多',()=>load(false));function fail(e){status.textContent='读取失败：'+e.message;more.hidden=true}async function load(reset,quiet=false){if(busy&&quiet)return;const token=++seq;busy=true;table.setAttribute('aria-busy','true');try{const requestOffset=reset?0:offset,r=await api('records.operations',{offset:requestOffset,limit:40,filters:{...selected}});if(token!==seq)return;if(current!=='操作记录')return;options(r.records||[]);const previousSignature=signature,nextSignature=JSON.stringify(r.records||[]);if(!reset||nextSignature!==signature){const fragment=document.createDocumentFragment();for(const row of r.records||[]){const tr=el('tr');for(const[key]of cols){const td=el('td');td.append(el('span',row[key]||'—'));if(key==='event')td.append(el('small',new Date(row.at).toLocaleString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'})));if(key==='result'){const badge=td.firstElementChild;badge.className='record-receipt '+(/失败|拒绝|未执行/.test(row.result)?'result-failed':/成功|完成|已执行/.test(row.result)?'result-ok':'muted');}tr.append(td)}if(row.request)tr.title='原始请求：'+row.request;fragment.append(tr)}if(reset)body.replaceChildren(fragment);else body.append(fragment);if(reset)signature=nextSignature}if(!quiet||nextSignature!==previousSignature){offset=r.next_offset;more.hidden=!r.has_more;}status.textContent=r.history_index?.error?'历史索引整理异常：'+r.history_index.error:r.history_index?.ready===false?'正在后台整理历史记录，已处理 '+r.history_index.indexed+' 条。':body.childNodes.length?'':'暂无符合条件的设备操作记录'}finally{if(token===seq){busy=false;table.setAttribute('aria-busy','false');lastPoll=Date.now()}}}window.refreshOperationTable=()=>{if(table.isConnected&&Date.now()-lastPoll>1500&&!busy)load(true,true).catch(fail)};const footer=el('div',undefined,'record-footer');footer.append(status,more);shell.append(wrap,footer);await load(true)}
+async function operationsPage(main){const shell=el('section',undefined,'records-workspace records-operations');main.append(shell);const wrap=el('div',undefined,'operation-table-wrap'),table=el('table',undefined,'operation-table'),head=el('thead'),titles=el('tr'),filters=el('tr'),body=el('tbody'),cols=[['actor','操作人'],['input','输入设备'],['device','操作设备'],['event','事件'],['content','操作内容'],['result','操作结果']],selected=operationFilterValues,choices=new Map(),selects={};let offset=0,seq=0,busy=false,lastPoll=0,signature='';for(const[key,label]of cols){titles.append(el('th',label));const th=el('th'),select=el('select');select.setAttribute('aria-label','筛选'+label);choices.set(key,new Set(selected[key]?[selected[key]]:[]));selects[key]=select;select.onchange=()=>{selected[key]=select.value;load(true).catch(fail)};th.append(select);filters.append(th)}function options(rows){for(const[key,label]of cols){for(const row of rows)if(row[key])choices.get(key).add(row[key]);const select=selects[key];const values=[...choices.get(key)].sort((a,b)=>a.localeCompare(b,'zh-CN'));const optionSignature=JSON.stringify(values);if(select.dataset.choices!==optionSignature){select.replaceChildren();const all=el('option','全部'+label);all.value='';select.append(all);for(const value of values){const option=el('option',value);option.value=value;select.append(option)}select.value=selected[key]||'';select.dataset.choices=optionSignature}}}options([]);head.append(titles,filters);table.append(head,body);wrap.append(table);const status=el('p','','muted'),more=scrollMore(()=>load(false));function fail(e){status.textContent='读取失败：'+e.message;more.hidden=true}async function load(reset,quiet=false){if(busy&&quiet)return;const token=++seq;busy=true;table.setAttribute('aria-busy','true');try{const requestOffset=reset?0:offset,r=await api('records.operations',{offset:requestOffset,limit:40,filters:{...selected}});if(token!==seq)return;if(current!=='操作记录')return;options(r.records||[]);const previousSignature=signature,nextSignature=JSON.stringify(r.records||[]);if(!reset||nextSignature!==signature){const fragment=document.createDocumentFragment();for(const row of r.records||[]){const tr=el('tr');for(const[key]of cols){const td=el('td');td.append(el('span',row[key]||'—'));if(key==='event')td.append(el('small',new Date(row.at).toLocaleString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'})));if(key==='result'){const badge=td.firstElementChild;badge.className='record-receipt '+(/失败|拒绝|未执行/.test(row.result)?'result-failed':/成功|完成|已执行/.test(row.result)?'result-ok':'muted');}tr.append(td)}if(row.request)tr.title='原始请求：'+row.request;fragment.append(tr)}if(reset)body.replaceChildren(fragment);else body.append(fragment);if(reset)signature=nextSignature}if(!quiet||nextSignature!==previousSignature){offset=r.next_offset;more.hidden=!r.has_more;}status.textContent=r.history_index?.error?'历史索引整理异常：'+r.history_index.error:r.history_index?.ready===false?'正在后台整理历史记录，已处理 '+r.history_index.indexed+' 条。':body.childNodes.length?'':'暂无符合条件的设备操作记录'}finally{if(token===seq){busy=false;table.setAttribute('aria-busy','false');lastPoll=Date.now()}}}window.refreshOperationTable=()=>{if(table.isConnected&&Date.now()-lastPoll>1500&&!busy)load(true,true).catch(fail)};const footer=el('div',undefined,'record-footer');footer.append(status,more);shell.append(wrap,footer);await load(true)}
 const lifecyclePhases={start:'开始',update:'更新',end:'结束',instant:'即时完成'};
 function eventImportanceBadge(importance){
  const label={low:'低',normal:'中',high:'高',unrated:'未评级'}[importance];
@@ -191,7 +191,7 @@ async function showVideoEventLifecycle(row){
  if(row.activity_group)dialog.append(lifeEventMetadata(row));
  const list=el('ol',undefined,'event-lifecycle-track'),status=el('p','','muted');status.setAttribute('role','status');
  let before=null,latestPhase='';
- const more=btn('加载更早节点',()=>load());more.hidden=true;dialog.append(status,list,more);
+ const more=scrollMore(()=>load());more.hidden=true;dialog.append(status,list,more);
  async function load(){
   status.textContent='正在读取事件节点…';
   try{
@@ -205,7 +205,7 @@ async function showVideoEventLifecycle(row){
    const nodes=result.nodes?.length?result.nodes:!before?[{...row,camera:row.input_device,phase:row.phase||'observed',activity_context:row.activity_context||row.text}]:[];
    if(!before)latestPhase=nodes[0]?.phase;
    const fragment=document.createDocumentFragment();
-   for(const item of [...nodes].reverse()){
+   for(const item of nodes){
     const node=el('li',undefined,'event-lifecycle-node'),meta=el('div',undefined,'life-meta');
     meta.append(el('time',recordTimestamp(item.at)),el('span',lifecyclePhases[item.phase]||(item.phase==='context'?'情境变化':'记录')));
     const badge=eventImportanceBadge(item.importance||'unrated');if(badge)meta.append(badge);
@@ -216,11 +216,11 @@ async function showVideoEventLifecycle(row){
     if(item.evidence?.event_key)node.append(inlineEventRecording(item));
     fragment.append(node);
    }
-   list.prepend(fragment);
-   before=result.before||null;more.textContent='加载更早节点';more.hidden=!before;
+   list.append(fragment);
+   before=result.before||null;more.textContent=SCROLL_MORE_LABEL;more.hidden=!before;
    if(!list.childElementCount)status.textContent='暂无事件节点';
-   else status.textContent=before?'已加载 '+list.childElementCount+' 个节点，按时间顺序排列。':(['end','instant'].includes(latestPhase)?'已结束 · ':'')+list.childElementCount+' 个节点';
-  }catch(error){status.textContent='读取事件节点失败：'+error.message;more.textContent='重试';more.hidden=false}
+   else status.textContent=before?'已加载 '+list.childElementCount+' 个节点，按时间从近到远排列。':(['end','instant'].includes(latestPhase)?'已结束 · ':'')+list.childElementCount+' 个节点';
+  }catch(error){status.textContent='读取事件节点失败：'+error.message;more.textContent=SCROLL_MORE_LABEL;more.hidden=false}
  }
  await load();
 }
@@ -292,7 +292,7 @@ function lifeActivityCard(row){
 }
 async function lifeEventsPage(main){
  const shell=el('section',undefined,'records-workspace records-life');main.append(shell);
- const list=el('div',undefined,'life-timeline'),more=btn('查看更多',()=>loadSummary()),status=el('p','','muted');
+ const list=el('div',undefined,'life-timeline'),more=scrollMore(()=>loadSummary()),status=el('p','','muted');
  const summaryImportance=eventImportanceSelect();
  let offset=0,summaryRevision=0;
  more.hidden=true;
@@ -311,10 +311,10 @@ async function lifeEventsPage(main){
     if(row.people?.length)card.append(el('small',row.people.join(' · ')));
     list.append(card);
    }
-   offset=data.next_offset;more.hidden=!data.has_more;more.textContent='查看更多';
+   offset=data.next_offset;more.hidden=!data.has_more;more.textContent=SCROLL_MORE_LABEL;
    status.textContent=list.childElementCount?'':'暂无符合条件的生活摘要。';
   }catch(error){
-   if(request===summaryRevision){status.textContent=error.message;more.hidden=false;more.textContent='重试'}
+   if(request===summaryRevision){status.textContent=error.message;more.hidden=false;more.textContent=SCROLL_MORE_LABEL}
   }
  }
  const timeline=el('section',undefined,'record-life-panel'),chooser=el('select',undefined,'event-filter-select'),records=el('div'),timelineStatus=el('p','','muted'),lookup=el('div',undefined,'record-life-search'),search=el('input'),result=el('p','','muted');search.placeholder='查找成员、宠物或物品';search.setAttribute('aria-label','查找最后所见');lookup.append(search,btn('查找',async()=>{const r=await api('life.find',{query:search.value.trim()});const x=r.latest;result.textContent=x?`最后在 ${x.room||'未知房间'}${x.position?' · '+x.position:''} 看见 · ${new Date(x.at).toLocaleString('zh-CN',{hour12:false})}`:'目前没有可靠的观察记录'}));
@@ -325,23 +325,23 @@ async function lifeEventsPage(main){
  chooser.setAttribute('aria-label','时间线类别');
  const room=eventRoomSelect(),importance=eventImportanceSelect();
  let before=null,revision=0;
- const next=btn('更早的记录',()=>loadTimeline());next.hidden=true;
+ const next=scrollMore(()=>loadTimeline());next.hidden=true;
  async function loadTimeline(){
   const rev=revision;next.disabled=true;
   if(!before)timelineStatus.textContent='正在读取生活事件…';
   try{
    const data=await api('events.activities',{kind:chooser.value,room:room.value,importance:importance.value,from,limit:20,before});
    if(rev!==revision)return;
-   lifeRoomFilter(room,data.rooms||[]);next.textContent='更早的记录';
+   lifeRoomFilter(room,data.rooms||[]);next.textContent=SCROLL_MORE_LABEL;
    for(const row of data.records||[])records.append(lifeActivityCard(row));
    before=data.before||null;next.hidden=!data.has_more;
    timelineStatus.textContent=records.childNodes.length?'':data.index_ready===false?'生活事件索引正在更新。':'近七天暂无符合条件的记录。';
   }catch(e){
-   if(rev===revision){timelineStatus.textContent=e.message;next.textContent='重试';next.hidden=false;}
+   if(rev===revision){timelineStatus.textContent=e.message;next.textContent=SCROLL_MORE_LABEL;next.hidden=false;}
   }finally{if(rev===revision)next.disabled=false}
  }
  function resetTimeline(){
-  revision++;before=null;next.hidden=true;next.textContent='更早的记录';records.replaceChildren();loadTimeline();
+  revision++;before=null;next.hidden=true;next.textContent=SCROLL_MORE_LABEL;records.replaceChildren();loadTimeline();
  }
  chooser.onchange=()=>{lifeRoomFilter(room,[]);resetTimeline()};room.onchange=importance.onchange=resetTimeline;
  const filter=el('div',undefined,'record-life-tools');filter.append(chooser,room,importance,lookup);
@@ -399,7 +399,7 @@ async function showEntityRecords(parent,kind,id,name,view='all',aliases=[]){
    const from=new Date(Date.now()-30*86400000).toISOString();
    const room=eventRoomSelect(),importance=eventImportanceSelect(),list=el('div'),status=el('p','','muted');
    const filters=el('div',undefined,'related-event-filters');filters.append(room,importance);
-   const next=btn('更早的记录',()=>loadRelated());next.hidden=true;
+   const next=scrollMore(()=>loadRelated());next.hidden=true;
    status.setAttribute('role','status');
    panel.replaceChildren(filters,list,status,next);
    const source={from,limit:20,kind:'related',entities:id?[{kind,id}]:[],person_aliases:kind==='person'?aliases:[],
@@ -428,10 +428,10 @@ async function showEntityRecords(parent,kind,id,name,view='all',aliases=[]){
        el('small',[row.at?recordTimestamp(row.at):'',row.room,row.actor||row.person].filter(Boolean).join(' · '),'muted'));
       list.append(item);
      }
-     before=data.before;next.hidden=!data.has_more;next.textContent='更早的记录';
+     before=data.before;next.hidden=!data.has_more;next.textContent=SCROLL_MORE_LABEL;
      status.textContent=list.childElementCount?'':'暂无符合条件的关联事件';
     }catch(error){
-     if(request===revision){status.textContent=error.message;next.hidden=false;next.textContent='重试'}
+     if(request===revision){status.textContent=error.message;next.hidden=false;next.textContent=SCROLL_MORE_LABEL}
     }
    }
    await loadRelated();return;
@@ -512,7 +512,7 @@ async function errorLogPage(main,s){
  kind.setAttribute('aria-label','异常类型');query.setAttribute('aria-label','搜索异常');query.placeholder='搜索错误、模型或机位';
  const search=el('div',undefined,'record-life-search');search.append(query,submit);filters.append(kind,search);
  const list=el('div',undefined,'error-log-list'),status=el('p','','muted');
- const more=btn('加载更早记录',()=>load(true));
+ const more=scrollMore(()=>load(true));
  more.hidden=true;status.setAttribute('role','status');
  root.append(filters,status,list,more);main.append(root);
  let before='',revision=0;

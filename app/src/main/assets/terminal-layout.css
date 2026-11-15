@@ -189,3 +189,22 @@ nav strong{width:calc(100% + 12px);margin:-10px -6px 12px;padding:18px 15px;min-
 .relation-photo-stage{position:relative;display:table;margin:0 auto;max-width:100%;line-height:0}
 .relation-photo-stage img{width:auto;height:auto;max-width:100%;max-height:72dvh}
 .relation-object-box{position:absolute;box-sizing:border-box;border:2px solid #63f3c2;border-radius:3px;box-shadow:0 0 0 1px #132328;pointer-events:none}
+
+scroll-more-hint{display:block;padding:.75rem .5rem .9rem;text-align:center;color:var(--muted,#91aab9);font-size:.78rem;line-height:1.5}
+scroll-more-hint.object-gallery-sentinel{height:auto;margin-bottom:60px}
+.welcome-form>.welcome-nearby,.welcome-form>.welcome-code{grid-column:1/-1}
+scroll-more-hint.relation-pagination{display:block;text-align:center}
+scroll-more-hint[hidden],.mesh-join-requests[hidden],.mesh-request-badge[hidden]{display:none!important}
+.mesh-join-requests{display:grid;gap:.65rem;margin:0 0 1rem}
+.mesh-join-requests>h2{font-size:1rem;margin:0}
+.mesh-join-card{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:.75rem;align-items:center;padding:.75rem 1rem;border:1px solid var(--line,#33536a);border-radius:14px;background:var(--panel,#173345)}
+.mesh-join-details{display:grid;min-width:0;gap:.2rem}.mesh-join-details strong{overflow-wrap:anywhere}.mesh-join-details small,.welcome-family-choice small{color:var(--muted,#a9c3ce)}
+.mesh-join-actions{display:flex;gap:.45rem}.mesh-join-actions button{margin:0}
+.welcome-nearby{display:grid;gap:.45rem}.welcome-nearby h3,.welcome-nearby p{margin:0}
+.welcome-families{display:grid;gap:.45rem}.welcome-family-choice{display:grid;grid-template-columns:1.45rem 1fr auto;align-items:center;gap:.55rem;text-align:left;margin:0}
+.welcome-family-choice i{display:grid;place-items:center}.welcome-family-choice svg{width:1.2rem;height:1.2rem}
+.welcome-code{padding:.5rem 0}.welcome-code summary{cursor:pointer;color:var(--muted,#a9c3ce);padding:.35rem 0}
+.welcome-pair-code{letter-spacing:.12em;padding:.25rem 0}
+
+nav button[data-enrollment-badge]{position:relative}
+nav .mesh-request-badge{position:absolute;top:2px;right:3px;z-index:1}
