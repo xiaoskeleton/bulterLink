@@ -70,6 +70,7 @@ class MeshNode(val app:android.content.Context):TextToSpeech.OnInitListener{
  @Volatile var modelStage="启动中"
  val health=ConcurrentHashMap<String,String>()
  val modelPacks by lazy { ModelPacks(this) }
+ val localModels by lazy { LocalModelCatalog(this) }
  val media by lazy { MemberMedia(this) }
  val updates by lazy { PeerUpdates(this) }
  val updateScheduler=Executors.newSingleThreadScheduledExecutor()
@@ -267,6 +268,9 @@ class MeshNode(val app:android.content.Context):TextToSpeech.OnInitListener{
  "correction"->household.correction(b)
  "config.read"->household.readConfig(b)
  "configure"->household.config(b)
+ "models.local.list"->localModels.list()
+ "models.local.install"->localModels.submit(b,true)
+ "models.local.activate"->localModels.submit(b,false)
  "models.list"->modelPacks.list()
  "models.begin"->modelPacks.begin(b)
  "models.cancel"->modelPacks.cancel(b)

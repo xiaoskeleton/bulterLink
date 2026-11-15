@@ -166,3 +166,22 @@ main[data-page="设备"]{display:flex;flex-direction:column}main[data-page="设�
 .dashboard-drag-trash svg{width:18px;height:18px}
 .dashboard-drag-trash.is-target{border-style:solid;border-color:#ef7c79;background:color-mix(in srgb,#d85450 20%,var(--surface));color:var(--ink)}
 .dashboard-drag-ghost{position:fixed;z-index:33;top:12px;left:12px;max-width:min(50vw,220px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none;padding:7px 11px;border:1px solid var(--accent);border-radius:8px;background:var(--surface);color:var(--ink);box-shadow:0 5px 18px #0004;font-size:12px}
+.local-model-tabs{display:flex;gap:16px;margin:0 0 12px;border-bottom:1px solid var(--border)}
+.local-model-tabs button{margin:0 0 -1px;padding:8px 1px;border:0;border-radius:0;border-bottom:2px solid transparent;background:none;color:var(--muted)}
+.local-model-tabs button[aria-pressed=true]{color:var(--ink);border-bottom-color:var(--accent)}
+.local-model-section[hidden],.model-resource-section[hidden]{display:none}
+.local-model-summary h3,.local-model-group h4{margin:0 0 7px}
+.local-model-summary p{margin:0 0 14px}
+.local-model-group{margin-bottom:14px}
+.local-model-group h4{font-size:13px;font-weight:500;color:var(--muted)}
+.local-model-card .model-resource-title{gap:6px;align-items:flex-start}
+.local-model-card .model-resource-title h3{min-width:0;margin:0;overflow-wrap:anywhere}
+.local-model-card .model-resource-state{white-space:nowrap;flex:none}
+.local-model-card[data-model-status="运行中"] .model-resource-state{color:var(--green)}
+.local-model-card[data-model-status="不可用"] .model-resource-state,.local-model-requirement,.local-model-reason{color:var(--muted)}
+.local-model-card p{margin:0}
+.local-model-card .toolbar{align-items:center;justify-content:space-between;margin:3px 0 0}
+.local-model-card .toolbar a{font-size:12px;color:var(--accent)}
+.local-model-card .toolbar button{margin:0}
+.local-model-preference{display:flex;align-items:center;gap:8px}
+.local-model-preference input{width:auto;margin:0}

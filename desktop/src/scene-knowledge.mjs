@@ -15,7 +15,7 @@ const maxImageBytes=16000;
 const objectKey=(camera,name)=>'scene/object/'+camera+'/'+hash(sceneLabel(name));
 const mapPrompt=readFileSync(new URL('../../app/src/main/assets/scene-mapping-prompt.txt',import.meta.url),'utf8');
 const revealPrompt=readFileSync(new URL('../../app/src/main/assets/scene-reveal-prompt.txt',import.meta.url),'utf8');
-const objectCategories=JSON.parse(readFileSync(new URL('../../app/src/main/assets/object-categories.js',import.meta.url),'utf8').split(';\nfunction')[0].slice('const objectCategoryRules = '.length))
+const objectCategories=JSON.parse(readFileSync(new URL('../../app/src/main/assets/object-categories.json',import.meta.url),'utf8'))
  .map(({name,pattern})=>({name,pattern:pattern?new RegExp(pattern,'gu'):null}));
 function objectCategory(name){
  let index=objectCategories.length-1,longest=0;

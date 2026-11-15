@@ -11,6 +11,8 @@ class MicrophoneLoop(val node:MeshNode,val inputId:String=node.id,private val so
  private val sourcePrefix=if(inputId==node.id)""else "ext-"+inputId.hashCode().toUInt().toString(16)+"-"
  @Volatile private var input:PcmReader?=null
  @Volatile private var loopEpoch=0L
+ @Volatile private var sileroEpoch=-1L
+ val sileroActive get()=running&&sileroEpoch==loopEpoch
  private var captureSession=""
  @Volatile var transcribing=true;@Volatile var running=false;@Volatile var enrollment:JSONObject?=null
  @Volatile private var enrollmentBytes=0;@Volatile private var enrollmentQueued=false;@Volatile private var enrollmentEndRequested=false
@@ -29,7 +31,7 @@ class MicrophoneLoop(val node:MeshNode,val inputId:String=node.id,private val so
 
  val sampleNanos=mic.lastReadStartNanos.takeIf{it>0}?:System.nanoTime()-n*1000000000L/16000;val sampleWall=System.currentTimeMillis()-(System.nanoTime()-sampleNanos)/1000000;node.audioWindows.add(inputId,captureSession,bytes,sampleWall);val pts=sampleNanos/1000;if(onPcm!=null)onPcm.invoke(bytes,pts)else if(inputId==node.id)node.capture.pcm(bytes,pts)
  if(!transcribing){buffer.reset();voiced=false;quiet=0;continuing=false;continue}
- val audible=try{if(config.optString("vadEngine","silero")=="rms")energy>config.optDouble("rmsThreshold",.012).coerceIn(.003,.1)else{if(vad==null)vad=AudioVad(node);vad!!.probability(FloatArray(n){chunk[it]/32768f})>=config.optDouble("vadThreshold",.5)}}catch(e:Exception){if(System.currentTimeMillis()-lastVadError>30000){lastVadError=System.currentTimeMillis();node.record("asr_error",JSONObject().put("error",e.message).put("recording_audio_continues",true))};false}
+ val audible=try{if(config.optString("vadEngine","silero")=="rms"){sileroEpoch=-1L;energy>config.optDouble("rmsThreshold",.012).coerceIn(.003,.1)}else{if(vad==null)vad=AudioVad(node);sileroEpoch=sessionEpoch;vad!!.probability(FloatArray(n){chunk[it]/32768f})>=config.optDouble("vadThreshold",.5)}}catch(e:Exception){if(System.currentTimeMillis()-lastVadError>30000){lastVadError=System.currentTimeMillis();node.record("asr_error",JSONObject().put("error",e.message).put("recording_audio_continues",true))};false}
  if(!voiced&&!continuing&&!audible){preroll.add(bytes);while(preroll.size>7)preroll.removeFirst();continue}
  if(buffer.size()==0){stamp=Instant.ofEpochMilli(System.currentTimeMillis()-n*1000L/16000-preroll.sumOf{it.size}*1000L/32000).toString();while(preroll.isNotEmpty())buffer.write(preroll.removeFirst())}
  if(audible){voiced=true;quiet=0}else quiet+=n;buffer.write(bytes)

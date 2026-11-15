@@ -1,8 +1,9 @@
 function modelCloud(m){if(m?.kind!=='cloud'||m.vendor==='local')return false;try{return !['localhost','127.0.0.1','::1','[::1]'].includes(new URL(m.url).hostname)}catch{return false}}
-function modelIdentityKey(m){return modelCloud(m)?'cloud:'+String(m.url).replace(/\/+$/,'')+'|'+m.model:'terminal:'+m.node+'|'+(m.id||'')+'|'+m.model}
+function genericModelRoute(m){return !m.model&&!m.id&&['self','local','peer','pool'].includes(m.kind)}
+function modelIdentityKey(m){if(genericModelRoute(m))return 'automatic:'+m.kind+'|'+(m.node||'');return modelCloud(m)?'cloud:'+String(m.url).replace(/\/+$/,'')+'|'+m.model:'terminal:'+m.node+'|'+(m.id||'')+'|'+m.model}
 function modelRouteValue(m){const {terminal,key,authorizedHere,...r}=m;if(modelCloud(r)){delete r.node;r.scope='cloud'}return r}
 function modelUniqueRoutes(routes){const seen=new Set();return routes.map(modelRouteValue).filter(r=>{const key=modelIdentityKey(r);if(seen.has(key))return false;seen.add(key);return true})}
-function modelRouteMatches(a,b){return modelIdentityKey(a)===modelIdentityKey(b)||a.model===b.model&&modelCloud(a)===modelCloud(b)&&(modelCloud(a)?String(a.url).replace(/\/+$/,'')===String(b.url).replace(/\/+$/,''):a.node===b.node)}
+function modelRouteMatches(a,b){return modelIdentityKey(a)===modelIdentityKey(b)||!!a.model&&a.model===b.model&&modelCloud(a)===modelCloud(b)&&(modelCloud(a)?String(a.url).replace(/\/+$/,'')===String(b.url).replace(/\/+$/,''):a.node===b.node)}
 function modelDisplayLabel(m,s=state){return(m.label||m.model)+((m.kind==='agent'||m.protocol?.startsWith('xiaoyun-'))?' · Agent':'')+(m.protocol==='xiaoyun-lan-agent-v1'?'（内网直连）':modelCloud(m)?'（云端）':'（终端'+(m.terminal||s.terminals?.find(t=>t.id===m.node)?.name||(m.node===s.id?s.name:m.node)||'未指定')+'）')}
 function householdModelCatalog(s=state){const all=[],seen=new Set();for(const t of [{id:s.id,name:s.name,resources:s.resources},...(s.terminals||[]),...(s.peers||[])])for(const model of t.resources?.model_catalog||[]){const origin=model.node||t.id,m=modelRouteValue({...model,node:origin}),key=modelIdentityKey(m);if(seen.has(key))continue;seen.add(key);all.push({...m,terminal:modelCloud(m)?'云端':t.name||terminalDisplayName(s,{id:origin}),authorizedHere:t.id===s.id,key})}return all}
 function modelSupportsStage(m,stage){stage=stage==='video'?'vision':stage;return (m.stages?.includes(stage)||stage==='task'&&m.stages?.some(x=>['fast','deep'].includes(x)))&&(stage!=='vision'||m.inputs?.some(k=>['video','image'].includes(k)))}
@@ -10,8 +11,8 @@ function modelPriority(stage,m){return m.vendor==='local'?(['asr','speaker'].inc
 function modelRouteEditor(parent,stage){
  const routeStage=stage==='video'?'vision':stage,settings=cfg('pipeline'),catalog=householdModelCatalog().filter(m=>modelSupportsStage(m,routeStage));let entries=modelUniqueRoutes(structuredClone(settings.stagesByNode?.[state.id]?.[routeStage]||settings.stages?.[routeStage]||(routeStage==='task'?(settings.stagesByNode?.[state.id]?.deep||settings.stages?.deep||settings.stages?.fast):null)||[]));const box=el('section',undefined,'route-editor');parent.append(box);
  function paint(){box.replaceChildren();const head=el('div',undefined,'route-editor-heading');head.append(el('h3','模型优先级'),btn('恢复推荐顺序',()=>{entries=catalog.filter(m=>m.kind!=='agent'&&!m.protocol?.startsWith('xiaoyun-')).filter(m=>routeStage!=='archive'||!['qwen-deep','deepseek-deep'].includes(m.id)).sort((a,b)=>modelPriority(routeStage,a)-modelPriority(routeStage,b)||modelDisplayLabel(a).localeCompare(modelDisplayLabel(b))).map(m=>({...modelRouteValue(m),catalogId:m.id}));paint()}));box.append(head,el('p','按顺序尝试模型。云端模型由当前终端直接请求；本地模型按来源终端调用。','muted'));
- entries.forEach((entry,index)=>{const row=el('div',undefined,'route-row'),select=el('select');select.setAttribute('aria-label','第'+(index+1)+'优先模型');const match=catalog.find(m=>modelRouteMatches(m,entry)),placeholder=el('option',match?'请选择具体模型':entry.model?modelDisplayLabel(entry):'请选择具体模型');placeholder.value='';placeholder.disabled=!!match;placeholder.hidden=!!match;select.append(placeholder);for(const m of catalog){const o=el('option',modelDisplayLabel(m));o.value=m.key;select.append(o)}select.value=catalog.find(m=>modelRouteMatches(m,entry))?.key||'';select.onchange=()=>{const m=catalog.find(m=>m.key===select.value);if(m){entries[index]={...modelRouteValue(m),catalogId:m.id};entries=modelUniqueRoutes(entries);paint()}};row.append(el('span',index===0?'首选':String(index+1),'route-priority'),select,btn('上移',()=>{if(index){[entries[index-1],entries[index]]=[entries[index],entries[index-1]];paint()}}),btn('下移',()=>{if(index<entries.length-1){[entries[index+1],entries[index]]=[entries[index],entries[index+1]];paint()}}),btn('移除',()=>{entries.splice(index,1);paint()}));box.append(row)});
- if(!catalog.length)box.append(el('p','暂时没有适用的已授权模型，请配置云端授权或连接本地模型终端。','muted'));const bar=toolbar();bar.append(btn('添加模型',()=>{const candidate=catalog.find(m=>!entries.some(e=>modelRouteMatches(e,m)));if(!candidate)return notify('所有适用模型都已加入');entries.push({...modelRouteValue(candidate),catalogId:candidate.id});paint()}),btn('保存优先级',async()=>{if(!entries.length||entries.some(e=>!e.model||!modelCloud(e)&&!e.node||!catalog.some(m=>modelRouteMatches(m,e))))throw Error('请选择具体且适用于此节点的模型');entries=modelUniqueRoutes(entries);await api('configure',{key:'pipeline',value:routeStage==='asr'?{stagesByNode:{[state.id]:{[routeStage]:entries}}}:{stages:{[routeStage]:entries}},patch:true});notify('模型优先级已保存')},'primary'));box.append(bar)
+ entries.forEach((entry,index)=>{const row=el('div',undefined,'route-row'),select=el('select');select.setAttribute('aria-label','第'+(index+1)+'优先模型');const match=catalog.find(m=>modelRouteMatches(m,entry)),placeholder=el('option',match?'请选择具体模型':entry.model?modelDisplayLabel(entry):({self:'本机默认模型',local:'本机默认模型',peer:'其他在线终端',pool:'组网自动选择'})[entry.kind]||'请选择具体模型');placeholder.value='';placeholder.disabled=!!match;placeholder.hidden=!!match;select.append(placeholder);for(const m of catalog){const o=el('option',modelDisplayLabel(m));o.value=m.key;select.append(o)}select.value=catalog.find(m=>modelRouteMatches(m,entry))?.key||'';select.onchange=()=>{const m=catalog.find(m=>m.key===select.value);if(m){entries[index]={...modelRouteValue(m),catalogId:m.id};entries=modelUniqueRoutes(entries);paint()}};row.append(el('span',index===0?'首选':String(index+1),'route-priority'),select,btn('上移',()=>{if(index){[entries[index-1],entries[index]]=[entries[index],entries[index-1]];paint()}}),btn('下移',()=>{if(index<entries.length-1){[entries[index+1],entries[index]]=[entries[index],entries[index+1]];paint()}}),btn('移除',()=>{entries.splice(index,1);paint()}));box.append(row)});
+ if(!catalog.length)box.append(el('p','暂时没有适用的已授权模型，请配置云端授权或连接本地模型终端。','muted'));const bar=toolbar();bar.append(btn('添加模型',()=>{const candidate=catalog.find(m=>!entries.some(e=>modelRouteMatches(e,m)));if(!candidate)return notify('所有适用模型都已加入');entries.push({...modelRouteValue(candidate),catalogId:candidate.id});paint()}),btn('保存优先级',async()=>{if(!entries.length||entries.some(e=>!genericModelRoute(e)&&(!e.model||!modelCloud(e)&&!e.node||!catalog.some(m=>modelRouteMatches(m,e)))))throw Error('请选择具体且适用于此节点的模型');entries=modelUniqueRoutes(entries);await api('configure',{key:'pipeline',value:routeStage==='asr'?{stagesByNode:{[state.id]:{[routeStage]:entries}}}:{stages:{[routeStage]:entries}},patch:true});notify('模型优先级已保存')},'primary'));box.append(bar)
  }paint()
 }
 
@@ -29,7 +30,91 @@ async function modelResourcesPage(main,s){
  for(const m of groups.values()){const c=el('article',undefined,'model-resource-card'),title=el('div',undefined,'model-resource-title'),vendor=({qwen:'千问',deepseek:'DeepSeek',mimo:'MiMo',custom:'自定义网关'})[m.vendor]||m.vendor;title.append(el('span',vendor,'model-vendor '+m.vendor),el('span','已接入','model-resource-state'));c.append(title,el('h3',m.label||m.model),el('code',m.model,'model-resource-id'));const stages=el('div',undefined,'model-stage-chips');for(const label of new Set((m.stages||[]).map(stage=>modelStageNames[stage]||stage)))stages.append(el('span',label));c.append(stages,el('small',m.protocol==='xiaoyun-lan-agent-v1'?'内网 · 当前终端直接调用':modelCloud(m)?'云端 · 当前终端直接调用':'来源：'+m.sources.map(x=>[s.terminals?.find(t=>t.id===x.node)?.room,x.terminal].filter(Boolean).join(' · ')).join('、'),'muted'));if(m.vendor==='custom'){const g=configured.gateways.find(g=>g.id===m.id);if(g)c.append(btn('编辑接入',()=>modelGatewayEditor(g)))}grid.append(c)}
  for(const g of configured.gateways.filter(g=>!g.authorized)){const c=el('article',undefined,'model-resource-card');c.append(el('span','授权待同步','model-resource-state'),el('h3',g.name),el('code',g.model),btn('配置授权',()=>modelGatewayEditor(g)));grid.append(c)}
  if(!groups.size&&!configured.gateways.length)grid.append(el('p','还没有已授权的云模型，可添加授权或自定义模型接入。','muted'));cloud.append(grid);main.append(cloud);
- const local=el('section',undefined,'model-resource-section');local.append(el('h3','端侧模型'));const localGrid=el('div',undefined,'model-resource-grid');for(const p of packs.packs||[]){const c=el('article',undefined,'model-resource-card');c.append(el('h3',p.label||p.model||p.id),el('p',[p.bytes?Math.round(p.bytes/1024/1024)+' MiB':'本机资源',p.status||'',p.active?'使用中':''].filter(Boolean).join(' · '),'muted'));if(p.kind?.startsWith('tts-'))c.append(btn('音色设置',()=>nodeSettings('tts')));if(p.kind!=='builtin'&&p.kind!=='tts-cloud'&&!['sensevoice-builtin','eres2netv2-builtin'].includes(p.id))c.append(btn('卸载',async()=>{await api('models.remove',{id:p.id});await render()}));localGrid.append(c)}local.append(localGrid);main.append(local);
+ const local=el('section',undefined,'model-resource-section local-model-section');
+ const tabs=el('div',undefined,'local-model-tabs');
+ const localTab=btn('本地模型',()=>show('local')),cloudTab=btn('云端与网关',()=>show('cloud'));
+ tabs.append(localTab,cloudTab);
+ heading.after(tabs);main.append(local);
+ function show(tab){
+  modelResourceTab=tab;
+  local.hidden=tab!=='local';cloud.hidden=tab!=='cloud';
+  localTab.setAttribute('aria-pressed',String(tab==='local'));
+  cloudTab.setAttribute('aria-pressed',String(tab==='cloud'));
+ }
+ show(modelResourceTab);
+ await localModelResources(local,s,packs.packs||[]);
+}
+let modelResourceTab='cloud';
+const localModelStages={asr:'语音转写',speaker:'声纹识别与多人分段',vad:'语音活动检测',tts:'语音合成',model:'文字理解',vision:'视觉理解'};
+function localModelRequirement(row,platform){
+ const requirement=row.requirements?.[platform]||row.requirements?.desktop;
+ if(!requirement)return '已接入运行环境';
+ return [platform==='android'&&!row.requirements.android?'仅限 PC':requirement.arm64?'ARM64':'',
+  requirement.ram+' GB 内存',requirement.vram?'NVIDIA CUDA · '+requirement.vram+' GB 显存':'',
+  requirement.disk?requirement.disk+' GB 可用存储':''].filter(Boolean).join(' · ');
+}
+async function localModelResources(section,s,packs){
+ let timer,previous='';
+ const title=el('div',undefined,'local-model-summary');
+ const preferred=el('input');preferred.type='checkbox';
+ const option=el('label',undefined,'local-model-preference');option.append(preferred,el('span','安装后设为家庭首选'));
+ title.append(el('h3','本机模型'),el('p','按模型功能查看安装和运行状态。安装通过检查后可加入家庭的模型优先级。','muted'),option);
+ const results=el('div');section.append(title,results);
+ const platform=document.querySelector('meta[name="desktop-csrf"]')?'desktop':'android';
+ const builtins=new Set(['sensevoice-builtin','speakers-builtin','eres2netv2-builtin','vad-builtin']);
+ const stageFor=p=>p.kind?.startsWith('asr-')?'asr':p.kind?.startsWith('tts-')||p.kind==='legacy-vits'?'tts':p.kind==='speaker'?'speaker':p.kind==='vision'?'vision':'model';
+ async function update(){
+  let catalog;
+  try{catalog=await api('models.local.list')}catch(error){catalog={entries:[]};if(!packs.length)results.replaceChildren(el('p',error.message,'muted'))}
+  const known=new Set(catalog.entries.map(row=>row.id));
+  const extras=packs.filter(p=>!known.has(p.id)&&!builtins.has(p.id)&&p.kind!=='tts-cloud').map(p=>({
+   id:p.id,label:p.label||p.model||p.id,stage:stageFor(p),status:p.active||p.state==='正常'?'运行中':'已安装',
+   installed:true,active:!!p.active,external:true,description:p.bytes?Math.round(p.bytes/1024/1024)+' MiB':'已接入本机运行环境'
+  }));
+  const rows=[...catalog.entries,...extras];
+  const signature=JSON.stringify(rows);
+  if(signature!==previous&&rows.length){
+   previous=signature;results.replaceChildren();
+   for(const [stage,name] of Object.entries(localModelStages)){
+    const models=rows.filter(row=>row.stage===stage);
+    if(!models.length)continue;
+    const group=el('section',undefined,'local-model-group'),grid=el('div',undefined,'model-resource-grid');
+    group.append(el('h4',name),grid);
+    for(const row of models){
+     const card=el('article',undefined,'model-resource-card local-model-card');
+     card.dataset.modelId=row.id;card.dataset.modelStatus=row.status;
+     const head=el('div',undefined,'model-resource-title'),badge=el('span',row.job==='安装中'?'正在准备':row.status,'model-resource-state');
+     head.append(el('h3',row.label),badge);
+     card.append(head,el('p',row.description||'','muted'),el('small',localModelRequirement(row,platform),'local-model-requirement'));
+     if(row.reason||row.error)card.append(el('small',row.error||row.reason,'local-model-reason'));
+     const bar=toolbar();
+     if(row.source){
+      const source=el('a','模型来源');source.href=row.source;source.target='_blank';source.rel='noopener noreferrer';
+      bar.append(source);
+     }
+     const routable=['asr','tts'].includes(row.stage);
+     if(!row.external&&row.status!=='不可用'&&row.job!=='安装中'&&(!row.active||routable)){
+      const action=row.active?'设为首选':row.installed?'加载模型':'一键安装';
+      bar.append(btn(action,async()=>{
+       await launch(row,row.active||preferred.checked,routable);
+      },row.status==='可安装'?'primary':''));
+     }
+     if(row.external&&row.stage==='tts'&&platform==='android')bar.append(btn('音色设置',()=>nodeSettings('tts')));
+     if(row.external&&platform==='android')bar.append(btn('卸载',async()=>{await api('models.remove',{id:row.id});await render()}));
+     if(bar.childElementCount)card.append(bar);
+     grid.append(card);
+    }
+    results.append(group);
+   }
+  }
+  clearTimeout(timer);
+  if(rows.some(row=>row.job==='安装中'))timer=setTimeout(()=>{if(section.isConnected)update()},2000);
+ }
+ async function launch(row,preferred,adjust){
+  await api(row.installed?'models.local.activate':'models.local.install',{id:row.id,preferred,adjust});
+  await update();
+ }
+ await update();
 }
 async function agentGatewayDialog(){
  const d=modal('Agent 网关');

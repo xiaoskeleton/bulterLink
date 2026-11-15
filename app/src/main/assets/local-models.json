@@ -1,0 +1,160 @@
+[
+  {
+    "id": "sensevoice-builtin",
+    "label": "SenseVoice INT8",
+    "stage": "asr",
+    "description": "普通话、粤语和英语等语言的持续转写",
+    "source": "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
+    "requirements": {
+      "android": {
+        "ram": 4,
+        "arm64": false
+      },
+      "desktop": {
+        "ram": 4
+      }
+    },
+    "files": [
+      {
+        "path": "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/model.int8.onnx",
+        "size": 239233841,
+        "sha256": "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51",
+        "url": "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365bae/model.int8.onnx"
+      },
+      {
+        "path": "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/tokens.txt",
+        "size": 315894,
+        "sha256": "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc",
+        "url": "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365bae/tokens.txt"
+      }
+    ]
+  },
+  {
+    "id": "moss-transcribe-diarize",
+    "label": "MOSS Transcribe Diarize 0.9B",
+    "stage": "asr",
+    "description": "旧总控的 GPU 转写与多人分段",
+    "source": "https://huggingface.co/OpenMOSS-Team/MOSS-Transcribe-Diarize",
+    "repo": "OpenMOSS-Team/MOSS-Transcribe-Diarize",
+    "revision": "10304d926740cf5a5cee05a268086e3265197910",
+    "requirements": {
+      "android": null,
+      "desktop": {
+        "ram": 16,
+        "vram": 8,
+        "disk": 14
+      }
+    },
+    "engine": "moss"
+  },
+  {
+    "id": "paraformer-zh-int8",
+    "label": "Paraformer INT8",
+    "stage": "asr",
+    "description": "可选的中英转写，建议使用中端以上安卓终端",
+    "source": "https://huggingface.co/csukuangfj/sherpa-onnx-paraformer-zh-2024-03-09",
+    "requirements": {
+      "android": {
+        "ram": 6,
+        "arm64": true
+      },
+      "desktop": null
+    },
+    "files": [
+      {
+        "path": "model.int8.onnx",
+        "size": 227330205,
+        "sha256": "90bc03034ae1bef9575f8cc798cd1519c8be8aa9e8b458a033e32017ff4d584c",
+        "url": "https://huggingface.co/csukuangfj/sherpa-onnx-paraformer-zh-2024-03-09/resolve/main/model.int8.onnx"
+      },
+      {
+        "path": "tokens.txt",
+        "size": 75354,
+        "sha256": "6c0e3b35cece259829e6cb5b8d90d13db88f61ea3a2953d11898e4b2bfd7a2e2",
+        "url": "https://huggingface.co/csukuangfj/sherpa-onnx-paraformer-zh-2024-03-09/resolve/main/tokens.txt"
+      }
+    ],
+    "pack": {
+      "kind": "asr-paraformer",
+      "config": {
+        "model": "model.int8.onnx",
+        "tokens": "tokens.txt"
+      }
+    }
+  },
+  {
+    "id": "speakers-builtin",
+    "label": "ERes2NetV2 + Pyannote",
+    "stage": "speaker",
+    "description": "识别家庭成员声纹，并对多人录音分段",
+    "source": "https://k2-fsa.github.io/sherpa/onnx/speaker-diarization/models.html",
+    "requirements": {
+      "android": {
+        "ram": 4,
+        "arm64": false
+      },
+      "desktop": {
+        "ram": 4
+      }
+    },
+    "files": [
+      {
+        "path": "speakers/eres2netv2.onnx",
+        "size": 71441526,
+        "sha256": "bf1a75b9930474cf3389ef415e6e5d38ca96fea4a3a00f7e301d080a58ee2239",
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx"
+      },
+      {
+        "path": "speakers/segmentation.onnx",
+        "size": 5992913,
+        "sha256": "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+        "url": "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/model.onnx"
+      }
+    ]
+  },
+  {
+    "id": "vad-builtin",
+    "label": "Silero VAD",
+    "stage": "vad",
+    "description": "检测人声和静音，用于本地音频断句",
+    "source": "https://github.com/snakers4/silero-vad",
+    "requirements": {
+      "android": {
+        "ram": 2,
+        "arm64": false
+      },
+      "desktop": {
+        "ram": 4
+      }
+    },
+    "files": [
+      {
+        "path": "vad/silero_vad.onnx",
+        "size": 643854,
+        "sha256": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+        "mirrors": [
+          "https://huggingface.co/akm9191/silero-vad-onnx/resolve/ce75b491cbab8e530f7b3323c8fd095cbf9f52f4/silero_vad.onnx"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "qwen3-tts-cuda",
+    "label": "Qwen3‑TTS 0.6B 加速版",
+    "stage": "tts",
+    "description": "旧总控的 CUDA Graph 语音合成",
+    "source": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",
+    "repo": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",
+    "revision": "85e237c12c027371202489a0ec509ded67b5e4b5",
+    "requirements": {
+      "android": null,
+      "desktop": {
+        "ram": 16,
+        "vram": 8,
+        "disk": 14
+      }
+    },
+    "engine": "qwen"
+  }
+]
