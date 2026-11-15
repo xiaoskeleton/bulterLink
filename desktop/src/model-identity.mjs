@@ -1,0 +1,5 @@
+export function cloudModel(route){if(route?.kind!=='cloud'||route.vendor==='local')return false;try{return !['localhost','127.0.0.1','::1','[::1]'].includes(new URL(route.url).hostname)}catch{return false}}
+export function modelIdentity(route){return cloudModel(route)?'cloud:'+String(route.url).replace(/\/+$/,'')+'|'+route.model:'terminal:'+route.node+'|'+(route.id||'')+'|'+route.model}
+export function normalizeModelRoute(route){const value={...route};if(cloudModel(value)){delete value.node;value.scope='cloud'}return value}
+export function uniqueModelRoutes(routes=[]){const seen=new Set();return routes.map(normalizeModelRoute).filter(r=>{const key=modelIdentity(r);if(seen.has(key))return false;seen.add(key);return true})}
+export function normalizePipeline(value){const result=structuredClone(value);for(const [stage,routes]of Object.entries(result.stages||{}))if(Array.isArray(routes))result.stages[stage]=uniqueModelRoutes(routes);for(const stages of Object.values(result.stagesByNode||{}))for(const[stage,routes]of Object.entries(stages))if(Array.isArray(routes))stages[stage]=uniqueModelRoutes(routes);return result}

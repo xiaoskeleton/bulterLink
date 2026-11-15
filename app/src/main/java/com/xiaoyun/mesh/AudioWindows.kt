@@ -1,0 +1,12 @@
+package com.xiaoyun.mesh
+import org.json.JSONObject
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+/** Bounded live PCM, keyed by stable input device. Raw recordings remain the durable evidence. */
+class AudioWindows{
+ private data class Part(val start:Long,val pcm:ByteArray){val end get()=start+pcm.size/32.0}
+ private val sources=LinkedHashMap<String,java.util.ArrayDeque<Part>>();private val sessions=HashMap<String,String>()
+ @Synchronized fun add(source:String,session:String,pcm:ByteArray,start:Long){if(pcm.isEmpty()||pcm.size%2!=0)return;if(sessions[source]!=session){sources.remove(source);sessions[source]=session};val rows=sources.getOrPut(source){java.util.ArrayDeque()};rows.add(Part(start,pcm.copyOf()));while(rows.isNotEmpty()&&(start-rows.first.start>16000||rows.sumOf{it.pcm.size}>600000))rows.removeFirst();while(sources.size>9){val oldest=sources.keys.first();sources.remove(oldest);sessions.remove(oldest)}}
+ @Synchronized fun clear(source:String){sources.remove(source);sessions.remove(source)}
+ @Synchronized fun window(source:String,from:Long,to:Long):JSONObject{require(to>from&&to-from<=5000){"音画时间窗口无效"};val samples=((to-from)*16).toInt();val pcm=ByteArray(samples*2);val covered=BooleanArray(samples);for(p in sources[source]?:emptyList<Part>()){val first=maxOf(0,kotlin.math.round((p.start-from)*16.0).toInt());val last=minOf(samples,kotlin.math.round((p.end-from)*16).toInt());val offset=maxOf(0,kotlin.math.round((from-p.start)*16.0).toInt());val count=minOf(last-first,p.pcm.size/2-offset);if(count<=0)continue;p.pcm.copyInto(pcm,first*2,offset*2,(offset+count)*2);covered.fill(true,first,first+count)};val count=covered.count{it};val coverage=count.toDouble()/samples;val out=JSONObject().put("from_ms",from).put("to_ms",to).put("duration_ms",to-from).put("sample_rate",16000).put("coverage",coverage).put("audio_present",coverage>=.9).put("clock_basis","source_pcm_timestamps");if(coverage<.9)return out.put("reason",if(count>0)"audio_gap"else"no_matching_audio");val header=ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN);header.put("RIFF".toByteArray()).putInt(pcm.size+36).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1.toShort()).putShort(1.toShort()).putInt(16000).putInt(32000).putShort(2.toShort()).putShort(16.toShort()).put("data".toByteArray()).putInt(pcm.size);return out.put("wav",android.util.Base64.encodeToString(header.array()+pcm,android.util.Base64.NO_WRAP))}
+}

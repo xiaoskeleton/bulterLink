@@ -1,0 +1,9 @@
+package com.xiaoyun.mesh
+import java.io.File
+import org.json.*
+object HouseholdReset{
+ fun run(old:MeshNode,mode:String):JSONObject{require(mode in listOf("create","join"));require(old.prefs.getBoolean("familyRemoved",false)){"只有已移出的终端可以重新初始化家庭"};val app=old.app;val listeners=old.listeners.toList();val latch=java.util.concurrent.CountDownLatch(1);android.os.Handler(android.os.Looper.getMainLooper()).post{app.stopService(android.content.Intent(app,MeshService::class.java));latch.countDown()};latch.await(5,java.util.concurrent.TimeUnit.SECONDS);val deadline=System.currentTimeMillis()+5000;while(MeshService.node!=null&&System.currentTimeMillis()<deadline)Thread.sleep(20);require(MeshService.node==null){"终端仍在停止，请稍后重试"}
+ val backup=File(app.filesDir,"families/"+java.time.Instant.now().toString().replace(':','-')).apply{mkdirs()};val snapshot=JSONObject();for((k,v)in old.prefs.all)snapshot.put(k,if(v is Set<*>)JSONArray(v.toList())else v);File(backup,"private.json").writeText(snapshot.toString());val db=app.getDatabasePath("mesh.db");for(suffix in listOf("","-wal","-shm")){val file=File(db.path+suffix);if(file.exists())require(file.renameTo(File(backup,file.name))){"旧家庭数据库未能备份"}};for(name in listOf("wiki","members","audio","frames","recordings","operations.jsonl","logs","tts-cache")){val file=File(app.filesDir,name);if(file.exists())require(file.renameTo(File(backup,name))){"旧家庭资料未能备份"}}
+ old.prefs.edit().clear().putString("id",old.id).putString("listenPort",old.listenPort.toString()).putBoolean("microphoneDesired",false).putBoolean("cameraDesired",false).putString("setupPreferredMode",mode).commit();val next=MeshService.obtain(app);next.listeners.addAll(listeners);old.listeners.clear();app.startForegroundService(android.content.Intent(app,MeshService::class.java));return JSONObject().put("reset",true).put("backed_up",true)
+ }
+}

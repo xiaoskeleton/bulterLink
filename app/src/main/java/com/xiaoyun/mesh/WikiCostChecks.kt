@@ -1,0 +1,11 @@
+package com.xiaoyun.mesh
+import org.json.*
+object WikiCostChecks{
+ fun run(node:MeshNode):JSONObject{require(android.os.Build.HARDWARE in listOf("ranchu","goldfish"));val old=node.store.get("config/model_runtime");val path="家庭认识/合并版本测试.md"
+  try{node.route("put",JSONObject().put("key","config/model_runtime").put("value",JSONObject().put("paused",true)));val error=runCatching{node.modelScheduler.run("model",JSONObject().put("_local_only",true).put("request",JSONObject()))}.exceptionOrNull();require(error?.message?.contains("费用排查")==true)
+   node.route("file.write",JSONObject().put("path",path).put("text","基础资料"));val base=node.store.get("wiki/$path")!!;node.route("file.write",JSONObject().put("path",path).put("text","分支A"));val a=node.store.get("wiki/$path")!!;val b=JSONObject().put("id",java.util.UUID.randomUUID()).put("node","fixture-other").put("key","wiki/$path").put("clock",node.store.clock("fixture-other")).put("base_clock",base.getString("clock")).put("value","分支B").put("deleted",false)
+   node.route("file.write",JSONObject().put("path",path).put("text","合并AB").put("expected_clock",a.getString("clock")).put("merge_parent_clocks",JSONArray().put(a.getString("clock")).put(b.getString("clock"))));node.merge(JSONArray().put(b));require(node.store.get("wiki/$path")!!.getString("value")=="合并AB");val conflicts=node.store.prefix("conflicts/wiki/");require(conflicts.keys().asSequence().none{val c=conflicts.getJSONObject(it);c.optString("path")==path&&c.optString("status")=="pending"});return JSONObject().put("direct_model_pause",true).put("both_parents_preserved",true).put("late_branch_not_remerged",true).put("model_calls",0)
+  }finally{node.route("put",JSONObject().put("key","wiki/$path").put("deleted",true));node.route("put",JSONObject().put("key","config/model_runtime").apply{if(old==null)put("deleted",true)else put("value",old.get("value"))})}
+ }
+ fun aec():JSONObject{require(android.os.Build.HARDWARE in listOf("ranchu","goldfish"));val r=MicrophoneReader(maxOf(android.media.AudioRecord.getMinBufferSize(16000,android.media.AudioFormat.CHANNEL_IN_MONO,android.media.AudioFormat.ENCODING_PCM_16BIT),6400),true);return try{require(r.state==android.media.AudioRecord.STATE_INITIALIZED);r.processingStatus().put("capture_initialized",true).put("model_calls",0)}finally{r.release()}}
+}

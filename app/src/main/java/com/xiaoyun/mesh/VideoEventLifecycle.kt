@@ -1,0 +1,147 @@
+package com.xiaoyun.mesh
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.Instant
+
+class VideoEventLifecycle(private val node:MeshNode){
+ private val prefix="events/household-lifecycle/"
+ private val priorities=listOf("low","normal","high")
+
+ private val current="life/event-current/"
+ private val ended="life/event-ended/"
+
+ private fun active(at:Long):List<JSONObject>{
+  val rows=node.store.prefix(current,256)
+  return rows.keys().asSequence().mapNotNull(rows::optJSONObject).filter{
+   it.optLong("observed_ms") in (at-86400000)..at&&node.store.get(ended+it.getString("id"))?.optBoolean("deleted")!=false
+  }.groupBy{it.getString("id")}.values.map{group->group.maxWith(compareBy<JSONObject>{it.optLong("observed_ms")}.thenBy{it.optString("camera")})}
+ }
+
+ fun context(camera:String,at:Long):List<JSONObject>{
+  val rows=active(at).sortedByDescending{it.optLong("observed_ms")}
+  val (local,remote)=rows.partition{it.optString("camera")==camera}
+  return (local.take(8)+remote.take(maxOf(4,12-local.size))+local.drop(8).take(4)).take(12).map{row->
+   JSONObject().put("id",row.getString("id")).put("title",row.optString("activity_label")).put("subject",row.optString("subject"))
+    .put("detail",row.optString("activity_context")).put("importance",row.optString("importance"))
+    .put("camera",row.optString("camera")).put("room",row.optString("room")).put("started_ms",row.optLong("started_ms"))
+    .put("last_seen_ms",row.optLong("observed_ms"))
+  }
+ }
+
+ fun forObservation(key:String):JSONObject{
+  val nodes=JSONArray();val result=JSONObject().put("nodes",nodes)
+  if(!key.startsWith("events/"))return result
+  val row=node.store.get(key)?.takeUnless{it.optBoolean("deleted")}?.optJSONObject("value")?:return result
+  if(row.optString("kind")!="video_observation")return result
+  val operations=row.optJSONObject("analysis")?.optJSONArray("event_operations")?:return result
+  val start=row.optLong("started_ms");val end=row.optLong("ended_ms")
+  if(start<=0||end<start)return result
+  val suffix=ScheduledTasks.hash(key).take(16);val seen=HashSet<String>()
+  for(i in 0 until minOf(16,operations.length())){
+   val operation=operations.optJSONObject(i)?:continue
+   val create=operation.optString("action")=="create"
+   val id=if(create||operation.optString("action")=="instant")ScheduledTasks.hash("$key:$i").take(32) else operation.optString("event_id")
+   if(!id.matches(Regex("[a-f0-9]{32}")))continue
+   val offsets=listOf(operation.optDouble("offset_ms"),operation.optDouble("end_offset_ms"))
+   for((index,offset) in offsets.withIndex()){
+    if(index==1&&(!create||!offset.isFinite()))continue
+    val at=if(offset.isFinite())start+kotlin.math.round(offset.coerceIn(0.0,(end-start).toDouble())).toLong() else end
+    val stem=prefix+id+"/";val timestamp=Instant.ofEpochMilli(at).toString();val tail="-"+suffix+(if(index==1)"-end" else "")
+    val entry=node.store.get(stem+timestamp+tail)?:if(at%1000L==0L)node.store.get(stem+timestamp.replace("Z",".000Z")+tail) else null
+    val item=entry?.takeUnless{it.optBoolean("deleted")}?.optJSONObject("value")?:continue
+    if(seen.add(id+":"+item.optString("phase")))nodes.put(item)
+   }
+  }
+  return result
+ }
+
+ fun read(args:JSONObject):JSONObject{
+  val id=args.optString("id");require(id.matches(Regex("[a-f0-9]{32}"))){"无效的家庭事件 ID"}
+  val stem=prefix+id+"/";val ceiling=stem.dropLast(1)+"0";val before=args.optString("before")
+  require(before.isEmpty()||before.startsWith(stem)&&before<ceiling){"无效的事件游标"}
+  val limit=args.optInt("limit",24).coerceIn(1,100);val nodes=JSONArray();var next=""
+  node.store.db.rawQuery("SELECT k,json FROM kv INDEXED BY kv_key_live WHERE deleted=0 AND k>=? AND k<? ORDER BY k DESC LIMIT ?",arrayOf(stem,before.ifBlank{ceiling},(limit+1).toString())).use{cursor->
+   var last=""
+   while(cursor.moveToNext()){
+    if(nodes.length()==limit){next=last;break}
+    last=cursor.getString(0);nodes.put(JSONObject(cursor.getString(1)).getJSONObject("value"))
+   }
+  }
+  return JSONObject().put("id",id).put("nodes",nodes).put("before",next)
+ }
+
+ data class Result(val lowUpdatesOnly:Boolean=false,val highPriority:Boolean=false)
+
+ fun apply(analysis:JSONObject,clip:VideoClipGate.Clip,camera:String,observation:String,offered:List<JSONObject>,objectHints:JSONObject=JSONObject()):Result{
+  val ops=analysis.optJSONArray("event_operations")?:return Result()
+  if(ops.length()==0)return Result()
+  val available=active(clip.end).associateBy{it.getString("id")}
+  val objects=HashMap<String,JSONObject>()
+  for(field in listOf("candidates","nearby_catalog")){
+   val candidates=objectHints.optJSONArray(field)?:continue
+   for(i in 0 until candidates.length()){
+    val candidate=candidates.optJSONObject(i)?:continue
+    val ids=listOf("track_id","id","object_id").map{candidate.optString(it)}.filter{it.isNotBlank()}
+    val id=ids.firstOrNull()?:continue
+    for(alias in ids)objects[alias]=JSONObject().put("id",id).put("name",candidate.optString("name"))
+   }
+  }
+  val permitted=offered.map{it.getString("id")}.toSet()
+  val seen=HashSet<String>()
+  var highPriority=false
+  var lowUpdatesOnly=ops.length()<=16
+  for(i in 0 until minOf(16,ops.length())){
+   val op=ops.optJSONObject(i)
+   if(op==null){lowUpdatesOnly=false;continue}
+   val action=op.optString("action");val create=action=="create";val instant=action=="instant";val fresh=create||instant
+   val id=if(fresh)ScheduledTasks.hash("$observation:$i").take(32) else op.optString("event_id")
+   val old=if(fresh)null else available[id]
+   val title=op.optString("title").trim().take(80);val detail=op.optString("detail").trim().take(300)
+   val priority=priorities.indexOf(op.optString("importance"))
+   if(action !in listOf("create","instant","update","end")||priority<0||detail.isEmpty()||
+    (if(fresh)title.isEmpty() else old==null||id !in permitted||id in seen)){
+    lowUpdatesOnly=false;continue
+   }
+   seen.add(id)
+   val offset=op.optDouble("offset_ms").takeIf{it.isFinite()}?.coerceIn(0.0,(clip.end-clip.start).toDouble())
+   val observed=offset?.let{clip.start+kotlin.math.round(it).toLong()}?:clip.end
+   if(old!=null&&observed<old.optLong("observed_ms")){lowUpdatesOnly=false;continue}
+   val importance=priorities[priority]
+   val member=op.optString("member_id");val profile=node.store.get("people/$member/profile")?.takeUnless{it.optBoolean("deleted")}?.optJSONObject("value")
+   val related=LinkedHashMap<String,JSONObject>()
+   old?.optJSONArray("event_objects")?.let{for(i in 0 until it.length()){val item=it.getJSONObject(i);related[item.getString("id")]=item}}
+   op.optJSONArray("object_ids")?.let{for(i in 0 until minOf(8,it.length()))objects[it.optString(i)]?.let{item->related[item.getString("id")]=item}}
+   val input=node.inputContext(camera);val configuredRoom=input.optString("room")
+   val evidence=JSONObject().put("event_key",observation).put("source_device_id",camera).put("owner_node_id",node.id)
+    .put("from_ms",clip.start).put("to_ms",clip.end)
+   val at=Instant.ofEpochMilli(observed).toString()
+   val endTime=op.optDouble("end_offset_ms").takeIf{it in (observed-clip.start).toDouble()..(clip.end-clip.start).toDouble()}?.let{clip.start+kotlin.math.round(it).toLong()}
+   val row=JSONObject().put("kind","life_activity").put("id",id).put("phase",if(instant)"instant" else if(create)"start" else if(action=="end")"end" else "update")
+    .put("activity_label",title.ifBlank{old?.optString("activity_label").orEmpty()}).put("type",old?.optString("type")?:op.optString("activity_type").take(40).ifBlank{"other"})
+    .put("subject",profile?.optString("name")?:op.optString("subject").trim().take(80).ifBlank{old?.optString("subject").orEmpty()})
+    .put("member_id",if(profile!=null)member else old?.optString("member_id").orEmpty()).put("verified_member",profile!=null||old?.optBoolean("verified_member")==true)
+    .put("activity_context",detail).put("importance",importance).put("event_objects",JSONArray(related.values.take(8))).put("camera",camera)
+    .put("room",node.rooms.location(camera,configuredRoom)).put("room_id",node.rooms.roomId(camera,configuredRoom)).put("observed_ms",observed)
+    .put("started_ms",old?.optLong("started_ms")?:observed).put("ended_ms",if(instant)endTime?:observed else if(action=="end")observed else JSONObject.NULL)
+    .put("evidence",evidence).put("first_evidence",old?.optJSONObject("first_evidence")?:evidence).put("at",at)
+   val key=prefix+id+"/"+at+"-"+ScheduledTasks.hash(observation).take(16)
+   if(node.store.get(key)?.optBoolean("deleted")==false){lowUpdatesOnly=false;continue}
+   node.route("put",JSONObject().put("key",key).put("value",row))
+   if(action=="end")put(ended+id,JSONObject().put("observed_ms",observed).put("evidence",evidence))
+   else if(create&&endTime!=null){
+    val end=endTime;val endedAt=Instant.ofEpochMilli(end).toString()
+    put(prefix+id+"/"+endedAt+"-"+ScheduledTasks.hash(observation).take(16)+"-end",JSONObject(row.toString()).put("phase","end").put("at",endedAt).put("observed_ms",end).put("ended_ms",end))
+    put(ended+id,JSONObject().put("observed_ms",end).put("evidence",evidence))
+   }else if(!instant){
+    val currentKey=current+id+"/"+ScheduledTasks.hash(camera).take(16)
+    if((node.store.get(currentKey)?.optJSONObject("value")?.optLong("observed_ms")?:-1)<=observed)put(currentKey,row)
+   }
+   highPriority=highPriority||importance=="high"
+   lowUpdatesOnly=lowUpdatesOnly&&action=="update"&&importance=="low"
+  }
+  return Result(lowUpdatesOnly,highPriority)
+ }
+
+ private fun put(key:String,value:JSONObject){node.route("put",JSONObject().put("key",key).put("value",value))}
+}

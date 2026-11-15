@@ -1,0 +1,138 @@
+[
+  {
+    "id": "qwen-fast",
+    "vendor": "qwen",
+    "model": "qwen3.8-flash",
+    "label": "Qwen3.8-Flash",
+    "stages": [
+      "fast",
+      "compression",
+      "archive"
+    ],
+    "inputs": [
+      "text",
+      "image",
+      "video"
+    ],
+    "url": "https://maas.qianwenaiapi.com/compatible-mode/v1",
+    "credential": "qwen"
+  },
+  {
+    "id": "qwen-deep",
+    "vendor": "qwen",
+    "model": "qwen3.8-max",
+    "label": "Qwen3.8-Max",
+    "stages": [
+      "deep",
+      "archive"
+    ],
+    "inputs": [
+      "text",
+      "image",
+      "video"
+    ],
+    "url": "https://maas.qianwenaiapi.com/compatible-mode/v1",
+    "credential": "qwen"
+  },
+  {
+    "id": "qwen-omni",
+    "vendor": "qwen",
+    "model": "qwen3.8-omni-flash",
+    "label": "Qwen3.8-Omni-Flash",
+    "stages": [
+      "vision",
+      "asr",
+      "fast",
+      "deep"
+    ],
+    "inputs": [
+      "text",
+      "image",
+      "audio",
+      "video"
+    ],
+    "url": "https://maas.qianwenaiapi.com/compatible-mode/v1",
+    "credential": "qwen"
+  },
+  {
+    "id": "qwen-tts",
+    "vendor": "qwen",
+    "model": "qwen-audio-3.1-tts-flash",
+    "label": "Qwen3.1-TTS-Flash",
+    "stages": [
+      "tts"
+    ],
+    "inputs": [
+      "text"
+    ],
+    "url": "https://maas.qianwenaiapi.com/api/v1/services/audio/tts/SpeechSynthesizer",
+    "credential": "qwen"
+  },
+  {
+    "id": "deepseek-fast",
+    "vendor": "deepseek",
+    "model": "deepseek-flash",
+    "label": "DeepSeek V4 Flash",
+    "stages": [
+      "fast",
+      "compression",
+      "archive"
+    ],
+    "inputs": [
+      "text"
+    ],
+    "url": "https://api.deepseek.com",
+    "credential": "deepseek"
+  },
+  {
+    "id": "deepseek-deep",
+    "vendor": "deepseek",
+    "model": "deepseek-v4-pro",
+    "label": "DeepSeek V4 Pro",
+    "stages": [
+      "deep",
+      "archive"
+    ],
+    "inputs": [
+      "text"
+    ],
+    "url": "https://api.deepseek.com",
+    "credential": "deepseek"
+  },
+  {
+    "id": "mimo-omni",
+    "vendor": "mimo",
+    "model": "mimo-v2.6-flash",
+    "label": "MiMo V2.6 Flash",
+    "stages": [
+      "fast",
+      "deep",
+      "archive",
+      "compression",
+      "vision",
+      "asr"
+    ],
+    "inputs": [
+      "text",
+      "image",
+      "audio",
+      "video"
+    ],
+    "url": "https://api.xiaomimimo.com/v1",
+    "credential": "mimo"
+  },
+  {
+    "id": "mimo-tts",
+    "vendor": "mimo",
+    "model": "mimo-v2.5-tts",
+    "label": "MiMo V2.5 TTS",
+    "stages": [
+      "tts"
+    ],
+    "inputs": [
+      "text"
+    ],
+    "url": "https://api.xiaomimimo.com/v1",
+    "credential": "mimo"
+  }
+]

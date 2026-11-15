@@ -1,0 +1,876 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "no_change": {
+      "const": true
+    },
+    "caption": {
+      "type": "string"
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/change"
+      }
+    },
+    "event_operations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/event"
+      }
+    },
+    "sightings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/sighting"
+      }
+    },
+    "activities": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/activity"
+      }
+    },
+    "risks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/risk"
+      }
+    },
+    "rule_matches": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/rule"
+      }
+    },
+    "baseline_updates": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/region"
+      }
+    },
+    "scene_comparison": {
+      "$ref": "#/$defs/comparison"
+    },
+    "related_view_request": {
+      "$ref": "#/$defs/related"
+    },
+    "occupancy": {
+      "enum": [
+        "empty",
+        "present",
+        "unknown"
+      ]
+    },
+    "lens_obstruction": {
+      "$ref": "#/$defs/obstruction"
+    },
+    "deep_analysis": {
+      "$ref": "#/$defs/deep"
+    },
+    "screen_region": {
+      "$ref": "#/$defs/screen"
+    }
+  },
+  "additionalProperties": false,
+  "anyOf": [
+    {
+      "required": [
+        "no_change"
+      ],
+      "maxProperties": 1
+    },
+    {
+      "required": [
+        "caption"
+      ],
+      "not": {
+        "required": [
+          "no_change"
+        ]
+      }
+    },
+    {
+      "required": [
+        "changes"
+      ],
+      "not": {
+        "required": [
+          "no_change"
+        ]
+      }
+    },
+    {
+      "required": [
+        "event_operations"
+      ],
+      "not": {
+        "required": [
+          "no_change"
+        ]
+      }
+    },
+    {
+      "required": [
+        "sightings"
+      ],
+      "not": {
+        "required": [
+          "no_change"
+        ]
+      }
+    },
+    {
+      "required": [
+        "activities"
+      ],
+      "not": {
+        "required": [
+          "no_change"
+        ]
+      }
+    },
+    {
+      "required": [
+        "risks"
+      ],
+      "not": {
+        "required": [
+          "no_change"
+        ]
+      }
+    },
+    {
+      "required": [
+        "rule_matches"
+      ],
+      "not": {
+        "required": [
+          "no_change"
+        ]
+      }
+    },
+    {
+      "required": [
+        "baseline_updates"
+      ],
+      "not": {
+        "required": [
+          "no_change"
+        ]
+      }
+    },
+    {
+      "required": [
+        "scene_comparison"
+      ],
+      "not": {
+        "required": [
+          "no_change"
+        ]
+      }
+    },
+    {
+      "required": [
+        "related_view_request"
+      ],
+      "not": {
+        "required": [
+          "no_change"
+        ]
+      }
+    },
+    {
+      "required": [
+        "occupancy"
+      ],
+      "not": {
+        "required": [
+          "no_change"
+        ]
+      }
+    },
+    {
+      "required": [
+        "lens_obstruction"
+      ],
+      "not": {
+        "required": [
+          "no_change"
+        ]
+      }
+    },
+    {
+      "required": [
+        "deep_analysis"
+      ],
+      "not": {
+        "required": [
+          "no_change"
+        ]
+      }
+    },
+    {
+      "required": [
+        "screen_region"
+      ],
+      "not": {
+        "required": [
+          "no_change"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "change": {
+      "type": "object",
+      "properties": {
+        "subject": {
+          "type": "string"
+        },
+        "change": {
+          "type": "string"
+        },
+        "location": {
+          "type": "string"
+        },
+        "member_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "change"
+      ]
+    },
+    "event": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "enum": [
+            "instant",
+            "create",
+            "update",
+            "end"
+          ]
+        },
+        "importance": {
+          "enum": [
+            "low",
+            "normal",
+            "high"
+          ]
+        },
+        "detail": {
+          "type": "string"
+        },
+        "offset_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4000
+        },
+        "end_offset_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4000
+        },
+        "event_id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "activity_type": {
+          "type": "string"
+        },
+        "member_id": {
+          "type": "string"
+        },
+        "object_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "action",
+        "importance",
+        "detail",
+        "offset_ms"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "const": "update"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "event_id"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "const": "end"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "event_id"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "const": "instant"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "title",
+              "subject",
+              "activity_type"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "const": "create"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "title",
+              "subject",
+              "activity_type"
+            ]
+          }
+        }
+      ]
+    },
+    "sighting": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "person",
+            "pet",
+            "object"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "member_id": {
+          "type": "string"
+        },
+        "member_identity": {
+          "enum": [
+            "new"
+          ]
+        },
+        "position": {
+          "type": "string"
+        },
+        "room_position": {
+          "type": "string"
+        },
+        "location": {
+          "type": "string"
+        },
+        "frame_position": {
+          "type": "string"
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "bbox_2d": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 999
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "frame_offset_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4000
+        },
+        "identity": {
+          "enum": [
+            "existing",
+            "new",
+            "uncertain"
+          ]
+        },
+        "identity_evidence": {
+          "type": "string"
+        },
+        "object_id": {
+          "type": "string"
+        },
+        "color": {
+          "type": "string"
+        },
+        "feature": {
+          "type": "string"
+        },
+        "owner_name": {
+          "type": "string"
+        },
+        "owner_evidence": {
+          "type": "string"
+        },
+        "motion": {
+          "$ref": "#/$defs/motion"
+        },
+        "crop_quality": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "view_angle": {
+          "enum": [
+            "front",
+            "side",
+            "top",
+            "rear",
+            "unknown"
+          ]
+        },
+        "person_bbox_2d": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 999
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "person_track": {
+          "enum": [
+            "continued",
+            "left",
+            "rear",
+            "side"
+          ]
+        },
+        "clothing": {
+          "type": "string",
+          "maxLength": 80
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "confidence"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "member_identity"
+            ],
+            "properties": {
+              "member_identity": {
+                "const": "new"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "visible",
+              "bbox_2d",
+              "frame_offset_ms"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "identity"
+            ],
+            "properties": {
+              "identity": {
+                "const": "existing"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "object_id",
+              "identity_evidence"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "identity"
+            ],
+            "properties": {
+              "identity": {
+                "const": "new"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "room_position",
+              "identity_evidence",
+              "visible",
+              "bbox_2d",
+              "frame_offset_ms",
+              "crop_quality",
+              "view_angle"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "bbox_2d"
+            ]
+          },
+          "then": {
+            "required": [
+              "frame_offset_ms"
+            ]
+          }
+        }
+      ]
+    },
+    "motion": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "enum": [
+            "pickup",
+            "carry_out",
+            "carry_in",
+            "put_down",
+            "drink",
+            "use",
+            "move"
+          ]
+        },
+        "direct": {
+          "const": true
+        },
+        "single_item": {
+          "type": "boolean"
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "member_id": {
+          "type": "string"
+        },
+        "from_position": {
+          "type": "string"
+        },
+        "previous_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "direct",
+        "single_item",
+        "confidence"
+      ]
+    },
+    "activity": {
+      "type": "object",
+      "properties": {
+        "subject": {
+          "type": "string"
+        },
+        "member_id": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "target": {
+          "type": "string"
+        },
+        "context": {
+          "type": "string"
+        },
+        "action_label": {
+          "type": "string"
+        },
+        "co_participants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "member_id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "evidence": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "member_id",
+              "name",
+              "evidence"
+            ]
+          }
+        }
+      },
+      "required": [
+        "subject",
+        "type",
+        "status",
+        "confidence"
+      ]
+    },
+    "risk": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "evidence": {
+          "type": "string"
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "direct_visual_evidence": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "evidence",
+        "confidence",
+        "direct_visual_evidence"
+      ]
+    },
+    "rule": {
+      "type": "object",
+      "properties": {
+        "rule_id": {
+          "type": "string"
+        },
+        "matches": {
+          "type": "boolean"
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "evidence": {
+          "type": "string"
+        },
+        "member_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule_id",
+        "matches",
+        "confidence"
+      ]
+    },
+    "region": {
+      "type": "object",
+      "properties": {
+        "region": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "addition",
+            "layout_change",
+            "visibility"
+          ]
+        },
+        "visibility": {
+          "enum": [
+            "visible",
+            "occluded",
+            "unknown"
+          ]
+        },
+        "description": {
+          "type": "string"
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "region",
+        "type",
+        "visibility",
+        "description",
+        "confidence"
+      ]
+    },
+    "comparison": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "temporary_occlusion",
+            "lighting",
+            "camera_repositioned",
+            "stable_layout_change",
+            "uncertain"
+          ]
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "type",
+        "confidence"
+      ]
+    },
+    "related": {
+      "type": "object",
+      "properties": {
+        "region": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "region",
+        "reason"
+      ]
+    },
+    "obstruction": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "object"
+        },
+        "coverage": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "kind",
+        "coverage",
+        "confidence"
+      ]
+    },
+    "deep": {
+      "type": "object",
+      "properties": {
+        "needed": {
+          "const": true
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "needed",
+        "reason"
+      ]
+    },
+    "screen": {
+      "type": "object",
+      "properties": {
+        "box": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "visible_edges": {
+          "const": true
+        }
+      },
+      "required": [
+        "box",
+        "confidence",
+        "visible_edges"
+      ]
+    }
+  }
+}

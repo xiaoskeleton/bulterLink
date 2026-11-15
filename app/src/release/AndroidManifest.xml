@@ -1,0 +1,1 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools"><instrumentation android:name="com.xiaoyun.mesh.Diagnostics" tools:node="remove" /></manifest>

@@ -1,0 +1,229 @@
+package com.xiaoyun.mesh
+
+import android.util.Base64
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.PointF
+import android.media.FaceDetector
+import java.io.ByteArrayOutputStream
+import org.json.JSONArray
+import org.json.JSONObject
+import java.security.MessageDigest
+import java.time.Instant
+import kotlin.math.abs
+
+internal class ObservedMembers(private val node: MeshNode) {
+ private fun value(key: String) = node.store.get(key)?.takeUnless { it.optBoolean("deleted") }?.optJSONObject("value")
+ private fun profileKey(id: String) = "people/$id/profile"
+ private fun put(key: String, value: JSONObject) = node.route("put", JSONObject().put("key", key).put("value", value))
+ private fun hash(jpeg: String) = MessageDigest.getInstance("SHA-256")
+  .digest(Base64.decode(jpeg, Base64.DEFAULT)).joinToString("") { "%02x".format(it) }
+ private fun displayName(kind: String, number: Long) = (if(kind=="pet") "陌生宠物 " else "陌生人 ") + number
+
+ private fun facePortrait(jpeg:String):String?{
+  val bytes=Base64.decode(jpeg,Base64.DEFAULT)
+  val image=BitmapFactory.decodeByteArray(bytes,0,bytes.size)?:return null
+  try{
+   val width=image.width and -2
+   if(width<48||image.height<48)return null
+   val even=Bitmap.createBitmap(image,0,0,width,image.height)
+   val rgb=even.copy(Bitmap.Config.RGB_565,false)
+   try{
+    val faces=arrayOfNulls<FaceDetector.Face>(2)
+    if(FaceDetector(width,image.height,faces.size).findFaces(rgb,faces)!=1)return null
+    val face=faces[0]?:return null
+    if(face.confidence()<.65f||face.eyesDistance()<17f)return null
+    val center=PointF();face.getMidPoint(center)
+    val distance=face.eyesDistance()
+    val left=(center.x-distance*1.15f).toInt()
+    val top=(center.y-distance).toInt()
+    val right=(center.x+distance*1.15f).toInt()
+    val bottom=(center.y+distance*1.55f).toInt()
+    if(left<0||top<0||right>width||bottom>image.height)return null
+    val portrait=Bitmap.createBitmap(image,left,top,right-left,bottom-top)
+    try{
+     val output=ByteArrayOutputStream()
+     return if(portrait.compress(Bitmap.CompressFormat.JPEG,85,output))Base64.encodeToString(output.toByteArray(),Base64.NO_WRAP) else null
+    }finally{if(portrait!==image)portrait.recycle()}
+   }finally{rgb.recycle();if(even!==image)even.recycle()}
+  }finally{image.recycle()}
+ }
+
+ private var nextNumberCheck=0L
+
+ fun tick(){
+  val now=System.currentTimeMillis()
+  if(now<nextNumberCheck||!node.running||!node.cluster.isLeader())return
+  nextNumberCheck=now+30000
+  for(kind in listOf("person","pet"))nextNumber(kind)
+ }
+
+ @Synchronized private fun nextNumber(kind: String): Long {
+  val profiles = node.store.prefix("people/%/profile", 4096)
+  val rows = profiles.keys().asSequence().mapNotNull(profiles::optJSONObject)
+   .filter { it.optString("kind")==kind && it.optString("id").startsWith("observed-") }
+   .sortedWith(compareBy<JSONObject> { it.optLong("first_seen_ms") }.thenBy { it.optString("id") }).toList()
+  var highest = rows.maxOfOrNull { it.optLong("observed_number").coerceAtLeast(0) } ?: 0L
+  val used = HashSet<Long>()
+  for (profile in rows) {
+   val previous = profile.optLong("observed_number")
+   val number = if(previous<1 || previous in used) ++highest else previous
+   used.add(number)
+   val name = if(profile.optString("status")=="observed") displayName(kind,number) else profile.optString("name")
+   if(number!=previous || name!=profile.optString("name"))
+    put(profileKey(profile.getString("id")),JSONObject(profile.toString()).put("observed_number",number).put("name",name))
+  }
+  return highest+1
+ }
+
+ fun ordered(profiles: JSONObject, camera: String): List<String> {
+  val recent = System.currentTimeMillis() - 1800000
+  return profiles.keys().asSequence().mapNotNull { key ->
+   val row = profiles.optJSONObject(key) ?: return@mapNotNull null
+   val status = row.optString("status")
+   if (status in setOf("merged", "removed")) return@mapNotNull null
+   if (status != "observed") return@mapNotNull key to Long.MAX_VALUE
+   val id = key.split('/')[1]
+   val sightings = node.store.prefix("life/member-location/$id/", 16)
+   val latest = sightings.keys().asSequence().map { sightings.getJSONObject(it).optLong("observed_ms") }
+    .maxOrNull() ?: row.optLong("first_seen_ms")
+   val local = sightings.optJSONObject("life/member-location/$id/$camera")?.optLong("observed_ms") ?: 0L
+   key to (latest + if (local >= recent) 1000000000000000L else 0L)
+  }.sortedByDescending { it.second }.map { it.first }.toList()
+ }
+
+ fun verifyPeople(analysis:JSONObject,frames:List<ContinuousCamera.Frame>,start:Long,references:JSONArray?,tracking:VideoPersonTrack?=null,pose:Long=0,prior:List<VideoPersonTrack.Anchor> = emptyList(),reidentified:Set<String> = emptySet()){
+  val confirmed=HashSet<String>()
+  val sightings=analysis.optJSONArray("sightings")?:JSONArray()
+  for(i in 0 until sightings.length()){
+   val row=sightings.optJSONObject(i)?:continue
+   val id=row.optString("member_id")
+   if(row.optString("kind")!="person"||id.isBlank()||!row.optBoolean("visible",true)||row.optDouble("confidence") !in .9..1.0)continue
+   val box=node.timeline.sceneKnowledge.box(row.optJSONArray("bbox_2d"))?:continue
+   val offset=row.optLong("frame_offset_ms",-1)
+   if(offset<0)continue
+   val frame=frames.minByOrNull{abs(it.time-start-offset)}?:continue
+   if(abs(frame.time-start-offset)>400)continue
+   val crop=node.timeline.sceneKnowledge.crop(frame.jpeg,box)?:continue
+   if(facePortrait(crop)!=null)confirmed.add(id)
+  }
+  tracking?.update(analysis,frames,start,pose,prior,confirmed,reidentified)?.let(confirmed::addAll)
+  val roster=List(references?.length()?:0){references!!.optString(it)}
+  for(id in (roster+prior.map{it.memberId}+reidentified).distinct()){
+   val profile=value(profileKey(id))?:continue
+   if(id in confirmed||profile.optString("kind")!="person")continue
+   val name=profile.optString("name")
+   val alias=roster.indexOf(id).takeIf{it>=0}?.let{"P"+(it+1)}
+   fun visit(item:Any?){
+    when(item){
+     is JSONArray->for(j in 0 until item.length())visit(item.opt(j))
+     is JSONObject->{
+      if(item.optString("member_id")==id)item.put("member_id","")
+      for(field in item.keys().asSequence().toList()){
+       val entry=item.opt(field)
+       if(entry is String&&field in setOf("caption","summary","name","subject","detail","description","change","title","context","evidence","action_label")){
+        var text=if(alias==null)entry else entry.replace(Regex("[（(]\\s*$alias\\s*[）)]",RegexOption.IGNORE_CASE),"").replace(Regex("\\b$alias\\b",RegexOption.IGNORE_CASE),"身份未确认人员")
+        if(name.isNotBlank())text=text.replace(name,"身份未确认人员")
+        item.put(field,text)
+       }else visit(entry)
+      }
+     }
+    }
+   }
+   visit(analysis)
+  }
+ }
+
+ @Synchronized fun observe(analysis: JSONObject, frames: List<ContinuousCamera.Frame>, camera: String, start: Long) {
+  val sightings = analysis.optJSONArray("sightings") ?: return
+  val rows = (0 until sightings.length()).mapNotNull { sightings.optJSONObject(it) }
+  for (row in rows) {
+   val id = row.optString("member_id").takeIf { it.isNotBlank() } ?: continue
+   val profile = value(profileKey(id)) ?: continue
+   if (profile.optString("kind") == row.optString("kind") && profile.optString("status") !in setOf("merged", "removed")) {
+    row.put("name", profile.getString("name"))
+   }
+  }
+  val additions = rows.filter {
+   it.optString("kind") in setOf("person", "pet") && it.optString("member_identity") == "new" && it.optString("member_id").isBlank()
+  }
+  for (row in additions.take(4)) {
+   if (!row.optBoolean("visible", true) || row.optDouble("confidence") !in .9..1.0) continue
+   val crop = node.timeline.sceneKnowledge.box(row.optJSONArray("bbox_2d")) ?: continue
+   val offset = row.optLong("frame_offset_ms", -1)
+   if (offset < 0) continue
+   val target = start + offset
+   val frame = frames.minByOrNull { abs(it.time - target) } ?: continue
+   if (abs(frame.time - target) > 400) continue
+   val candidate = node.timeline.sceneKnowledge.crop(frame.jpeg, crop) ?: continue
+   val jpeg = if(row.optString("kind")=="person") facePortrait(candidate) ?: continue else candidate
+   val fingerprint = hash(jpeg)
+   val id = "observed-" + fingerprint.take(24)
+   val kind = row.getString("kind")
+   var profile = value(profileKey(id))
+   if (profile?.optString("status") == "removed") continue
+   if (profile?.optString("status") == "merged") {
+    val visited = hashSetOf(id)
+    while (profile?.optString("status") == "merged") {
+     val target = profile.optString("merged_into")
+     if (!visited.add(target)) break
+     profile = value(profileKey(target))
+    }
+    if (profile == null) continue
+   }
+   if (profile != null && (profile.optString("status") in setOf("merged", "removed") || profile.optString("kind") != kind)) continue
+   if (profile == null) {
+    val number = nextNumber(kind)
+    profile = JSONObject().put("id", id).put("name", displayName(kind,number)).put("observed_number",number).put("kind", kind).put("details", if(kind=="pet")row.optString("name").trim().take(80) else "")
+     .put("status", "observed").put("first_seen_ms", frame.time).put("first_camera", camera)
+    val photo = JSONObject().put("type", "image/jpeg").put("data", jpeg).put("media_id", "first")
+     .put("input_device_id", camera).put("captured_at", Instant.ofEpochMilli(frame.time).toString())
+    // The media writer validates its member, so publish the profile before saving the sample.
+    put(profileKey(id), profile)
+    val meta = node.memberAssets.saveMedia(id, photo).put("media_id", "first")
+    put("people/$id/appearance", meta)
+   }
+   row.put("name", profile.getString("name")).put("member_id", profile.getString("id"))
+  }
+ }
+
+ @Synchronized fun manage(b: JSONObject): JSONObject {
+  val id = b.getString("memberId")
+  val profile = node.memberAssets.member(id)
+  require(profile.optString("status") == "observed") { "陌生档案不存在" }
+  val media = node.store.prefix("people/$id/media/")
+  when (b.getString("action")) {
+   "remove" -> {
+    put(profileKey(id), JSONObject(profile.toString()).put("status", "removed"))
+    for (key in media.keys()) node.memberAssets.update(JSONObject().put("memberId", id)
+     .put("id", media.getJSONObject(key).getString("id")).put("action", "media.remove"))
+   }
+   "merge" -> {
+    val targetId = b.getString("target")
+    val target = node.memberAssets.member(targetId)
+    require(targetId != id && target.optString("status") == "observed" && target.optString("kind") == profile.optString("kind")) {
+     "请选择另一个同类陌生档案"
+    }
+    for (key in media.keys()) {
+     val meta = media.getJSONObject(key)
+     if (meta.optString("type") != "image/jpeg") continue
+     val asset = node.memberAssets.read(JSONObject().put("memberId", id).put("id", meta.getString("id")).put("kind", "media"))
+     val sid = hash(asset.getString("data")).take(24)
+     if (value("people/$targetId/media/$sid") == null) {
+      node.memberAssets.saveMedia(targetId, asset.put("media_id", sid)
+       .put("captured_at", meta.getString("captured_at")).put("input_device_id", meta.optString("input_device_id")))
+     }
+    }
+    put(profileKey(id), JSONObject(profile.toString()).put("status", "merged").put("merged_into", targetId))
+    val aliases = linkedSetOf(id)
+    for (row in listOf(target, profile)) {
+     val prior = row.optJSONArray("merged_ids") ?: continue
+     for (i in 0 until prior.length()) aliases.add(prior.getString(i))
+    }
+    put(profileKey(targetId), JSONObject(target.toString()).put("merged_ids", JSONArray(aliases.toList())))
+   }
+   else -> error("无效的档案操作")
+  }
+  return JSONObject().put("ok", true)
+ }
+}

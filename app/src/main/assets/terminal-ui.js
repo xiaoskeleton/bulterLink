@@ -1,0 +1,192 @@
+let terminalRoom='全屋';
+function terminalConsoleArt(){return '<svg viewBox="0 0 140 140" class="product-vector" aria-hidden="true"><defs><linearGradient id="console-edge" x2="1" y2="1"><stop stop-color="#9eb8c5"/><stop offset="1" stop-color="#293d49"/></linearGradient></defs><rect x="8" y="29" width="124" height="76" rx="10" fill="url(#console-edge)"/><rect x="12" y="33" width="116" height="68" rx="7" fill="#0e2431"/><circle cx="16" cy="67" r="1.5" fill="#799aaa"/><rect x="49" y="53" width="8" height="21" rx="4" fill="#9fcdbd"/><rect x="82" y="53" width="8" height="21" rx="4" fill="#9fcdbd"/><path d="M57 112h27" stroke="#88a1ab" stroke-width="5" stroke-linecap="round"/></svg>'}
+function terminalCaptureState(s,t){
+ const r=t.resources||{};
+ return {audio:r.microphone_active===true||(t.self&&s.microphone===true),video:!!r.capture?.running||!!r.capture?.camera||!!r.recording,...r.capture_desired,...s.data?.['config/terminal_capture']?.nodes?.[t.id]};
+}
+function terminalGo(page){if(page!=='总览'){clearTimeout(homeRoomIdleTimer);homeRoomIdleContext=null}current=page;lastSnapshotSignature='';lastTouch=Date.now();document.querySelector('.drawer')?.remove();document.querySelector('main').scrollTop=0;return render(state?{snapshot:state}:{}).finally(scheduleRefresh)}
+function terminalIcon(kind){const paths={person:'M5 23v-3a8 8 0 0 1 16 0v3 M13 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10',pet:'M8 17c-2 2-2 5 1 6l4-1 4 1c3-1 3-4 1-6l-5-5z M4 7a2 3 0 1 0 0 6 2 3 0 0 0 0-6 M9 2a2 3 0 1 0 0 6 2 3 0 0 0 0-6 M17 2a2 3 0 1 0 0 6 2 3 0 0 0 0-6 M22 7a2 3 0 1 0 0 6 2 3 0 0 0 0-6',terminal:'M3 4h20v14H3z M9 23h8 M13 18v5',cloud:'M5 17h14a4 4 0 0 0 0-8 7 7 0 0 0-13-2 5 5 0 0 0-1 10Z',power:'M12 3v9 M6 5a9 9 0 1 0 12 0',home:'M3 11l9-8 9 8v10H3z M9 21v-8h6v8',room:'M3 13V9h4v4h10V9h4v12H3z M6 9V5h12v4 M3 17h18',book:'M12 5v16 M12 5C8 2 4 3 2 4v15c4-2 7-1 10 2 3-3 6-4 10-2V4c-4-2-7-1-10 1',bed:'M2 19V9h20v10 M5 9V5h14v4 M2 14h20',pin:'M12 22S4 13 4 8a8 8 0 1 1 16 0c0 5-8 14-8 14 M12 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6',camera:'M3 6h5l2-3h4l2 3h5v15H3z M12 9a4 4 0 1 0 0 8 4 4 0 0 0 0-8',temperature:'M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0 M12 8v10',humidity:'M12 2S4 11 4 15a8 8 0 0 0 16 0c0-4-8-13-8-13',mic:'M8 4a4 4 0 0 1 8 0v8a4 4 0 0 1-8 0V4 M5 10v2a7 7 0 0 0 14 0v-2 M12 19v4 M8 23h8',wifi:'M2 8a16 16 0 0 1 20 0 M5 12a11 11 0 0 1 14 0 M8 16a6 6 0 0 1 8 0 M12 21v-1',levels:'M3 18v-4 M8 21V6 M13 23V2 M18 19V8 M23 16v-4',expand:'M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6',settings:'M4 8h16 M8 4v8 M4 17h16 M16 13v8'};return '<svg viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+(paths[kind]||paths.settings)+'"/></svg>'}
+const homeRoomViews=new Map();
+function homeRoomView(s,rooms){let id=homeRoomViews.get(s.id);if(id===undefined){try{id=localStorage.getItem('xiaoyun.home-room.'+s.id)||''}catch{id=''}}return rooms.find(r=>r.id===id)||rooms.find(r=>r.id===s.room_id)||{id:s.room_id||'',name:s.room&&s.room!=='未知位置'?s.room:''}}
+let homeRoomIdleContext=null,homeRoomIdleTimer;
+function scheduleHomeRoomReturn(){clearTimeout(homeRoomIdleTimer);const c=homeRoomIdleContext;if(!c)return;homeRoomIdleTimer=setTimeout(async()=>{if(current!=='总览'||!state||state.id!==c.id){homeRoomIdleContext=null;return}if(Date.now()<c.deadline||document.querySelector('.modal-layer')||c.busy){scheduleHomeRoomReturn();return}homeRoomViews.set(c.id,state.room_id||'');try{localStorage.setItem('xiaoyun.home-room.'+c.id,state.room_id||'')}catch{}homeRoomIdleContext=null;await render({snapshot:state})},Math.max(300,c.deadline-Date.now()))}
+function watchHomeRoomReturn(s,view){if(!s.room_id||view.id===s.room_id){clearTimeout(homeRoomIdleTimer);homeRoomIdleContext=null;return}const c=homeRoomIdleContext;if(!c||c.id!==s.id||c.view!==view.id||c.physical!==s.room_id){homeRoomIdleContext={id:s.id,view:view.id,physical:s.room_id,deadline:Date.now()+10000};scheduleHomeRoomReturn()}}
+function touchHomeRoomView(){if(current==='总览'&&homeRoomIdleContext){homeRoomIdleContext.deadline=Date.now()+10000;scheduleHomeRoomReturn()}}
+for(const type of ['pointerdown','pointermove','keydown','wheel','touchstart'])document.addEventListener(type,touchHomeRoomView,{passive:true,capture:true});
+async function homeRoomPicker(){const s=state,d=modal('查看房间');d.classList.add('room-picker-dialog');try{const result=await api('rooms.list');if(!d.isConnected)return;const selected=homeRoomView(s,result.rooms||[]),grid=el('div',undefined,'room-choice-grid');for(const room of result.rooms||[]){const b=btn('',async()=>{homeRoomViews.set(s.id,room.id);try{localStorage.setItem('xiaoyun.home-room.'+s.id,room.id)}catch{}d.remove();lastSnapshotSignature='';await render({snapshot:state})},room.id===selected.id?'selected':'');b.dataset.roomId=room.id;b.setAttribute('aria-pressed',String(room.id===selected.id));const symbol=el('i');symbol.innerHTML=terminalIcon('room');b.append(symbol,el('span',room.name));if(room.id===s.room_id)b.append(el('small','本机所在','room-own-label'));grid.append(b)}d.append(grid);if(!grid.childNodes.length)d.append(el('p','还没有房间，可在房间管理中添加。','muted'))}catch(e){d.append(el('p',e.message,'muted'))}}
+async function terminalRoomPicker(){const d=modal('修改终端实际位置'),intro=el('p','仅在搬动终端时修改这里。切换浏览房间，请使用总控页的房间按钮。','muted');d.classList.add('room-picker-dialog');d.append(intro);try{const result=await api('rooms.list');if(!d.isConnected)return;const grid=el('div',undefined,'room-choice-grid');for(const room of result.rooms||[]){const b=btn('',async()=>{await api('rooms.assign',{target:state.id,room_id:room.id});state.room_id=room.id;state.room=room.name;d.remove();lastSnapshotSignature='';await render({snapshot:state})},room.id===state.room_id?'selected':'');b.dataset.roomId=room.id;b.setAttribute('aria-pressed',String(room.id===state.room_id));const symbol=el('i');symbol.innerHTML=terminalIcon('room');b.append(symbol,el('span',room.name));grid.append(b)}d.append(grid);if(!grid.childNodes.length)d.append(el('p','还没有房间，请先创建或从米家导入。','muted'));d.append(btn('管理房间',()=>{d.remove();terminalGo('房间')}))}catch(e){d.append(el('p',e.message,'muted'))}}
+function terminalKind(name){return /打印|printer/i.test(name)?'printer':/秤|scale/i.test(name)?'scale':/摄像|camera/i.test(name)?'camera':/投影/.test(name)?'projector':/电视|tv/i.test(name)?'tv':/净化|空气/.test(name)?'air':/台灯/.test(name)?'desk':/灯|照明/.test(name)?'lamp':/空调|暖/.test(name)?'climate':/窗帘/.test(name)?'curtain':/洗衣/.test(name)?'washer':'device'}
+function terminalArt(name){const kind=terminalKind(name);if(kind==='printer'||kind==='scale'){const shape=kind==='printer'?'<path d="M29 62V17h82v45" fill="#d9dfdf" stroke="#8e9a9e"/><path d="M16 49h108q5 0 5 6v52H11V55q0-6 5-6Z" fill="url(#product-metal)" stroke="#7e8e93"/><path d="M31 85h78v43H31z" fill="#ecf0ec" stroke="#bbc5c5"/><path d="M43 100h54m-54 8h54" stroke="#bec7c6"/><circle cx="113" cy="62" r="3" fill="#b9d98a"/>':'<rect x="19" y="20" width="102" height="106" rx="19" fill="url(#product-metal)" stroke="#a8b5b7"/><rect x="49" y="35" width="42" height="21" rx="3" fill="#485a61"/><path d="M31 72h20v32H31zM89 72h20v32H89z" fill="#adb9bb" opacity=".7"/>';return '<svg viewBox="0 0 140 140" class="product-vector" aria-hidden="true"><defs><linearGradient id="product-metal" x2="1" y2="1"><stop stop-color="#f1f4ee"/><stop offset=".5" stop-color="#d8dfde"/><stop offset="1" stop-color="#8d9d9e"/></linearGradient></defs>'+shape+'</svg>'}return '<span class="product-render product-'+terminalKind(name)+'" role="img" aria-label="设备类型示意"></span>'}
+async function terminalHome(main,s,knownDevices){
+ main.classList.add('terminal-page');const [r,catalog]=await Promise.all([knownDevices||api('devices'),api('rooms.list')]),devices=r.devices||[];lastDevicesSignature=JSON.stringify(r);
+ const view=homeRoomView(s,catalog.rooms||[]),room=view.name;
+ const inRoom=d=>view.id&&d.room_id?d.room_id===view.id:!!room&&d.room===room;
+ const shown=devices.filter(d=>inRoom(d)&&d.source!=='mesh-terminal'&&!d.terminal);
+ const cameras=(s.terminals||[]).filter(t=>inRoom(t)&&terminalPreviewAvailable(s,t));
+ const top=el('div',undefined,'terminal-statusbar'),place=btn('',homeRoomPicker,'terminal-location');place.innerHTML=terminalIcon('pin');place.append(el('span',room||'选择房间','terminal-room-name'));const chevron=el('i',undefined,'room-chevron');chevron.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>';place.append(chevron);place.setAttribute('aria-haspopup','dialog');place.setAttribute('aria-label','浏览房间设备：'+(room||'选择房间'));place.title='选择要查看的房间';top.append(place);
+ const metrics=el('div',undefined,'terminal-top-metrics');
+ for(const[key,label,unit,kind]of [['pm2.5-density','PM2.5',' μg/m³','levels'],['temperature','温度','°C','temperature'],['relative-humidity','湿度','%','humidity']]){
+  const candidates=[...shown,...devices.filter(d=>!shown.includes(d))].filter(d=>d.connectivity!=='offline'&&d.state!=='unavailable'),source=candidates.find(d=>(d.common_fields||[]).some(f=>f.key===key&&f.code===0&&f.value!=null)),value=source?.common_fields.find(f=>f.key===key&&f.code===0&&f.value!=null),item=el('span',undefined,'terminal-top-metric');item.dataset.metric=key;item.dataset.sourceRoom=source?.room||'';item.dataset.sourceDevice=source?.id||'';item.innerHTML=terminalIcon(kind);item.append(el('span',(key==='pm2.5-density'?'PM2.5 ':'')+(value?String(value.value)+unit:'—')));if(value&&source.room!==room)item.append(el('small',source.room||'其他房间','metric-source-room'));item.title=(source?((source.room||'未分配房间')+' · '+source.name+' · '):'')+label+(value?'':'暂无读数');item.setAttribute('aria-label',label+'：'+(value?String(value.value)+unit+'，来源'+(source.room||'未分配房间'):'暂无读数'));metrics.append(item);
+ }
+ const local=(s.terminals||[]).find(t=>t.id===s.id)||{id:s.id,self:true,online:s.running!==false,resources:s.resources||{}};const captureIcons=el('div',undefined,'home-capture-icons');for(const key of ['audio','video'])captureIcons.append(terminalCaptureIcon(s,local,key));metrics.append(captureIcons);if(cameras.length)metrics.append(homeRoomPreview(s,cameras));top.append(metrics,el('span',new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false}),'terminal-clock'));main.append(top);
+ const layout=el('div',undefined,'control-layout'),primary=el('section',undefined,'control-primary'),grid=el('div',undefined,'control-devices');
+ const arrangement=cfg('dashboard_layout').rooms?.[view.id]||{};
+ const {ordered,hidden}=homeDashboardArrangement(shown,arrangement);
+ const arrange=shown.length&&view.id?homeDashboardLayoutButton(view,ordered,hidden):null;
+ watchHomeRoomReturn(s,view);
+ const visible=ordered.filter(device=>!hidden.has(homeDashboardDeviceId(device)));
+ if(arrange)homeDashboardDrag(grid,view,ordered,hidden,visible,arrange);
+ else for(const device of visible)grid.append(homeDeviceCard(device));
+ if(shown.length&&!visible.length){
+  const empty=el('div',undefined,'dashboard-layout-empty');
+  empty.append(el('p','当前房间的设备均已隐藏','muted'));
+  grid.append(empty);
+ }
+ if(!shown.length){const empty=el('section',undefined,'control-empty');empty.append(el('h3',room?'这个房间还没有设备':'先设置这台终端所在的房间'),el('p',room?'在设备和房间设置中，将家电关联到'+room+'。':'设置位置后，这里会展示同一房间的家电。'),btn(room?'管理设备':'设置房间',()=>room?terminalGo('设备'):terminalRoomPicker()));grid.append(empty)}
+ primary.append(grid);layout.append(primary);main.append(layout);
+ if(arrange){grid.classList.add('has-dashboard-arrange');main.append(arrange);}
+ if(view.id&&view.id!==s.room_id){const footer=el('div',undefined,'home-room-footer'),move=btn('切换当前设备到该房间',async()=>{const context=homeRoomIdleContext;if(context)context.busy=true;try{await api('rooms.assign',{target:s.id,room_id:view.id,source:'home_move'});homeRoomViews.set(s.id,view.id);try{localStorage.setItem('xiaoyun.home-room.'+s.id,view.id)}catch{}state=await api('state',{view:'总览'});if(current==='总览')await render({snapshot:state})}finally{if(context)context.busy=false}},'home-room-move');move.title='将'+(s.name||s.resources?.name||'当前终端')+'的实际位置设为'+room;footer.append(move);main.append(footer)}
+}
+function homeDashboardDeviceId(device){return device.did||device.id}
+function homeDashboardArrangement(devices,settings){
+ const ranks=new Map((settings.order||[]).map((id,index)=>[id,index]));
+ return {ordered:sortHouseholdDevices(devices).slice().sort((a,b)=>(ranks.get(homeDashboardDeviceId(a))??Infinity)-(ranks.get(homeDashboardDeviceId(b))??Infinity)||0),
+  hidden:new Set(settings.hidden||[])};
+}
+async function saveHomeDashboardLayout(view,order,hidden){
+ const value={order:order.map(homeDashboardDeviceId),hidden:[...hidden]};
+ const result=await api('configure',{key:'dashboard_layout',patch:true,value:{rooms:{[view.id]:value}}});
+ state.data['config/dashboard_layout']=result.value||{rooms:{...cfg('dashboard_layout').rooms,[view.id]:value}};
+}
+let homeDashboardDragBusy=false;
+function homeDashboardDrag(grid,view,ordered,hidden,visible,arrange){
+ const cards=new Map();
+ const trash=el('div','拖到这里隐藏','dashboard-drag-trash');
+ trash.prepend(document.createRange().createContextualFragment(icon('M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7')));
+ const ghost=el('div',undefined,'dashboard-drag-ghost');
+ let drag=null,ignoreClick=false,scrollFrame=0;
+ for(const device of visible){
+  const tile=homeDeviceCard(device),grip=btn('',()=>arrange.click(),'dashboard-drag-grip');
+  grip.type='button';grip.title='拖动排布';grip.setAttribute('aria-label','排布 '+(device.name||homeDashboardDeviceId(device)));
+  grip.innerHTML=icon('M9 5h.01 M15 5h.01 M9 12h.01 M15 12h.01 M9 19h.01 M15 19h.01');
+  const heading=tile.querySelector('.device-heading');
+  heading.insertBefore(grip,heading.lastElementChild);
+  cards.set(tile,device);grid.append(tile);
+ }
+ grid.addEventListener('pointerdown',event=>{
+  ignoreClick=false;
+  if(!event.isPrimary||event.button!==0||homeDashboardDragBusy)return;
+  const grip=event.target.closest('.dashboard-drag-grip'),tile=event.target.closest('.home-device');
+  if(!cards.has(tile)||(!grip&&(event.pointerType!=='mouse'||event.target.closest('button,input,select,label,a'))))return;
+  const capture=grip||event.target;
+  capture.setPointerCapture(event.pointerId);
+  drag={tile,pointerId:event.pointerId,x:event.clientX,y:event.clientY,active:false,target:null};
+  homeDashboardDragBusy=true;
+ });
+ function updateDrop(event){
+  const hit=document.elementFromPoint(event.clientX,event.clientY);
+  const overTrash=trash.contains(hit),target=hit?.closest('.home-device');
+  drag.target?.classList.remove('dashboard-drop-target');
+  drag.target=cards.has(target)&&target!==drag.tile?target:null;
+  drag.target?.classList.add('dashboard-drop-target');
+  trash.classList.toggle('is-target',overTrash);
+  ghost.style.transform='translate('+event.clientX+'px,'+event.clientY+'px)';
+  return overTrash;
+ }
+ function scrollDuringDrag(){
+  const point=drag?.point;
+  if(!point||!grid.isConnected)return;
+  const bounds=grid.getBoundingClientRect(),edge=Math.min(42,bounds.height/4);
+  if(point.clientX>=bounds.left&&point.clientX<=bounds.right&&point.clientY>=bounds.top&&point.clientY<=bounds.bottom&&!trash.classList.contains('is-target')){
+   const direction=point.clientY<bounds.top+edge?-1:point.clientY>bounds.bottom-edge?1:0;
+   if(direction){grid.scrollTop+=direction*9;updateDrop(point)}
+  }
+  scrollFrame=requestAnimationFrame(scrollDuringDrag);
+ }
+ grid.addEventListener('pointermove',event=>{
+  if(drag?.pointerId!==event.pointerId)return;
+  if(!drag.active){
+   if(Math.hypot(event.clientX-drag.x,event.clientY-drag.y)<8)return;
+   drag.active=true;
+   drag.tile.classList.add('dashboard-drag-source');
+   grid.classList.add('dashboard-dragging');
+   ghost.textContent=cards.get(drag.tile).name||homeDashboardDeviceId(cards.get(drag.tile));
+   document.body.append(trash,ghost);
+   scrollFrame=requestAnimationFrame(scrollDuringDrag);
+  }
+  drag.point={clientX:event.clientX,clientY:event.clientY};
+  updateDrop(event);
+ });
+ async function finish(event){
+  if(drag?.pointerId!==event.pointerId)return;
+  const dropping=drag.active&&event.type==='pointerup',hide=dropping&&updateDrop(event);
+  const {tile,target,active}=drag;
+  drag=null;ignoreClick=active;
+  cancelAnimationFrame(scrollFrame);
+  tile.classList.remove('dashboard-drag-source');target?.classList.remove('dashboard-drop-target');
+  grid.classList.remove('dashboard-dragging');trash.remove();ghost.remove();
+  try{
+   if(!dropping||(!hide&&!target))return;
+   const device=cards.get(tile),order=[...ordered],visibility=new Set(hidden);
+   if(hide)visibility.add(homeDashboardDeviceId(device));
+   else{
+    const destination=order.indexOf(cards.get(target));
+    order.splice(order.indexOf(device),1);
+    order.splice(destination,0,device);
+   }
+   await saveHomeDashboardLayout(view,order,visibility);
+   homeDashboardDragBusy=false;
+   if(current==='总览'&&grid.isConnected)await render({snapshot:state,preserve:true});
+  }catch(error){notify(error.message,false,'global','error')}
+  finally{homeDashboardDragBusy=false;scheduleRefresh()}
+ }
+ for(const type of ['pointerup','pointercancel','lostpointercapture'])grid.addEventListener(type,finish);
+ grid.addEventListener('click',event=>{
+  if(!ignoreClick||event.detail===0)return;
+  ignoreClick=false;event.preventDefault();event.stopImmediatePropagation();
+ },true);
+}
+function homeDashboardLayoutButton(view,devices,hidden){
+ const button=btn('',()=>{
+  const dialog=modal('排布 · '+view.name);dialog.classList.add('dashboard-layout-dialog');
+  const order=[...devices],visibility=new Set(hidden),list=el('ol',undefined,'dashboard-layout-list');
+  const action=(title,path,run)=>{
+   const control=el('button',undefined,'dashboard-layout-step');control.type='button';control.title=title;control.setAttribute('aria-label',title);control.innerHTML=icon(path);control.onclick=run;return control;
+  };
+  function paint(focusIndex,actionIndex){
+   list.replaceChildren();
+   order.forEach((device,index)=>{
+    const id=homeDashboardDeviceId(device),off=visibility.has(id),row=el('li',undefined,'dashboard-layout-row');
+    row.dataset.hidden=String(off);
+    const number=el('span',String(index+1).padStart(2,'0'),'dashboard-layout-number');
+    const kind=el('span',undefined,'dashboard-layout-icon');kind.innerHTML=terminalIcon(householdDeviceGroup(device)===1?'camera':householdDeviceGroup(device)===3?'levels':'power');
+    const name=el('strong',device.name||id),status=el('span',off?'已隐藏':'显示中','dashboard-layout-state'),controls=el('div',undefined,'dashboard-layout-actions');
+    function move(delta){
+     const next=index+delta;[order[index],order[next]]=[order[next],order[index]];
+     paint(next,delta<0?0:1);
+    }
+    const up=action('上移 '+device.name,'m6 15 6-6 6 6',()=>move(-1)),down=action('下移 '+device.name,'m6 9 6 6 6-6',()=>move(1));
+    up.disabled=index===0;down.disabled=index===order.length-1;
+    const toggle=action((off?'显示 ':'隐藏 ')+device.name,off?'M3 3l18 18 M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6z':'M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6',()=>{
+     if(off)visibility.delete(id);else visibility.add(id);paint(index,2);
+    });
+    toggle.setAttribute('aria-pressed',String(off));controls.append(up,down,toggle);row.append(number,kind,name,status,controls);list.append(row);
+   });
+   if(focusIndex!==undefined){
+    const buttons=list.children[focusIndex]?.querySelectorAll('button');
+    (buttons?.[actionIndex]?.disabled?buttons[1-actionIndex]:buttons?.[actionIndex])?.focus();
+   }
+  }
+  paint();dialog.append(list,toolbar(btn('取消',()=>dialog.remove()),btn('保存排布',async()=>{
+   await saveHomeDashboardLayout(view,order,visibility);
+   dialog.remove();await render({snapshot:state});
+  },'primary')));
+ },'dashboard-arrange');
+ button.innerHTML=terminalIcon('settings');button.title='调整房间设备排布';button.append(el('span','排布'));button.setAttribute('aria-label','排布');return button;
+}
+
+function terminalCaptureIcon(s,t,key){
+ const r=t.resources||{},active=!!terminalCaptureState(s,t)[key],label=key==='audio'?'语音监听':'视频监控';
+ const control=btn('',async()=>{control.disabled=true;try{await api('terminal.capture',{device:t.id,[key]:!active});await render()}finally{if(control.isConnected)control.disabled=false}});control.className='capture-icon';control.dataset.kind=key;control.dataset.active=String(active);control.setAttribute('role','switch');control.setAttribute('aria-checked',String(active));control.setAttribute('aria-label',label+' · '+(active?'已开启，点击关闭':'已关闭，点击开启')+' · '+terminalDisplayName(s,t));control.title=control.getAttribute('aria-label');control.innerHTML=terminalIcon(key==='audio'?'mic':'camera');if(!active)control.append(el('i',undefined,'capture-off-slash'));
+ if(!t.self&&(!t.online||!(r.api_version>=3))){control.disabled=true;control.title=t.online?'更新该终端后可控制':'终端离线'}return control
+}

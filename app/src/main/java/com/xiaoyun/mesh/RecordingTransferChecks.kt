@@ -1,0 +1,18 @@
+package com.xiaoyun.mesh
+import org.json.*
+import java.io.File
+import java.security.MessageDigest
+class RecordingTransferChecks(val node:MeshNode){
+ fun run(sampleSource:String):JSONObject{
+  require(android.os.Build.HARDWARE in listOf("ranchu","goldfish"))
+  val source="transfer-check-"+java.util.UUID.randomUUID();val previous=JSONObject(node.capture.recordings.config().toString());val config=JSONObject(previous.toString());val cameras=config.optJSONObject("cameras")?:JSONObject().also{config.put("cameras",it)};cameras.put(source,JSONObject().put("storageNode",node.id));node.route("configure",JSONObject().put("key","video").put("value",config))
+  val list=node.capture.recordings.list(JSONObject().put("camera",sampleSource)).getJSONArray("segments");require(list.length()>0);val original=node.capture.recordings.file(list.getJSONObject(0).getString("file"));val bytes=original.readBytes();val digest=MessageDigest.getInstance("SHA-256").digest(bytes).joinToString(""){"%02x".format(it)};val created=ArrayList<String>()
+  fun begin(suffix:String)=node.recordingTransfer.receive(JSONObject().put("operation","begin").put("file",source+suffix+".mp4").put("bytes",bytes.size).put("sha256",digest).put("owner",node.id).put("meta",JSONObject().put("device",source).put("started_ms",System.currentTimeMillis()-6000).put("ended_ms",System.currentTimeMillis()).put("audio",true).put("synthetic",true)))
+  fun chunk(upload:String,offset:Int,data:ByteArray)=node.recordingTransfer.receive(JSONObject().put("operation","chunk").put("upload_id",upload).put("offset",offset).put("data",android.util.Base64.encodeToString(data,android.util.Base64.NO_WRAP)))
+  fun commit(upload:String)=node.recordingTransfer.receive(JSONObject().put("operation","commit").put("upload_id",upload))
+  try{val first=begin("-resume");val upload=first.getString("upload_id");val n=minOf(16000,bytes.size/2);val prefix=bytes.copyOfRange(0,n);chunk(upload,0,prefix);require(chunk(upload,0,prefix).getLong("offset")==n.toLong());require(begin("-resume").getLong("offset")==n.toLong());var offset=n;while(offset<bytes.size){val end=minOf(offset+160000,bytes.size);chunk(upload,offset,bytes.copyOfRange(offset,end));offset=end};val saved=commit(upload);created.add(saved.getString("file"));require(saved.optBoolean("done")&&begin("-resume").optBoolean("done"));require(node.capture.recordings.inspect(saved.getString("file")).getJSONArray("tracks").length()==2)
+   val bad=begin("-corrupt");val badId=bad.getString("upload_id");val corrupted=bytes.copyOf();corrupted[10]=(corrupted[10].toInt()xor 1).toByte();offset=0;while(offset<corrupted.size){val end=minOf(offset+160000,corrupted.size);chunk(badId,offset,corrupted.copyOfRange(offset,end));offset=end};var rejected=false;try{commit(badId)}catch(_:Exception){rejected=true};require(rejected&&original.isFile&&original.readBytes().contentEquals(bytes));require(begin("-corrupt").optLong("offset")==0L);offset=0;while(offset<bytes.size){val end=minOf(offset+160000,bytes.size);chunk(badId,offset,bytes.copyOfRange(offset,end));offset=end};created.add(commit(badId).getString("file"));require(node.recordingTransfer.reservedBytes==0L)
+   return JSONObject().put("passed",true).put("generatedMedia",true).put("networkUsed",false).put("duplicateChunkVerified",true).put("resumeVerified",true).put("shaFailureRejected",true).put("originalRetainedOnFailure",true).put("retryAfterCorruption",true).put("verifiedAvTracks",true).put("reservedBytes",node.recordingTransfer.reservedBytes)
+  }finally{for(name in created){File(node.capture.recordings.dir,name).delete();File(node.capture.recordings.dir,name+".json").delete()};node.route("configure",JSONObject().put("key","video").put("value",previous))}
+ }
+}

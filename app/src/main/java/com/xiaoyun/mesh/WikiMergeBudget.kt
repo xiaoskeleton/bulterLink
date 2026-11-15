@@ -1,0 +1,8 @@
+package com.xiaoyun.mesh
+import org.json.*
+class WikiMergeBudget(val node:MeshNode){
+ fun claim(c:JSONObject){val versions=c.getJSONArray("versions");require(versions.length()>=2);val ids=(0 until versions.length()).map{versions.getJSONObject(it).getString("id")}.sorted();val hash=java.security.MessageDigest.getInstance("SHA-256").digest(ids.joinToString(":").toByteArray()).joinToString(""){"%02x".format(it)}.take(32);val key="runtime/wiki-merge/attempts/$hash";val day=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString();val limit=(node.store.get("config/wiki_merge")?.optJSONObject("value")?.optInt("dailyLimit",16)?:16).coerceIn(1,64)
+
+  node.leases.withLease("wiki-merge-budget:$day"){require(node.store.get(key)==null){"这组版本已尝试合并，保留原文等待复核"};val count=node.store.wikiWork.attempts(day);require(count<limit){"今日自动合并预算已用完，保留原文等待复核"};val nonce=java.util.UUID.randomUUID().toString();val receipt=node.ledger.execute("wiki-merge-reserve:$hash",JSONObject().put("path",c.getString("path")).put("sources",JSONArray(ids))){var granted=false;for(slot in 0 until limit){val reserved=node.ledger.execute("wiki-merge-slot:$day:$slot",JSONObject().put("day",day).put("slot",slot)){JSONObject().put("nonce",nonce)};if(reserved.optString("nonce")==nonce){granted=true;break}};require(granted){"今日自动合并预算已用完，保留原文等待复核"};node.route("put",JSONObject().put("key",key).put("value",JSONObject().put("day",day).put("path",c.getString("path")).put("sources",JSONArray(ids)).put("owner",node.id).put("at",java.time.Instant.now().toString())));JSONObject().put("claimed",true).put("nonce",nonce)};require(receipt.optString("nonce")==nonce){"这组版本已由家庭终端处理，停止重复调用"};receipt}
+ }
+}

@@ -1,0 +1,7 @@
+import{randomUUID}from'node:crypto';
+import{digest}from'./crypto.mjs';
+export async function claimWikiMerge(n,conflict){
+ const ids=(conflict.versions||[]).map(v=>v.id).sort();if(ids.length<2)throw Error('合并缺少版本凭据');const key='runtime/wiki-merge/attempts/'+digest(ids.join(':')).slice(0,32),day=new Date(Date.now()+8*3600000).toISOString().slice(0,10),limit=Math.min(64,Math.max(1,Number(n.store.value('config/wiki_merge',{}).dailyLimit||16)));
+ n.store.db.exec("CREATE INDEX IF NOT EXISTS wiki_merge_daily ON kv(json_extract(json,'$.value.day')) WHERE deleted=0 AND k>='runtime/wiki-merge/attempts/' AND k<'runtime/wiki-merge/attempts0'");
+ return n.mesh.withLease('wiki-merge-budget:'+day,async()=>{if(n.store.value(key))throw Error('这组版本已尝试合并，保留原文等待复核');const count=n.store.statement("SELECT COUNT(*) n FROM kv WHERE deleted=0 AND k>='runtime/wiki-merge/attempts/' AND k<'runtime/wiki-merge/attempts0' AND json_extract(json,'$.value.day')=?").get(day).n;if(count>=limit)throw Error('今日自动合并预算已用完，保留原文等待复核');const nonce=randomUUID(),receipt=await n.mesh.execute('wiki-merge-reserve:'+digest(ids.join(':')).slice(0,32),{path:conflict.path,sources:ids},async()=>{for(let slot=0;slot<limit;slot++){const reserved=await n.mesh.execute('wiki-merge-slot:'+day+':'+slot,{day,slot},async()=>({nonce}));if(reserved.nonce!==nonce)continue;n.store.put(key,{day,slot,path:conflict.path,sources:ids,owner:n.id,at:new Date().toISOString()});return{claimed:true,key,nonce}}throw Error('今日自动合并预算已用完，保留原文等待复核')});if(receipt.nonce!==nonce)throw Error('这组版本已由家庭终端处理，停止重复调用');return receipt});
+}

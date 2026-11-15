@@ -1,0 +1,4 @@
+function capturePageScroll(root){const rows=[];for(const node of[root,...root.querySelectorAll('*')]){if(!node.scrollTop&&!node.scrollLeft)continue;const path=[];let p=node;while(p!==root&&p?.parentElement){path.unshift([...p.parentElement.children].indexOf(p));p=p.parentElement}if(p===root)rows.push({path,top:node.scrollTop,left:node.scrollLeft,key:node.dataset.scrollKey||''})}return rows}
+function restorePageScroll(root,rows){for(const row of rows){let node=row.key?root.querySelector('[data-scroll-key="'+CSS.escape(row.key)+'"]'):root;if(!row.key)for(const index of row.path)node=node?.children[index];if(node){node.scrollTop=row.top;node.scrollLeft=row.left}}}
+
+let pageScrollRefreshTimer;document.querySelector('main')?.addEventListener('scroll',()=>{window.pageScrollingUntil=Date.now()+350;clearTimeout(pageScrollRefreshTimer);pageScrollRefreshTimer=setTimeout(()=>{if(typeof refresh==='function')refresh()},400)},{capture:true,passive:true});

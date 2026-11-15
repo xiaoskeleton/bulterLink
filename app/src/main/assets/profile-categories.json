@@ -1,0 +1,44 @@
+{
+  "person": {
+    "summary": "概况",
+    "interest": "爱好",
+    "habit": "生活习惯",
+    "routine": "作息与活动区域",
+    "preference": "偏好",
+    "tendency": "行为倾向",
+    "clothing": "穿着特点",
+    "care": "照护与注意事项"
+  },
+  "object": {
+    "summary": "概况",
+    "usage": "用途与使用方式",
+    "appearance": "形态与特征",
+    "provenance": "来源与来历",
+    "storage": "存放习惯",
+    "condition": "状态与维护",
+    "merge_candidate": "待核对"
+  },
+  "room": {
+    "summary": "概况",
+    "usage": "空间用途",
+    "layout": "布局与常见摆放",
+    "routine": "活动规律",
+    "environment": "环境特点",
+    "condition": "状态与维护"
+  },
+  "device": {
+    "summary": "概况",
+    "usage": "用途与使用方式",
+    "routine": "使用规律",
+    "preference": "使用偏好",
+    "condition": "状态与维护",
+    "care": "操作注意事项"
+  },
+  "household": {
+    "summary": "概况",
+    "habit": "生活习惯",
+    "routine": "家庭作息",
+    "preference": "家庭偏好",
+    "care": "家庭约定与注意事项"
+  }
+}

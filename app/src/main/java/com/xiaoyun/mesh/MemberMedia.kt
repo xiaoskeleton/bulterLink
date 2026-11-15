@@ -1,0 +1,17 @@
+package com.xiaoyun.mesh
+import org.json.*
+class MemberMedia(val node:MeshNode){
+ fun voice(b:JSONObject):JSONObject{val profile=node.store.get("people/"+b.getString("memberId")+"/profile")?.getJSONObject("value")?:throw Exception("成员不存在");require(profile.optString("kind")=="person"){"当前声纹模型仅用于人员"};val target=b.optString("device",node.id).ifBlank{node.id};val owner=if(node.externalInputs.source(target)!=null)node.externalInputs.ownerId(target)else target
+  if(owner!=node.id){val peer=node.peers.values.firstOrNull{it.optBoolean("trusted")&&it.optString("id")==owner&&System.currentTimeMillis()-it.optLong("seenAt")<8000}?:throw Exception("指定收音终端离线");return node.http(peer.getString("url")+"/command",JSONObject().put("operation","member.enroll.voice").put("data",JSONObject(b.toString()).put("device",target)),node.key())}
+  val microphone=if(target==node.id)node.microphone else node.externalInputs.feeds[target]?.audio?:throw Exception("该来源没有可用的音频流")
+  if(b.optBoolean("finish"))return microphone.endEnrollment()
+  if(b.optBoolean("cancel")){microphone.finishEnrollment();return JSONObject().put("cancelled",true)}
+  require(microphone.enrollment==null){"该设备正在录制声纹"};val restore=microphone.running&&microphone.transcribing;val now=System.currentTimeMillis()
+  microphone.dialogue.pause();microphone.enrollment=JSONObject().put("memberId",profile.getString("id")).put("name",profile.getString("name")).put("restoreTranscription",restore).put("started_ms",now).put("expires_at",now+60000).put("prompt_id",b.optInt("prompt_id",0))
+  node.route("put",JSONObject().put("key","runtime/voice-enrollment/"+target).put("value",JSONObject().put("active",true).put("started_ms",now).put("expires_at",now+60000)))
+  try{if(target==node.id){MeshService.enableMicrophone();microphone.start(true)}else microphone.start(true)}catch(e:Exception){microphone.finishEnrollment();throw e};return JSONObject().put("status","recording").put("input_device_id",target).put("expires_at",now+60000)
+
+ }
+ fun enroll(b:JSONObject):JSONObject{val id=b.getString("memberId");require(node.store.get("people/$id/profile")!=null){"成员不存在"};val target=b.optString("device",node.id).ifBlank{node.id};val owner=if(node.externalInputs.source(target)!=null)node.externalInputs.ownerId(target)else target;if(owner!=node.id){val peer=node.peers.values.firstOrNull{it.optString("id")==owner&&it.optBoolean("trusted")&&System.currentTimeMillis()-it.optLong("seenAt")<8000}?:throw Exception("指定采集终端离线");return node.http(peer.getString("url")+"/command",JSONObject().put("operation","member.enroll.media").put("data",JSONObject(b.toString()).put("device",target)),node.key())};val video=b.optBoolean("video");val data=if(video){if(target==node.id)clip()else(node.externalInputs.feeds[target]?.recorder?:throw Exception("该来源暂无可录制视频")).clip()}else node.snapshot(if(target==node.id)""else target);val raw=if(video)data.getString("data")else data.getString("jpeg");require(raw.length<800000){"影像过大，请重录"};val value=JSONObject().put("member_id",id).put("input_device_id",target).put("captured_at",data.getString("captured_at")).put("type",if(video)"video/mp4"else"image/jpeg").put("data",raw);val asset=node.memberAssets.saveMedia(id,value);node.route("put",JSONObject().put("key","people/$id/"+(if(video)"video"else"appearance")).put("value",JSONObject(asset.toString()).put("media_id",asset.getString("id"))));return JSONObject().put("saved",true).put("input_device_id",target).put("captured_at",data.getString("captured_at"))}
+ @Synchronized fun clip():JSONObject=node.capture.clip()
+}

@@ -1,0 +1,113 @@
+import {digest} from './crypto.mjs';
+
+const prefix='events/household-lifecycle/';
+const priorities=['low','normal','high'];
+const text=(value,max)=>typeof value==='string'?value.trim().slice(0,max):'';
+
+const current='life/event-current/';
+const ended='life/event-ended/';
+
+function active(store,at){
+ const latest=new Map();
+ for(const row of Object.values(store.prefix(current,256))){
+  if(row.observed_ms>at||row.observed_ms<at-86400000||store.value(ended+row.id))continue;
+  const old=latest.get(row.id);
+  if(!old||row.observed_ms>old.observed_ms||row.observed_ms===old.observed_ms&&row.camera>old.camera)latest.set(row.id,row);
+ }
+ return [...latest.values()];
+}
+
+export function activeVideoEvents(store,camera,at){
+ const rows=active(store,at).sort((a,b)=>Number(b.camera===camera)-Number(a.camera===camera)||b.observed_ms-a.observed_ms);
+ const local=rows.filter(row=>row.camera===camera),remote=rows.filter(row=>row.camera!==camera);
+ return [...local.slice(0,8),...remote.slice(0,Math.max(4,12-local.length)),...local.slice(8,12)].slice(0,12).map(row=>({
+  id:row.id,title:row.activity_label,subject:row.subject,detail:row.activity_context,importance:row.importance,
+  camera:row.camera,room:row.room,started_ms:row.started_ms,last_seen_ms:row.observed_ms
+ }));
+}
+
+export function readVideoEvent(store,{id,before='',limit=24,source_key}){
+ if(!/^[a-f0-9]{32}$/.test(id||''))throw Error('无效的家庭事件 ID');
+ const stem=prefix+id+'/',count=Math.min(100,Math.max(1,Math.trunc(Number(limit)||24)));
+ const ceiling=stem.slice(0,-1)+'0';
+ if(before&&(!before.startsWith(stem)||before>=ceiling))throw Error('无效的事件游标');
+ const rows=store.statement('SELECT k,json FROM kv INDEXED BY kv_key_live WHERE deleted=0 AND k>=? AND k<? ORDER BY k DESC LIMIT ?')
+  .all(stem,before||ceiling,count+1);
+ if(!rows.length&&!before&&typeof source_key==='string'&&source_key.startsWith('events/')){
+  const anchor=store.value(source_key);
+  if(anchor?.kind==='life_activity'&&anchor.id===id&&anchor.at){
+   const history=store.statement("SELECT k,json FROM kv INDEXED BY kv_key_live WHERE deleted=0 AND k>=? AND k<? AND json_extract(json,'$.value.kind')='life_activity' AND json_extract(json,'$.value.id')=? ORDER BY k DESC LIMIT ?")
+    .all('events/'+new Date((anchor.started_ms||Date.parse(anchor.at))-86400000).toISOString(),'events/'+new Date(Date.parse(anchor.at)+86400000).toISOString(),id,count);
+   return {id,nodes:history.map(row=>JSON.parse(row.json).value),before:'',legacy:true};
+  }
+ }
+ const selected=rows.slice(0,count);
+ return {id,nodes:selected.map(row=>JSON.parse(row.json).value),before:rows.length>count?selected.at(-1).k:''};
+}
+
+export function videoObservationEvents(store,key){
+ const row=typeof key==='string'&&key.startsWith('events/')?store.value(key):null;
+ if(row?.kind!=='video_observation'||!Array.isArray(row.analysis?.event_operations))return {nodes:[]};
+ const suffix=digest(key).slice(0,16),nodes=[];
+ for(const [i,operation] of row.analysis.event_operations.slice(0,16).entries()){
+  const id=['create','instant'].includes(operation?.action)?digest(`${key}:${i}`).slice(0,32):operation?.event_id;
+  if(typeof id!=='string'||!/^[a-f0-9]{32}$/.test(id))continue;
+  const offsets=[operation.offset_ms];
+  if(operation.action==='create'&&Number.isFinite(operation.end_offset_ms))offsets.push(operation.end_offset_ms);
+  for(const [index,offset] of offsets.entries()){
+   const at=Number.isFinite(offset)?Math.round(row.started_ms+Math.max(0,Math.min(row.ended_ms-row.started_ms,offset))):row.ended_ms;
+   if(!Number.isFinite(at))continue;
+   const timestamp=new Date(at).toISOString(),tail='-'+suffix+(index?'-end':'');
+   const stem=prefix+id+'/';
+   const node=store.value(stem+timestamp+tail)??store.value(stem+timestamp.replace('.000Z','Z')+tail);
+   if(node&&!nodes.some(item=>item.id===node.id&&item.phase===node.phase))nodes.push(node);
+  }
+ }
+ return {nodes};
+}
+
+export function applyVideoEvents(node,analysis,clip,observationKey,offered,objectCandidates=[]){
+ const operations=analysis.event_operations;
+ if(!Array.isArray(operations))return {lowUpdatesOnly:false,highPriority:false};
+ const available=new Map(active(node.store,clip.end).map(row=>[row.id,row]));
+ const objects=new Map(objectCandidates.flatMap(candidate=>[candidate.object_id,candidate.id,candidate.track_id].filter(Boolean).map(id=>[id,{id:candidate.track_id||candidate.id||candidate.object_id,name:candidate.name}])));
+ const permitted=new Set(offered.map(row=>row.id)),seen=new Set();
+ let highPriority=false;
+ let lowUpdatesOnly=operations.length>0&&operations.length<=16;
+ for(const [i,op] of operations.slice(0,16).entries()){
+  const action=op?.action,create=action==='create',instant=action==='instant',fresh=create||instant,id=fresh?digest(`${observationKey}:${i}`).slice(0,32):op?.event_id;
+  const old=fresh?null:available.get(id);
+  const title=text(op?.title,80),detail=text(op?.detail,300);
+  if(!['create','instant','update','end'].includes(action)||!priorities.includes(op?.importance)||!detail||
+    (fresh?!title:!old||!permitted.has(id)||seen.has(id))){lowUpdatesOnly=false;continue;}
+  seen.add(id);
+  const observed_ms=Number.isFinite(op.offset_ms)?Math.round(clip.start+Math.max(0,Math.min(clip.end-clip.start,op.offset_ms))):clip.end;
+  if(old&&observed_ms<old.observed_ms){lowUpdatesOnly=false;continue;}
+  const importance=op.importance;
+  const evidence={event_key:observationKey,source_device_id:clip.camera,owner_node_id:node.id,from_ms:clip.start,to_ms:clip.end};
+  const member=text(op.member_id,80),profile=member&&node.store.value('people/'+member+'/profile');
+  const requested=Array.isArray(op.object_ids)?op.object_ids.slice(0,8):[];
+  const event_objects=[...new Map([...(old?.event_objects||[]),...requested.map(id=>objects.get(id)).filter(Boolean)].map(item=>[item.id,item])).values()].slice(0,8);
+  const endTime=Number.isFinite(op.end_offset_ms)&&op.end_offset_ms>=observed_ms-clip.start&&op.end_offset_ms<=clip.end-clip.start?Math.round(clip.start+op.end_offset_ms):null;
+  const phase=instant?'instant':create?'start':action==='end'?'end':'update';
+  const row={kind:'life_activity',id,phase,activity_label:title||old?.activity_label,type:old?.type||text(op.activity_type,40)||'other',
+   subject:profile?.name||text(op.subject,80)||old?.subject||'',member_id:profile?member:old?.member_id||'',verified_member:!!profile||old?.verified_member===true,
+   activity_context:detail,importance,event_objects,camera:clip.camera,room:clip.room,room_id:clip.room_id,observed_ms,
+   started_ms:old?.started_ms??observed_ms,ended_ms:instant?endTime??observed_ms:action==='end'?observed_ms:null,evidence,first_evidence:old?.first_evidence||evidence,
+   at:new Date(observed_ms).toISOString()};
+  if(node.store.value(prefix+id+'/'+row.at+'-'+digest(observationKey).slice(0,16))){lowUpdatesOnly=false;continue;}
+  node.store.put(prefix+id+'/'+row.at+'-'+digest(observationKey).slice(0,16),row);
+  if(action==='end')node.store.put(ended+id,{observed_ms,evidence});
+  else if(create&&endTime!==null){
+   const time=endTime,at=new Date(time).toISOString();
+   node.store.put(prefix+id+'/'+at+'-'+digest(observationKey).slice(0,16)+'-end',{...row,phase:'end',at,observed_ms:time,ended_ms:time});
+   node.store.put(ended+id,{observed_ms:time,evidence});
+  }else if(!instant){
+   const key=current+id+'/'+digest(clip.camera).slice(0,16);
+   if((node.store.value(key)?.observed_ms??-1)<=observed_ms)node.store.put(key,row);
+  }
+  highPriority||=importance==='high';
+  lowUpdatesOnly&&=action==='update'&&importance==='low';
+ }
+ return {lowUpdatesOnly,highPriority};
+}

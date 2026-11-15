@@ -1,0 +1,4 @@
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function api(path,body={}){if(path==='configure'&&!Object.hasOwn(body,'base')&&typeof state!=='undefined')body={...body,base:structuredClone(state?.data?.['config/'+body.key]||{})};if(!window.Native)throw Error('请在星群管家安卓应用内打开');const id=Native.submit(path,JSON.stringify(body));for(let poll=0;;poll++){const raw=Native.result(id);if(raw){const r=JSON.parse(raw);if(r.error)throw Error(r.error);if(path==='configure'&&!body.patch&&typeof state!=='undefined'&&state?.data)state.data['config/'+body.key]=structuredClone(body.value);return r}await sleep(path==='camera.preview'?8:poll<8?16:poll<24?40:100)}}
+let context=[];async function agent(text){const r=await api('agent',{text});context.push({at:new Date().toISOString(),user:text,reply:r.reply,receipts:r.receipts});return r}
+async function archive(){return api('archive')}

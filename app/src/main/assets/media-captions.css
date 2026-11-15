@@ -1,0 +1,38 @@
+.media-captions{display:grid;gap:4px;align-content:start;min-width:0;margin-top:6px}
+.media-captions[hidden]{display:none}
+.media-caption-line{display:flex;gap:8px;align-items:baseline;min-width:0;padding:5px 8px;border:1px solid var(--border);border-radius:7px;background:var(--surface2);color:var(--ink);font-size:clamp(11px,1.15vw,14px);line-height:1.35;text-align:left}
+.media-caption-line strong{color:var(--accent);flex:none;max-width:35%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.media-caption-line span{overflow-wrap:anywhere}
+#subtitle .subtitle-line+.subtitle-line{margin-top:4px;padding-top:4px;border-top:1px solid var(--border)}
+.terminal-card .terminal-feed{grid-column:1;grid-row:2;min-width:0}
+.terminal-card .terminal-media img{position:absolute;inset:0;border-radius:0;object-fit:cover;opacity:1;filter:none}
+.terminal-card .terminal-media .frame-stamp,.dashboard-preview-viewport .frame-stamp,.dashboard-preview-expanded .frame-stamp{background:none;text-shadow:0 1px 3px #000,0 0 5px #000}
+.dashboard-camera-card[data-preview=true] .dashboard-preview-eye{background:var(--surface);color:var(--ink)}
+.dashboard-preview-feed{position:absolute;inset:0;z-index:1;display:flex;flex-direction:column;border-radius:inherit;overflow:hidden}
+.dashboard-preview-picture{position:relative;flex:1;min-height:0}
+.dashboard-preview-picture .dashboard-preview-eye{position:absolute;right:10px;bottom:8px}
+.recording-caption-player video{display:block;width:100%}
+#standby.ambient.camera{grid-template-rows:minmax(0,1fr) auto;align-items:stretch;overflow:hidden}
+#standby.ambient.camera img{width:100%;height:100%;min-height:0;object-fit:contain}
+#standby.ambient.camera .media-captions{width:min(85%,820px);margin:0 auto 10px}
+
+.terminal-transcript-history .transcript-history-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) minmax(100px,1fr) auto;gap:8px;align-items:end;margin-bottom:10px}
+.transcript-history-filters{--filter-control-height:40px}
+:is(.center-dialog.terminal-transcript-history,.center-dialog .terminal-transcript-history) .transcript-history-filters label.transcript-filter-field{display:grid;gap:4px;min-width:0;margin:0;padding:0}
+:is(.center-dialog.terminal-transcript-history,.center-dialog .terminal-transcript-history) .transcript-history-filters :is(input[type=datetime-local],select,button){box-sizing:border-box;height:var(--filter-control-height);min-height:var(--filter-control-height);max-height:var(--filter-control-height);margin:0;padding-block:0;line-height:normal}
+:is(.center-dialog.terminal-transcript-history,.center-dialog .terminal-transcript-history) .transcript-history-filters :is(input[type=datetime-local],select){width:100%;min-width:0;padding-inline:8px}
+.terminal-transcript-history .transcript-history-filters button{align-self:end;padding-inline:15px}
+.transcript-history-list{display:grid;margin-bottom:8px}
+.transcript-history-row{display:grid;grid-template-columns:minmax(96px,1.2fr) minmax(55px,.65fr) minmax(0,3fr);gap:8px;padding:8px 0;border-bottom:1px solid var(--border);align-items:start;font-size:12px;overflow-wrap:anywhere}
+.transcript-history-row time{color:var(--muted);font-variant-numeric:tabular-nums}
+.transcript-history-row time small{display:block}
+.transcript-history-row strong{color:var(--accent)}
+@media(max-width:600px){.terminal-transcript-history .transcript-history-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.transcript-history-filters button{justify-self:end}}
+
+:is(.center-dialog.camera-monitor-panel,.center-dialog .camera-monitor-panel) .camera-record-filters{display:grid;grid-template-columns:minmax(95px,1fr) minmax(0,2fr) auto;gap:8px;align-items:end}
+:is(.center-dialog.camera-monitor-panel,.center-dialog .camera-monitor-panel) .camera-record-filters :is(input:not([type]),select,button){box-sizing:border-box;height:40px;min-height:40px;margin:0;padding-block:0;line-height:normal}
+:is(.center-dialog.camera-monitor-panel,.center-dialog .camera-monitor-panel) .camera-record-filters input{width:100%}
+.camera-monitor-tabs{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px}
+.camera-monitor-tabs button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+.camera-monitor-tabs button:last-child{margin-inline-start:auto}
+.camera-monitor-panel>.monitor-rule-card+.monitor-rule-card{margin-top:10px}

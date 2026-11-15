@@ -1,0 +1,14 @@
+package com.xiaoyun.mesh
+import org.json.*
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+/** Hold real ASR behind its speaker lock to reproduce a stream reconnect during transcription. */
+class AudioRestartChecks(val node:MeshNode){
+ fun run():JSONObject{
+  require(android.os.Build.HARDWARE in listOf("ranchu","goldfish"));node.speech.load();node.speakers.load();require(node.speech.asr!=null)
+  val previous=node.store.get("config/voice")?.optJSONObject("value")?:JSONObject();node.household.config(JSONObject().put("key","voice").put("value",JSONObject(previous.toString()).put("maxSeconds",2).put("silenceSeconds",.3).put("vadEngine","rms").put("rmsThreshold",.003)));val oldTest=node.voiceTest.until;node.voiceTest.until=System.currentTimeMillis()+60000
+  val held=CountDownLatch(1);val release=CountDownLatch(1);val lock=node.pool.submit{synchronized(node.speakers){held.countDown();release.await(15,TimeUnit.SECONDS)}};require(held.await(2,TimeUnit.SECONDS));val input="restart-check-"+java.util.UUID.randomUUID();val microphone=MicrophoneLoop(node,input,{object:PcmReader{override val state=android.media.AudioRecord.STATE_INITIALIZED;@Volatile private var open=true;private var t=0;override fun startRecording(){};override fun read(samples:ShortArray,offset:Int,count:Int):Int{if(!open)throw java.io.EOFException();Thread.sleep(32);for(i in 0 until count)samples[offset+i]=(kotlin.math.sin(t++*2*Math.PI*220/16000)*4000).toInt().toShort();return count};override fun stop(){open=false};override fun release(){open=false}}})
+  try{microphone.start();val deadline=System.currentTimeMillis()+7000;var first:java.io.File?=null;while(System.currentTimeMillis()<deadline){first=microphone.spool.listFiles()?.firstOrNull{it.extension=="pcm"};if(first!=null&&node.modelScheduler.loadStatus().optInt("active")>0)break;Thread.sleep(30)};require(first!=null){"未生成待转写片段"};microphone.stop();val restartBy=System.currentTimeMillis()+2000;var restarted=false;while(System.currentTimeMillis()<restartBy){try{microphone.start();restarted=true;break}catch(_:Exception){Thread.sleep(30)}};require(restarted);release.countDown();val key="runtime/asr-dispatched/"+node.id+"/"+input+"/"+first!!.name;var marker:JSONObject?=null;val completeBy=System.currentTimeMillis()+10000;while(System.currentTimeMillis()<completeBy){marker=node.store.get(key)?.optJSONObject("value");if(marker!=null)break;Thread.sleep(50)};require(marker?.optBoolean("archive_only")==true){"断线前的旧ASR线程绕过了恢复队列保护："+marker};return JSONObject().put("passed",true).put("syntheticPcm",true).put("realLocalAsr",true).put("microphoneUsed",false).put("reconnectDuringAsr",true).put("oldWorkerCannotDispatch",true).put("recoveredSegmentArchiveOnly",true)
+  }finally{microphone.stop();release.countDown();runCatching{lock.get(2,TimeUnit.SECONDS)};node.voiceTest.until=oldTest;node.household.config(JSONObject().put("key","voice").put("value",previous))}
+ }
+}

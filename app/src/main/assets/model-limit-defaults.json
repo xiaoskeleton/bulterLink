@@ -1,0 +1,1 @@
+{"fast":{"qph":180,"tph":3000000},"deep":{"qph":120,"tph":1500000},"archive":{"qph":120,"tph":6000000},"wiki_merge":{"qph":24,"tph":300000},"compression":{"qph":180,"tph":500000},"vision":{"qph":900,"tph":6000000},"asr":{"qph":7200,"tph":18000000},"speaker":{"qph":14400,"tph":18000000},"tts":{"qph":600,"tph":1000000},"task":{"qph":300,"tph":4500000}}

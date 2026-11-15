@@ -1,0 +1,33 @@
+apply plugin:'com.android.application'
+apply plugin:'org.jetbrains.kotlin.android'
+def releaseSecrets = new Properties()
+def releaseSecretFile = rootProject.file('secrets/release-signing.properties')
+if(releaseSecretFile.exists()) { releaseSecretFile.withInputStream { releaseSecrets.load(it) } }
+android {
+ namespace 'com.xiaoyun.mesh'; compileSdk 34
+ defaultConfig {
+  applicationId (project.hasProperty('meshNode') ? 'com.xiaoyun.mesh.'+project.property('meshNode') : 'com.xiaoyun.mesh')
+  minSdk 26; targetSdk 34
+  versionCode (project.hasProperty('meshVersion') ? project.property('meshVersion').toInteger() : 100)
+  versionName '0.1.0-preview'
+  if(project.hasProperty('meshAbi')) { ndk { abiFilters project.property('meshAbi') } }
+ }
+ signingConfigs { production { if(releaseSecretFile.exists()){ storeFile file(releaseSecrets['storeFile']);storePassword releaseSecrets['storePassword'];keyAlias releaseSecrets['keyAlias'];keyPassword releaseSecrets['keyPassword'] } } }
+ buildTypes { release { minifyEnabled false;signingConfig signingConfigs.production } }
+ compileOptions { sourceCompatibility JavaVersion.VERSION_17;targetCompatibility JavaVersion.VERSION_17 }
+ kotlinOptions { jvmTarget='17' }
+ packagingOptions { jniLibs { useLegacyPackaging true; pickFirsts += ['**/libc++_shared.so'] } }
+ if(project.hasProperty('bundleHome')) { sourceSets.main.assets.srcDirs += rootProject.file('home-bundle') }
+ if(project.hasProperty('bundleSpeech')) { sourceSets.main.assets.srcDirs += layout.buildDirectory.dir('generated/speech-assets').get().asFile }
+}
+dependencies { implementation files('libs/sherpa-onnx-2.0.1.aar');implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1';implementation files('libs/jgit-mesh.jar','libs/javaewah-mesh.jar','libs/slf4j-api-mesh.jar','libs/slf4j-nop-mesh.jar') }
+
+// Include only files in the verified manifest, so retired model folders cannot re-enter releases.
+if(project.hasProperty('bundleSpeech')) {
+ def manifest = new groovy.json.JsonSlurper().parse(file('src/main/assets/model-manifest.json'))
+ def stageSpeechAssets = tasks.register('stageSpeechAssets', Sync) {
+  from(rootProject.file('model-bundle')) { include manifest.files.collect { it.path } }
+  into(layout.buildDirectory.dir('generated/speech-assets'))
+ }
+ tasks.named('preBuild').configure { dependsOn(stageSpeechAssets) }
+}

@@ -1,0 +1,18 @@
+package com.xiaoyun.mesh
+import org.json.*
+import java.io.File
+class HistoryArchiveFixture(val archive:Boolean){
+ var steps=0
+ fun model(b:JSONObject):JSONObject{steps++;val m=JSONObject().put("role","assistant");val name=if(archive){if(steps<=6)"read_files"else"finish_archive"}else if(steps<=2)"query_household_events"else"";if(name.isNotBlank()){val a=if(name=="query_household_events")JSONObject().put("from","invalid").put("query","合成测试")else if(name=="finish_archive")JSONObject().put("no_changes",true)else JSONObject().put("paths",JSONArray().put("家庭认识/模拟回放${steps}.md"));m.put("tool_calls",JSONArray().put(JSONObject().put("id","history179-$steps").put("type","function").put("function",JSONObject().put("name",name).put("arguments",a.toString()))))}else{require(b.optString("tool_choice")=="none"&&!b.has("tools"));require((0 until b.getJSONArray("messages").length()).count{b.getJSONArray("messages").getJSONObject(it).optString("role")=="tool"}==2);m.put("content","{\"reply\":\"没有查到可靠的近期记录。\"}")};return JSONObject().put("choices",JSONArray().put(JSONObject().put("message",m))) }
+}
+class HistoryArchiveChecks(val node:MeshNode){
+ fun run():JSONObject{require(android.os.Build.HARDWARE in listOf("ranchu","goldfish"));val ctx=object:android.content.ContextWrapper(node.app){override fun getDatabasePath(name:String)=File(node.app.filesDir,"history179/${java.util.UUID.randomUUID()}/$name").apply{parentFile?.mkdirs()}};val store=MeshStore(ctx)
+ try{val until=System.currentTimeMillis()+10000;while(!store.eventDb.ready&&System.currentTimeMillis()<until)Thread.sleep(20);store.merge(JSONArray().put(JSONObject().put("id","fixture179").put("node","synthetic").put("clock",store.clock("synthetic")).put("key","events/fixture179").put("value",JSONObject().put("kind","transcript").put("text","合成洗衣测试").put("at","2026-11-10T04:34:00Z"))));for(t in listOf("2026-11-10T12:00:00+08:00","2026-11-10T12:00:00+0800","2026-11-10T04:00:00Z")){require(HouseholdTime.utc(t)=="2026-11-10T04:00:00.000Z");require(store.eventDb.query(JSONObject().put("from",t).put("to","2026-11-10T13:00:00+08:00")).getJSONArray("records").length()==1)}}finally{store.close()}
+ val saved=node.store.get("config/pipeline")?.optJSONObject("value");val running=node.running
+ try{node.running=true;val stages=JSONObject();for(s in listOf("deep","archive"))stages.put(s,JSONArray().put(JSONObject().put("kind","self")));node.route("configure",JSONObject().put("key","pipeline").put("value",JSONObject().put("stages",stages)))
+ val failed=HistoryArchiveFixture(false);node.testProvider=NativeFixture().also{it.historyFixture=failed};val answer=node.agent.run("这是无效时间查询的隔离测试，不是家庭命令。","deep");require(failed.steps==3&&answer.getString("reply").contains("没有查到"))
+ val archive=HistoryArchiveFixture(true);node.testProvider=NativeFixture().also{it.historyFixture=archive};val result=node.agent.run("归档本批 fixture179\n"+"合成历史资料。".repeat(28000),"archive");require(result.optBoolean("archive_completed")&&archive.steps==7);val raw=node.store.db.rawQuery("SELECT json FROM kv WHERE k LIKE 'events/%' AND json LIKE '%archive_result%' ORDER BY clock DESC LIMIT 1",null).use{require(it.moveToFirst());it.getString(0)};require(raw.toByteArray().size<20000){"归档最终记录仍在重复保存源数据"}
+ return JSONObject().put("passed",true).put("offsetTimestampQueries",3).put("failedReadModelSteps",failed.steps).put("archiveModelSteps",archive.steps).put("archiveTraceBytes",raw.toByteArray().size).put("cloudCalls",0)
+ }finally{node.testProvider=null;node.running=running;if(saved!=null)node.route("configure",JSONObject().put("key","pipeline").put("value",saved))}
+ }
+}

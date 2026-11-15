@@ -1,0 +1,16 @@
+package com.xiaoyun.mesh
+import org.json.*
+class HouseholdOnboarding(val node:MeshNode){
+ fun required():Boolean=!node.prefs.getBoolean("familySetupComplete",false)&&node.prefs.getStringSet("members",setOf(node.id))!!.size<=1&&node.prefs.getString("modelKey","").isNullOrBlank()
+ fun status()=JSONObject().put("required",required()).put("step",node.prefs.getString("familySetupStep","choice")).put("preferredMode",node.prefs.getString("setupPreferredMode",""))
+ fun finish(b:JSONObject):JSONObject{require(required()){"这台终端已经加入家庭，请在设置中管理"};val mode=b.getString("mode");require(mode in listOf("create","join"));val name=b.getString("name").trim();require(name.isNotBlank()&&name.length<=40)
+ if(mode=="join"){
+  val raw=b.getString("invitation").trim();val invitation=runCatching{JSONObject(raw)}.getOrNull();val key=invitation?.optString("familyKey")?.ifBlank{raw}?:raw;require(key.length in 32..4000){"请粘贴已有终端提供的家庭邀请"};val previous=node.key();node.prefs.edit().putBoolean("joiningFamily",true).commit()
+  try{node.route("private",JSONObject().put("familyKey",key));val token=invitation?.optString("token").orEmpty();var granted=token.isBlank();val until=System.currentTimeMillis()+12000
+   while(System.currentTimeMillis()<until){if(!granted)for(peer in node.peers.values)try{val result=node.http(peer.getString("url")+"/join",JSONObject().put("id",node.id).put("token",token),key);if(result.optBoolean("joined")){node.merge(JSONArray().put(result.getJSONObject("op")));granted=true;break}}catch(_:Exception){}
+    if(granted&&node.peers.values.any{it.optBoolean("trusted")&&System.currentTimeMillis()-it.optLong("seenAt")<8000})break;Thread.sleep(200)
+   };require(granted&&node.peers.values.any{it.optBoolean("trusted")&&System.currentTimeMillis()-it.optLong("seenAt")<8000}){"未能通过家庭认证，请获取新的家庭邀请并确认已有终端在线"};node.prefs.edit().putBoolean("familyRemoved",false).commit()
+  }catch(e:Exception){node.route("private",JSONObject().put("familyKey",previous));throw e}finally{node.prefs.edit().putBoolean("joiningFamily",false).commit()}
+ }else{val family=b.optString("familyName","我的家").trim();require(family.isNotBlank()&&family.length<=40);node.household.config(JSONObject().put("key","household").put("patch",true).put("value",JSONObject().put("name",family)))}
+ node.terminals.rename(JSONObject().put("device",node.id).put("name",name));node.prefs.edit().putBoolean("familySetupComplete",true).putString("familySetupStep","room").putBoolean("microphoneDesired",false).commit();node.terminals.capture(JSONObject().put("device",node.id).put("audio",false).put("video",false));return JSONObject().put("saved",true).put("mode",mode).put("next","room")}
+}

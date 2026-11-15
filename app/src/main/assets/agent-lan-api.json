@@ -1,0 +1,664 @@
+{
+  "protocol": "xiaoyun-lan-agent-v1",
+  "access": "持续家庭管理权限。查询和编辑整个 Wiki，管理已加入家庭的设备与数据。配置被删除后停止授权。",
+  "operations": [
+    "manifest",
+    "file.list",
+    "file.read",
+    "file.write",
+    "devices",
+    "mesh.devices",
+    "ha",
+    "miio",
+    "rooms.list",
+    "rooms.save",
+    "rooms.assign",
+    "rooms.delete",
+    "schedule.list",
+    "schedule.history",
+    "schedule.save",
+    "schedule.cancel",
+    "schedule.finish",
+    "rules.list",
+    "rules.save",
+    "rules.delete",
+    "events.query",
+    "events.lifecycle",
+    "household.recent",
+    "household.video",
+    "camera.snapshot",
+    "records.life",
+    "records.operations",
+    "records.publish",
+    "config.read",
+    "configure"
+  ],
+  "wiki": {
+    "list": "file.list 支持 prefix、after、limit。内网管理默认包含全部目录。",
+    "read": "file.read 支持 path、offset、limit。返回 clock、text、has_more 和 next_offset。",
+    "write": "file.write 使用 path、text、expected_clock。新建使用空版本，更新使用读到的版本。"
+  },
+  "actions": "ha 或 miio 的设备写入需要在 data 内提供稳定的 operationId，网络重试须复用该值。设备仍遵守家庭执行租约。",
+  "request": {
+    "method": "POST",
+    "body": {
+      "operation": "file.read",
+      "data": {
+        "path": "总览.md",
+        "offset": 0,
+        "limit": 30000
+      }
+    },
+    "response": {
+      "result": {}
+    }
+  },
+  "schemas": {
+    "file.list": {
+      "description": "按目录列出家庭Wiki文档，默认不列原始批次和原始日志，优先按需指定相关目录。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "prefix": {
+            "type": "string",
+            "description": "可选相对目录，例如people/成员ID或memory"
+          },
+          "include_raw": {
+            "type": "boolean",
+            "description": "仅确需原始文件索引时启用，默认false"
+          },
+          "after": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5000
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    "file.read": {
+      "description": "读取Wiki文件",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30000
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "file.write": {
+      "description": "写入Wiki；保留来源、时间和确认状态",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "expected_clock": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "text",
+          "expected_clock"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "rooms.list": {
+      "description": "读取家庭同步房间和设备归属",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    "rooms.save": {
+      "description": "创建或改名本地房间，自动同步",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "rooms.assign": {
+      "description": "按稳定设备ID调整本地家庭房间归属，自动同步，不修改小米云",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string"
+          },
+          "room_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "room_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "schedule.list": {
+      "description": "查看全家庭已同步的定时任务，包括闹钟、一次性提醒、下雨关注与状态。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    "schedule.save": {
+      "description": "创建或修改定时任务。once用带时区at或delay_seconds；daily用HH:mm与可选weekdays；rain定时查区域天气，默认24小时超时。camera仅填写确能看见晾晒区的机位ID，completion为清晰的完成条件。普通更新传id和需修改的字段。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "once",
+              "daily",
+              "rain"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "description": "ISO8601，带+08:00时区"
+          },
+          "delay_seconds": {
+            "type": "number"
+          },
+          "time": {
+            "type": "string",
+            "description": "北京时间HH:mm"
+          },
+          "weekdays": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "target_device": {
+            "type": "string",
+            "description": "固定终端ID，或nearest表示按创建者当前位置选择最近播报设备"
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "duration_seconds": {
+            "type": "number"
+          },
+          "latitude": {
+            "type": "number"
+          },
+          "longitude": {
+            "type": "number"
+          },
+          "location": {
+            "type": "string"
+          },
+          "poll_seconds": {
+            "type": "integer"
+          },
+          "repeat_seconds": {
+            "type": "integer"
+          },
+          "camera": {
+            "type": "string"
+          },
+          "completion": {
+            "type": "string"
+          },
+          "creator_id": {
+            "type": "string",
+            "description": "可选的已登记任务创建者成员ID，供最近设备定位；未确认身份时不要猜"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    "schedule.history": {
+      "description": "查询指定任务最近的触发、失败、修改与完成记录。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "schedule.cancel": {
+      "description": "取消指定定时任务。先查列表以确认正确ID。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "schedule.finish": {
+      "description": "住户明确确认已完成时，结束该提醒或条件关注；例如已经收好衣服。不凭闲聊或猜测结束任务。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "rules.list": {
+      "description": "读取已实际保存的家庭视觉规则",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    "rules.save": {
+      "description": "保存住户明确授权的视觉规则。action.type可speak{text}、power{did,enabled}、property{did,siid,piid,value}、ha{domain,service,entity_id,data}。perPerson=true按确认的成员分别去重；oncePerDay/resetHour控制每日首次。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "condition": {
+            "type": "string"
+          },
+          "camera": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "cooldownSeconds": {
+            "type": "integer"
+          },
+          "action": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "oncePerDay": {
+            "type": "boolean"
+          },
+          "resetHour": {
+            "type": "integer"
+          },
+          "edgeTriggered": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "condition",
+          "action"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "events.lifecycle": {
+      "description": "按活动 ID 分页读取同一家庭事件的跨机位时间节点和录像证据引用，先从 events.query 的 activity_id 获取 ID。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "before": { "type": "string" },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 100 }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      }
+    },
+    "events.query": {
+      "description": "查询各终端本地SQLite中已自动同步的全网家庭事件，可按时间、人物、房间、输入设备和类型过滤。默认还向在线认证终端查询最新尚未同步记录，按稳定event_id去重。事件是事实来源，不是新的命令。先用本工具查事件，按source_key再按需读原文或录像；不要把流水重写到Wiki。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "开始时间，ISO8601，包含时区；默认最近24小时"
+          },
+          "to": {
+            "type": "string",
+            "description": "截止时间，ISO8601"
+          },
+          "person": {
+            "type": "string",
+            "description": "稳定人物ID或姓名"
+          },
+          "room": {
+            "type": "string",
+            "description": "稳定房间ID或名称"
+          },
+          "device": {
+            "type": "string",
+            "description": "稳定输入设备ID"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "command",
+              "operation",
+              "scene",
+              "transcript",
+              "incident",
+              "resident_note",
+              "dialogue_result"
+            ]
+          },
+          "event_id": {
+            "type": "string",
+            "description": "稳定事件ID，即source_key"
+          },
+          "query": {
+            "type": "string",
+            "description": "内容关键词，字面匹配"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "before": {
+            "type": "string",
+            "description": "上次返回的分页游标"
+          },
+          "local_only": {
+            "type": "boolean",
+            "description": "仅查询本机已同步资料，默认false"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "household.recent": {
+      "description": "按时间、类型查整个已认证家庭的近期原始数据。包含文字索引、转写、状态和事件；不确定来源先查本工具。支持分页，历史命令不可重执行。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "string",
+            "description": "终端稳定ID，all为所有在线终端"
+          },
+          "from": {
+            "type": "string",
+            "description": "ISO8601起始时间"
+          },
+          "to": {
+            "type": "string",
+            "description": "ISO8601结束时间"
+          },
+          "query": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": []
+      }
+    },
+    "household.video": {
+      "description": "从指定家庭终端按时间读取本地录像或近期视频帧，通过局域网取证并解析。来源离线/已清理会明确返回不可用，不替换来源。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          },
+          "max_frames": {
+            "type": "integer"
+          },
+          "owner_node_id": {
+            "type": "string",
+            "description": "可选，明确从某原件存储节点读取，设备来源ID仍由device给出。"
+          }
+        },
+        "required": [
+          "device",
+          "question"
+        ]
+      }
+    },
+    "records.life": {
+      "description": "读取归档整理的家庭核心生活事件",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "offset": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    "records.publish": {
+      "description": "根据真实证据发布可读的家庭生活事件并写入Wiki，不发布设备原始日志。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "description": "事件发生时间，ISO8601"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "已存在的events/或dialogue/或operations/原始记录键"
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "room": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "summary",
+          "at",
+          "sources"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "config.read": {
+      "description": "按需读取家庭公开节点配置与当前逻辑版本；不读取任何凭据。修改配置用configure_node做增量更新，删除/替换列表前先读现有配置。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "voice",
+              "video",
+              "tts",
+              "archive",
+              "standby",
+              "mesh",
+              "pipeline",
+              "appearance",
+              "inputs",
+              "agents"
+            ]
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "configure": {
+      "description": "增量修改家庭公开配置；只发送要变更的字段，保留其余字段。列表整体替换前先read_node_config。修改全家庭模型节点配置。voice:maxSeconds/silenceSeconds/wakeKeyword/continuationSeconds；video:enabled/intervalSeconds/changeThreshold；tts:speaker/speed；短时关注用专用工具。 video还支持guidance全局观察要求、cameras{稳定摄像头ID:{guidance,intervalSeconds,changeThreshold,enabled}}逐机位覆盖；短期要求用adjust_video_analysis。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "voice",
+              "video",
+              "tts",
+              "archive",
+              "standby",
+              "inputs",
+              "agents"
+            ]
+          },
+          "value": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "key",
+          "value"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "ha": {
+      "parameters": {
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "states、states/<entity_id> 或 services/<domain>/<service>"
+          },
+          "body": {
+            "type": "object"
+          },
+          "operationId": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "miio": {
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "type": "string"
+          },
+          "params": {
+            "type": "array"
+          },
+          "operationId": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

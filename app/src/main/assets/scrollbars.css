@@ -1,0 +1,7 @@
+:root{--scroll-thumb:color-mix(in srgb,var(--muted,#8196a4) 48%,transparent);--scroll-thumb-hover:color-mix(in srgb,var(--accent,#85bdc7) 68%,transparent);--scroll-track:color-mix(in srgb,var(--surface,#142d3b) 28%,transparent)}
+*{scrollbar-width:thin;scrollbar-color:var(--scroll-thumb) var(--scroll-track)}
+*::-webkit-scrollbar{width:7px;height:7px}*::-webkit-scrollbar-track{background:var(--scroll-track);border-radius:20px;margin:8px}*::-webkit-scrollbar-thumb{background:var(--scroll-thumb);border:2px solid transparent;background-clip:padding-box;border-radius:20px;min-height:28px}*::-webkit-scrollbar-thumb:hover{background-color:var(--scroll-thumb-hover)}*::-webkit-scrollbar-corner{background:transparent}
+main,.control-layout{overflow-anchor:none;overscroll-behavior:contain}
+main[data-page="总览"] .control-devices{overflow:visible;overscroll-behavior:auto;overflow-anchor:none}
+@media(pointer:coarse){*::-webkit-scrollbar{width:5px;height:5px}*::-webkit-scrollbar-thumb{border-width:1px}}
+@media(prefers-reduced-motion:no-preference){*::-webkit-scrollbar-thumb{transition:background-color .18s}}

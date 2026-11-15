@@ -1,0 +1,160 @@
+import {createHash} from 'node:crypto';
+import {mkdirSync,rmSync,writeFileSync} from 'node:fs';
+import path from 'node:path';
+import {spawn} from 'node:child_process';
+import {box,crop} from './scene-knowledge.mjs';
+
+const hash=value=>createHash('sha256').update(value).digest('hex');
+const key=id=>'people/'+id+'/profile';
+const active=p=>p?.status==='observed';
+const displayName=(kind,number)=>(kind==='pet'?'陌生宠物':'陌生人')+' '+number;
+
+function facePortrait(project,jpeg){
+ return new Promise(resolve=>{
+  const worker=spawn(path.join(project,'desktop/.venv/Scripts/python.exe'),[path.join(project,'desktop/src/observed-face.py')],{windowsHide:true,stdio:['pipe','pipe','ignore']});
+  let image='';
+  const timer=setTimeout(()=>worker.kill(),5000);
+  worker.stdout.on('data',part=>{image+=part;if(image.length>300000)worker.kill()});
+  worker.stdin.on('error',()=>{});
+  worker.once('error',()=>{clearTimeout(timer);resolve(null)});
+  worker.once('close',code=>{clearTimeout(timer);resolve(code===0?image.trim()||null:null)});
+  worker.stdin.end(Buffer.from(jpeg,'base64'));
+ });
+}
+
+export function numberObservedMembers(store,kind){
+ const rows=Object.values(store.prefix('people/%/profile',4096))
+  .filter(p=>p.kind===kind&&p.id?.startsWith('observed-'))
+  .sort((a,b)=>(a.first_seen_ms||0)-(b.first_seen_ms||0)||a.id.localeCompare(b.id));
+ let highest=Math.max(0,...rows.map(p=>Number.isSafeInteger(p.observed_number)?p.observed_number:0));
+ const used=new Set();
+ for(const profile of rows){
+  let number=profile.observed_number;
+  if(!Number.isSafeInteger(number)||number<1||used.has(number))number=++highest;
+  used.add(number);
+  const name=active(profile)?displayName(kind,number):profile.name;
+  if(number!==profile.observed_number||name!==profile.name)
+   store.put(key(profile.id),{...profile,observed_number:number,name});
+ }
+ return highest+1;
+}
+
+export function observedMemberOrder(store,profiles,camera,at=Date.now()){
+ return profiles.filter(([,p])=>!['merged','removed'].includes(p.status)).sort(([a,p],[b,q])=>{
+  const score=(k,profile)=>{
+   if(!active(profile))return 1e16;
+   const id=profile.id||k.split('/')[1];
+   return (store.value('life/member-location/'+id+'/'+camera)?.observed_ms>=at-1800000?1e15:0)
+    + Math.max(profile.first_seen_ms||0,...Object.values(store.prefix('life/member-location/'+id+'/',16)).map(row=>row.observed_ms||0));
+  };
+  return score(b,q)-score(a,p);
+ });
+}
+
+export async function observeNewMembers(node,analysis,frames,camera,start){
+ for(const row of analysis.sightings||[]){
+  const profile=row?.member_id&&node.store.value(key(row.member_id));
+  if(profile&&profile.kind===row.kind&&!['merged','removed'].includes(profile.status))row.name=profile.name;
+ }
+ for(const row of (analysis.sightings||[]).filter(x=>x&&['person','pet'].includes(x.kind)&&x.member_identity==='new'&&!x.member_id).slice(0,4)){
+  const region=box(row.bbox_2d);
+  if(!region||row.frame_offset_ms<0||row.confidence<.9||row.confidence>1||!Number.isFinite(row.confidence)||row.visible===false||!Number.isFinite(row.frame_offset_ms))continue;
+  const target=start+row.frame_offset_ms;
+  const frame=frames.reduce((best,f)=>!best||Math.abs(f.time_ms-target)<Math.abs(best.time_ms-target)?f:best,null);
+  if(!frame||Math.abs(frame.time_ms-target)>400)continue;
+  let jpeg=await crop(node.project,Buffer.from(frame.jpeg,'base64'),region);
+  if(jpeg&&row.kind==='person')jpeg=await facePortrait(node.project,jpeg);
+  if(!jpeg)continue;
+  const fingerprint=hash(Buffer.from(jpeg,'base64'));
+  const id='observed-'+fingerprint.slice(0,24);
+  let profile=node.store.value(key(id));
+  if(profile?.status==='removed')continue;
+  if(profile?.status==='merged'){
+   const visited=new Set([id]);
+   while(profile?.status==='merged'&&!visited.has(profile.merged_into)){
+    visited.add(profile.merged_into);profile=node.store.value(key(profile.merged_into));
+   }
+   if(!profile)continue;
+  }
+  if(profile?.status==='merged'||profile?.status==='removed'||(profile&&profile.kind!==row.kind))continue;
+  if(!profile){
+   const number=numberObservedMembers(node.store,row.kind);
+   profile={id,name:displayName(row.kind,number),observed_number:number,kind:row.kind,
+    details:row.kind==='pet'&&typeof row.name==='string'?row.name.trim().slice(0,80):'',status:'observed',first_seen_ms:frame.time_ms,first_camera:camera};
+   const file='first.jpg',dir=path.join(node.root,'members',id,'images');
+   mkdirSync(dir,{recursive:true});writeFileSync(path.join(dir,file),Buffer.from(jpeg,'base64'));
+   const meta={id:'first',content_sha256:fingerprint,member_id:id,file,type:'image/jpeg',asset_owner_id:node.id,input_device_id:camera,captured_at:new Date(frame.time_ms).toISOString()};
+   node.store.put('people/'+id+'/media/first',meta);
+   node.store.put('people/'+id+'/appearance',{...meta,media_id:'first'});
+   node.store.put(key(id),profile);
+   node.emit({type:'changed',key:key(id)});
+  }
+  row.name=profile.name;row.member_id=profile.id;
+ }
+}
+
+export async function verifyVideoPeople(node,analysis,frames,start,references,tracking){
+ const roster=[...new Set([...references,...(tracking?.prior||[]).map(row=>row.member_id),...(tracking?.reidentified||[])])].map(id=>({id,alias:references.includes(id)?'P'+(references.indexOf(id)+1):'',profile:node.store.value(key(id))}))
+  .filter(({profile})=>profile?.kind==='person');
+ const confirmed=new Set();
+ for(const row of analysis.sightings||[]){
+  if(row?.kind!=='person'||!row.member_id||row.visible===false||!Number.isFinite(row.confidence)||row.confidence<.9||row.confidence>1)continue;
+  const region=box(row.bbox_2d);
+  if(!region||!Number.isFinite(row.frame_offset_ms)||row.frame_offset_ms<0)continue;
+  const target=start+row.frame_offset_ms;
+  const frame=frames.reduce((best,f)=>!best||Math.abs(f.time_ms-target)<Math.abs(best.time_ms-target)?f:best,null);
+  if(!frame||Math.abs(frame.time_ms-target)>400)continue;
+  const candidate=await crop(node.project,Buffer.from(frame.jpeg,'base64'),region);
+  if(candidate&&await facePortrait(node.project,candidate))confirmed.add(row.member_id);
+ }
+ if(tracking){
+  for(const id of tracking.track.update(analysis,frames,start,tracking.pose,tracking.prior,confirmed,tracking.reidentified||new Set()))confirmed.add(id);
+ }
+ clearUnverifiedVideoPeople(analysis,roster.filter(({id})=>!confirmed.has(id)));
+}
+
+export function clearUnverifiedVideoPeople(analysis,unverified){
+ for(const {id,alias,profile} of unverified){
+  const names=[profile.name,alias].filter(Boolean);
+  const redact=value=>names.reduce((result,name)=>name===alias?
+   result.replace(new RegExp('([（(])\\s*'+alias+'\\s*[）)]','gi'),'').replace(new RegExp('\\b'+alias+'\\b','gi'),'身份未确认人员'):
+   result.replaceAll(name,'身份未确认人员'),value);
+  function visit(value){
+   if(!value||typeof value!=='object')return;
+   if(value.member_id===id)value.member_id='';
+   for(const [field,item] of Object.entries(value)){
+    if(typeof item==='string'&&['caption','summary','name','subject','detail','description','change','title','context','evidence','action_label'].includes(field))value[field]=redact(item);
+    else if(typeof item==='object')visit(item);
+   }
+  }
+  visit(analysis);
+ }
+}
+
+export async function manageObservedMember(node,id,b){
+ const profile=node.store.value(key(id));
+ if(!active(profile))throw Error('陌生档案不存在');
+ if(b.action==='remove'){
+  node.store.put(key(id),{...profile,status:'removed'});
+  for(const media of node.domain.media(id)){
+   await node.domain.memberUpdate({memberId:id,id:media.id,action:'media.remove'});
+   if(media.asset_owner_id===node.id&&/^[a-zA-Z0-9_.-]+\.jpg$/.test(media.file))
+    rmSync(path.join(node.root,'members',id,'images',media.file),{force:true});
+  }
+ }else if(b.action==='merge'){
+  const target=node.store.value(key(b.target));
+  if(!active(target)||target.id===id||target.kind!==profile.kind)throw Error('请选择另一个同类陌生档案');
+  for(const media of node.domain.media(id).filter(x=>x.type==='image/jpeg')){
+   const sample=await node.domain.assetRead({memberId:id,id:media.id,kind:'media'});
+   const bytes=Buffer.from(sample.data,'base64'),fingerprint=hash(bytes),sid=fingerprint.slice(0,24);
+   if(node.domain.media(target.id).some(x=>x.id===sid||x.content_sha256===fingerprint))continue;
+   const dir=path.join(node.root,'members',target.id,'images'),file=sid+'.jpg';
+   mkdirSync(dir,{recursive:true});writeFileSync(path.join(dir,file),bytes);
+   node.store.put('people/'+target.id+'/media/'+sid,{...media,id:sid,file,content_sha256:fingerprint,member_id:target.id,asset_owner_id:node.id});
+  }
+  node.store.put(key(id),{...profile,status:'merged',merged_into:target.id});
+  node.store.put(key(target.id),{...target,merged_ids:[...new Set([...(target.merged_ids||[]),id,...(profile.merged_ids||[])])]});
+ }else throw Error('无效的档案操作');
+ node.emit({type:'changed',key:key(id)});
+ return {ok:true};
+}
