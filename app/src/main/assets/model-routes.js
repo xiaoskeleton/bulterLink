@@ -47,34 +47,78 @@ async function modelResourcesPage(main,s){
 let modelResourceTab='cloud';
 const localModelStages={asr:'语音转写',speaker:'声纹识别与多人分段',vad:'语音活动检测',tts:'语音合成',model:'文字理解',vision:'视觉理解'};
 function localModelRequirement(row,platform){
+ if(row.node)return row.origin;
  const requirement=row.requirements?.[platform]||row.requirements?.desktop;
  if(!requirement)return '已接入运行环境';
  return [platform==='android'&&!row.requirements.android?'仅限 PC':requirement.arm64?'ARM64':'',
   requirement.ram+' GB 内存',requirement.vram?'NVIDIA CUDA · '+requirement.vram+' GB 显存':'',
   requirement.disk?requirement.disk+' GB 可用存储':''].filter(Boolean).join(' · ');
 }
+function desktopLocalModelDialog(mode,reload){
+ const gguf=mode==='gguf',dialog=modal(gguf?'部署 GGUF 模型':'登记本地模型服务');
+ dialog.classList.add('model-gateway-dialog');
+ const form=el('div',undefined,'gateway-form-grid');
+ const id=field(form,'资源标识',(gguf?'gguf-':'local-')+Date.now());
+ let values;
+ if(gguf){
+  const executable=field(form,'llama-server.exe 路径（E盘）','');
+  const weights=field(form,'GGUF 权重路径（E盘）','');
+  const layers=field(form,'GPU 卸载层数（0 使用 CPU）',99,'number');
+  const context=field(form,'上下文长度',4096,'number');
+  values=()=>({executable:executable.value.trim(),weights:weights.value.trim(),gpuLayers:+layers.value,context:+context.value});
+ }else{
+  const name=field(form,'显示名称',''),model=field(form,'模型名称','');
+  const url=field(form,'本机 OpenAI 兼容地址','http://127.0.0.1:18910/v1','url');
+  const capability=monitorSelect(form,'处理能力',[['model','文字理解'],['vision','视觉理解']],'model');
+  values=()=>({name:name.value.trim(),model:model.value.trim(),url:url.value.trim(),capability:capability.value});
+ }
+ dialog.append(form,toolbar(btn('取消',()=>dialog.remove()),btn(gguf?'启动并共享':'检查并登记',async()=>{
+  await api(gguf?'desktop.model.start':'desktop.model.register',{id:id.value.trim(),...values(),...(gguf?{activate:true}:{})});
+  dialog.remove();await reload();
+  notify(gguf?'模型正在启动，通过健康检查后即可使用':'本地模型已登记');
+ },'primary')));
+}
 async function localModelResources(section,s,packs){
  let timer,previous='';
+ const platform=document.querySelector('meta[name="desktop-csrf"]')?'desktop':'android';
+ const desktop=platform==='desktop';
  const title=el('div',undefined,'local-model-summary');
  const preferred=el('input');preferred.type='checkbox';
  const option=el('label',undefined,'local-model-preference');option.append(preferred,el('span','安装后设为家庭首选'));
  title.append(el('h3','本机模型'),el('p','按模型功能查看安装和运行状态。安装通过检查后可加入家庭的模型优先级。','muted'),option);
- const results=el('div');section.append(title,results);
- const platform=document.querySelector('meta[name="desktop-csrf"]')?'desktop':'android';
+ const results=el('div');
+ if(desktop){
+  const deploy=toolbar(
+   btn('部署 GGUF',()=>desktopLocalModelDialog('gguf',update)),
+   btn('登记本地服务',()=>desktopLocalModelDialog('service',update)),
+   btn('释放语音模型',async()=>{await api('speech.unload');await update()}));
+  deploy.classList.add('local-model-deploy');title.append(deploy);
+ }
+ section.append(title,results);
  const builtins=new Set(['sensevoice-builtin','speakers-builtin','eres2netv2-builtin','vad-builtin']);
  const stageFor=p=>p.kind?.startsWith('asr-')?'asr':p.kind?.startsWith('tts-')||p.kind==='legacy-vits'?'tts':p.kind==='speaker'?'speaker':p.kind==='vision'?'vision':'model';
  async function update(){
-  let catalog;
-  try{catalog=await api('models.local.list')}catch(error){catalog={entries:[]};if(!packs.length)results.replaceChildren(el('p',error.message,'muted'))}
+  const [catalog,deployments]=await Promise.all([
+   api('models.local.list').catch(error=>({entries:[],error:error.message})),
+   desktop?api('desktop.providers').catch(error=>({error:error.message})):null
+  ]);
   const known=new Set(catalog.entries.map(row=>row.id));
-  const extras=packs.filter(p=>!known.has(p.id)&&!builtins.has(p.id)&&p.kind!=='tts-cloud').map(p=>({
+  const extras=packs.filter(p=>!p.node&&!known.has(p.id)&&!builtins.has(p.id)&&p.kind!=='tts-cloud').map(p=>({
    id:p.id,label:p.label||p.model||p.id,stage:stageFor(p),status:p.active||p.state==='正常'?'运行中':'已安装',
    installed:true,active:!!p.active,external:true,description:p.bytes?Math.round(p.bytes/1024/1024)+' MiB':'已接入本机运行环境'
   }));
-  const rows=[...catalog.entries,...extras];
-  const signature=JSON.stringify(rows);
-  if(signature!==previous&&rows.length){
+  const providers=deployments?.providers??(desktop?packs.filter(p=>p.node):[]);
+  const hosted=[...new Map(providers.map(p=>[p.node+'|'+p.id,p])).values()].map(p=>{
+   const owner=s.terminals?.find(t=>t.id===p.node),local=p.node===s.id,offline=!local&&owner?.online===false;
+   return {id:p.id,node:p.node,label:p.label||p.model||p.id,stage:stageFor(p),status:offline?'不可用':p.state==='正常'?'运行中':'已安装',
+    origin:local?'本机':owner?.name||'家庭终端',external:true,description:p.model||'',error:p.error,
+    reason:offline?'来源终端离线':p.state==='正常'?'':p.state,starting:!offline&&p.state==='启动中',canManage:local};
+  });
+  const rows=[...catalog.entries,...extras,...hosted],error=catalog.error||deployments?.error;
+  const signature=JSON.stringify([rows,error]);
+  if(signature!==previous){
    previous=signature;results.replaceChildren();
+   if(error)results.append(el('p',error,'muted'));
    for(const [stage,name] of Object.entries(localModelStages)){
     const models=rows.filter(row=>row.stage===stage);
     if(!models.length)continue;
@@ -83,6 +127,7 @@ async function localModelResources(section,s,packs){
     for(const row of models){
      const card=el('article',undefined,'model-resource-card local-model-card');
      card.dataset.modelId=row.id;card.dataset.modelStatus=row.status;
+     if(row.node)card.dataset.modelNode=row.node;
      const head=el('div',undefined,'model-resource-title'),badge=el('span',row.job==='安装中'?'正在准备':row.status,'model-resource-state');
      head.append(el('h3',row.label),badge);
      card.append(head,el('p',row.description||'','muted'),el('small',localModelRequirement(row,platform),'local-model-requirement'));
@@ -101,6 +146,14 @@ async function localModelResources(section,s,packs){
      }
      if(row.external&&row.stage==='tts'&&platform==='android')bar.append(btn('音色设置',()=>nodeSettings('tts')));
      if(row.external&&platform==='android')bar.append(btn('卸载',async()=>{await api('models.remove',{id:row.id});await render()}));
+     if(row.canManage){
+      if(row.status==='运行中')bar.append(btn('设为本机资源',async()=>{
+       await api('desktop.model.select',{capability:row.stage,id:row.id});notify('本机资源选择已全网同步');
+      }));
+      if(row.status==='运行中'||row.starting)bar.append(btn('停止',async()=>{
+       await api('desktop.model.stop',{id:row.id});await update();
+      }));
+     }
      if(bar.childElementCount)card.append(bar);
      grid.append(card);
     }
@@ -108,7 +161,7 @@ async function localModelResources(section,s,packs){
    }
   }
   clearTimeout(timer);
-  if(rows.some(row=>row.job==='安装中'))timer=setTimeout(()=>{if(section.isConnected)update()},2000);
+  if(rows.some(row=>row.job==='安装中'||row.starting))timer=setTimeout(()=>{if(section.isConnected)update()},2000);
  }
  async function launch(row,preferred,adjust){
   await api(row.installed?'models.local.activate':'models.local.install',{id:row.id,preferred,adjust});

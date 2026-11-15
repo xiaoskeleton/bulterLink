@@ -185,3 +185,5 @@ main[data-page="设备"]{display:flex;flex-direction:column}main[data-page="设�
 .local-model-card .toolbar button{margin:0}
 .local-model-preference{display:flex;align-items:center;gap:8px}
 .local-model-preference input{width:auto;margin:0}
+.local-model-summary .local-model-deploy{margin:10px 0 14px;gap:7px;flex-wrap:wrap}
+.local-model-summary .local-model-deploy button{margin:0}
