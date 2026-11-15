@@ -42,7 +42,28 @@ export class LocalModels{
   this.bootstrap=path.join(node.project,'desktop/.venv/Scripts/python.exe');
   this.jobs=new Map();
   this.workers=new Map();
+  this.released=new Set(node.store.meta('released-local-models',[]));
  }
+ allow(id,enabled){
+  if(enabled)this.released.delete(id);else this.released.add(id);
+  this.n.store.setMeta('released-local-models',[...this.released]);
+ }
+ async release(id){
+  const entry=this.config(id);
+  if(!this.installed(entry))throw Error('模型尚未安装');
+  if(this.jobs.get(id)?.state==='安装中')throw Error('模型正在安装或加载');
+  this.allow(id,false);
+  this.jobs.delete(id);
+  if(entry.engine){
+   this.workers.get(id)?.child.kill();
+   this.workers.delete(id);
+  }else if(entry.stage==='vad'){
+   for(const media of this.mediaInputs())media.releaseVad();
+  }else await this.n.models.release(entry.stage);
+  this.n.emit({type:'changed'});
+  return{released:true};
+ }
+ mediaInputs(){return [this.n.media,...[...this.n.inputs.feeds.values()].map(feed=>feed.media)];}
  config(id){const entry=this.catalog.find(row=>row.id===id);if(!entry)throw Error('未知的本地模型');return entry;}
  folder(id){return path.join(this.runtime,id);}
  verifiedFile(entry){return path.join(this.folder(entry.id),'verified-'+entry.revision);}
@@ -86,11 +107,13 @@ export class LocalModels{
  async list(){
   const entries=await Promise.all(this.catalog.map(async entry=>{
    const reason=await this.availability(entry),job=this.jobs.get(entry.id),installed=this.installed(entry);
-   const active=entry.engine?this.workers.get(entry.id)?.ready===true:
-    entry.stage==='vad'?this.n.media?.vad?.ready===true:this.n.models.stage==='正常'&&installed;
+   const released=this.released.has(entry.id);
+   const active=!released&&(entry.engine?this.workers.get(entry.id)?.ready===true:
+    entry.stage==='vad'?this.mediaInputs().some(media=>media.vad?.ready===true):
+    entry.stage==='asr'?this.n.models.asrReady===true:this.n.models.speakerReady===true);
    const status=active?'运行中':reason?'不可用':installed?'已安装':'可安装';
    return {id:entry.id,label:entry.label,stage:entry.stage,description:entry.description,source:entry.source,
-    requirements:entry.requirements,installed,active,status,reason,job:job?.state,error:job?.error};
+    requirements:entry.requirements,installed,active,status,reason,released,job:job?.state,error:job?.error};
   }));
   return {platform:'desktop',entries};
  }
@@ -99,7 +122,7 @@ export class LocalModels{
   return {...details,node:this.n.id,kind:'local',vendor:'local'};
  }
  inventory(){
-  return this.catalog.filter(entry=>entry.engine&&this.installed(entry)&&!this.jobs.has(entry.id)&&
+  return this.catalog.filter(entry=>entry.engine&&this.installed(entry)&&!this.jobs.has(entry.id)&&!this.released.has(entry.id)&&
    (this.workers.get(entry.id)?.ready||existsSync(this.verifiedFile(entry))))
    .map(entry=>this.route(entry));
  }
@@ -141,8 +164,12 @@ export class LocalModels{
    });
   }
   if(!this.n.running)throw Error('管家已停止');
-  if(entry.engine)await this.ensureWorker(entry);
-  else if(builtins.includes(entry.id)&&builtins.every(id=>this.installed(this.config(id))))await this.n.models.load();
+  const wasReleased=this.released.has(entry.id);
+  if(wasReleased)this.allow(entry.id,true);
+  try{
+   if(entry.engine)await this.ensureWorker(entry);
+   else if(builtins.includes(entry.id))await this.n.models.load(entry.stage);
+  }catch(error){if(wasReleased)this.allow(entry.id,false);throw error;}
   if(adjust&&['asr','tts'].includes(entry.stage)&&(entry.engine||this.n.models.stage==='正常')){
    const pipeline=this.n.store.value('config/pipeline',{});
    this.n.store.configure('pipeline',addSpeechPriority(pipeline,entry.stage,this.route(entry),preferred),{patch:true});
@@ -152,13 +179,14 @@ export class LocalModels{
  }
  async ensureWorker(entry){
   if(!this.n.running)throw Error('管家已停止');
+  if(this.released.has(entry.id))throw Error('本机模型已释放');
   const existing=this.workers.get(entry.id);
   if(existing)return existing.starting;
   if(!this.installed(entry))throw Error('模型尚未安装');
   await this.validateInstall(entry);
   if(this.workers.has(entry.id))return this.workers.get(entry.id).starting;
   const gpu=await this.gpu();
-  if(!this.n.running)throw Error('管家已停止');
+  if(!this.n.running||this.released.has(entry.id))throw Error('本机模型已停止');
   if(this.workers.has(entry.id))return this.workers.get(entry.id).starting;
   const folder=this.folder(entry.id),python=path.join(folder,'venv/Scripts/python.exe');
   const env={...this.env(entry),CUDA_VISIBLE_DEVICES:String(gpu[0]),HF_HUB_OFFLINE:'1',TRANSFORMERS_OFFLINE:'1'};

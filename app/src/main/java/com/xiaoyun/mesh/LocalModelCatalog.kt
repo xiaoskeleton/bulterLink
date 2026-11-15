@@ -24,6 +24,28 @@ class LocalModelCatalog(private val node: MeshNode) {
  private val root get() = File(node.app.filesDir, "models")
  private val packRoot get() = File(root, "packs")
  private val gib = 1024L * 1024 * 1024
+ fun released(id: String): Boolean = node.prefs.getBoolean("localReleased.$id", false)
+ private fun markReleased(id: String, value: Boolean) {
+  node.prefs.edit().putBoolean("localReleased.$id", value).apply()
+ }
+
+ fun release(id: String): JSONObject = synchronized(node.lifetime) {
+  val known = catalog.firstOrNull { it.getString("id") == id }
+  val legacyVits = id == "vits-aishell3" && File(root, "vits-icefall-zh-aishell3").isDirectory
+  val pack = if (known == null && !legacyVits) node.modelPacks.spec(id) else null
+  require(known == null || installed(known)) { "模型尚未安装" }
+  require(jobs[id]?.optString("state") != "安装中") { "模型正在安装或加载" }
+  markReleased(id, true)
+  when (known?.optString("stage") ?: pack?.optString("kind").orEmpty().substringBefore('-')) {
+   "asr" -> synchronized(node.speakers) {
+    if (node.speech.asrModelId == id) node.speech.unloadAsr()
+   }
+   "tts" -> if (node.speech.loadedTtsId == id) node.speech.unloadTts()
+   "speaker" -> node.speakers.close()
+  }
+  node.publish(JSONObject().put("type", "changed"))
+  JSONObject().put("released", true)
+ }
 
  private fun files(entry: JSONObject): List<JSONObject> {
   val files = entry.optJSONArray("files") ?: return emptyList()
@@ -65,7 +87,7 @@ class LocalModelCatalog(private val node: MeshNode) {
   val id = entry.getString("id")
   val installed = installed(entry)
   val reason = unavailable(entry, installed)
-  val active = installed && active(id)
+  val active = installed && !released(id) && active(id)
   val status = when {
    active -> "运行中"
    reason.isNotBlank() -> "不可用"
@@ -74,7 +96,7 @@ class LocalModelCatalog(private val node: MeshNode) {
   }
   JSONObject(entry.toString()).apply {
    remove("files")
-   put("installed", installed).put("active", active).put("status", status).put("reason", reason)
+   put("installed", installed).put("active", active).put("status", status).put("reason", reason).put("released", released(id))
    jobs[id]?.let { put("job", it.optString("state")).put("error", it.optString("error")) }
   }
  }))
@@ -93,7 +115,10 @@ class LocalModelCatalog(private val node: MeshNode) {
     if (!installed(entry)) download(entry)
     synchronized(node.lifetime) {
      check(node.running) { "管家已停止" }
-     activate(entry, input)
+     val wasReleased = released(id)
+     markReleased(id, false)
+     try { activate(entry, input) }
+     catch (error: Exception) { markReleased(id, wasReleased); throw error }
     }
     jobs.remove(id)
    } catch (error: Exception) {

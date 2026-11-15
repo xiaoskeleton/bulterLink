@@ -271,6 +271,7 @@ class MeshNode(val app:android.content.Context):TextToSpeech.OnInitListener{
  "models.local.list"->localModels.list()
  "models.local.install"->localModels.submit(b,true)
  "models.local.activate"->localModels.submit(b,false)
+ "models.local.release"->localModels.release(b.getString("id"))
  "models.list"->modelPacks.list()
  "models.begin"->modelPacks.begin(b)
  "models.cancel"->modelPacks.cancel(b)

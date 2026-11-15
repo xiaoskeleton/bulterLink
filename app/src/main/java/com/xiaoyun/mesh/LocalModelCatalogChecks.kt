@@ -25,6 +25,18 @@ internal object LocalModelCatalogChecks {
    result = row(vad)
   }
   require(result.getString("status") == "已安装" && result.optString("job").isEmpty()) { result.toString() }
-  return JSONObject().put("compatibility_checks", true).put("before", initial).put("after", result.getString("status"))
+  node.route("models.local.release", JSONObject().put("id", vad))
+  val released = row(vad)
+  require(released.optBoolean("released") && released.optBoolean("installed") && !released.optBoolean("active"))
+  node.route("models.local.activate", JSONObject().put("id", vad).put("adjust", false))
+  val reloadDeadline = System.currentTimeMillis() + 10000
+  var ready = row(vad)
+  while (ready.optString("job") == "安装中" && System.currentTimeMillis() < reloadDeadline) {
+   Thread.sleep(100)
+   ready = row(vad)
+  }
+  require(!ready.optBoolean("released") && ready.optString("job").isEmpty()) { ready.toString() }
+  return JSONObject().put("compatibility_checks", true).put("before", initial).put("after", ready.getString("status"))
+   .put("released_and_reloaded", true)
  }
 }

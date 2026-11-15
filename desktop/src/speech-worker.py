@@ -21,18 +21,18 @@ def trial_embedding(samples):
  if not np.isfinite(vector).all():raise ValueError('Invalid speaker embedding')
  return vector.tolist()
 
-def load(provider='cpu'):
+def load(provider='cpu', asr=True, speaker=True):
  global recognizer,extractor,diarizer
  start=time.monotonic();base=root/'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17'
- if recognizer is None:recognizer=sherpa_onnx.OfflineRecognizer.from_sense_voice(model=str(base/'model.int8.onnx'),tokens=str(base/'tokens.txt'),num_threads=4,provider=provider,language='auto',use_itn=True)
- if extractor is None:extractor=sherpa_onnx.SpeakerEmbeddingExtractor(sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(root/'speakers/eres2netv2.onnx'),num_threads=2,provider=provider))
- if diarizer is None:
+ if asr and recognizer is None:recognizer=sherpa_onnx.OfflineRecognizer.from_sense_voice(model=str(base/'model.int8.onnx'),tokens=str(base/'tokens.txt'),num_threads=4,provider=provider,language='auto',use_itn=True)
+ if speaker and extractor is None:extractor=sherpa_onnx.SpeakerEmbeddingExtractor(sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(root/'speakers/eres2netv2.onnx'),num_threads=2,provider=provider))
+ if speaker and diarizer is None:
   cfg=sherpa_onnx.OfflineSpeakerDiarizationConfig(segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(model=str(root/'speakers/segmentation.onnx')),num_threads=2,provider=provider),embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(root/'speakers/eres2netv2.onnx'),num_threads=2,provider=provider),clustering=sherpa_onnx.FastClusteringConfig(num_clusters=-1,threshold=.5),min_duration_on=.3,min_duration_off=.5)
   diarizer=sherpa_onnx.OfflineSpeakerDiarization(cfg)
- if speaker_model()==trial_model and trial_session is None:trial_embedding(np.zeros(16000,dtype=np.float32))
- return {'ready':True,'asr':True,'speaker':True,'speaker_model':speaker_model(),'diarization':True,'provider':provider,'load_ms':round((time.monotonic()-start)*1000)}
+ if speaker and speaker_model()==trial_model and trial_session is None:trial_embedding(np.zeros(16000,dtype=np.float32))
+ return {'ready':True,'asr':recognizer is not None,'speaker':extractor is not None,'speaker_model':speaker_model() if extractor is not None else None,'diarization':diarizer is not None,'provider':provider,'load_ms':round((time.monotonic()-start)*1000)}
 def embedding(samples):
- if len(samples)<16000:return None
+ if extractor is None or len(samples)<16000:return None
  stream=extractor.create_stream();stream.accept_waveform(sample_rate=16000,waveform=samples);stream.input_finished()
  return np.asarray(extractor.compute(stream)).tolist() if extractor.is_ready(stream) else None
 
@@ -42,17 +42,21 @@ def recognize(samples):
 def handle(b):
  global recognizer,extractor,diarizer,trial_session
  op=b.get('op')
- if op=='load':return load(b.get('provider','cpu'))
- if op=='unload':recognizer=extractor=diarizer=trial_session=None;gc.collect();return {'ready':False}
- if recognizer is None:load()
+ if op=='load':return load(b.get('provider','cpu'),b.get('asr',True),b.get('speaker',True))
+ if op=='unload':
+  if b.get('component') in (None,'asr'):recognizer=None
+  if b.get('component') in (None,'speaker'):extractor=diarizer=trial_session=None
+  gc.collect()
+  return {'asr':recognizer is not None,'speaker':extractor is not None}
  raw=base64.b64decode(b['pcm'],validate=True)
  if len(raw)%2 or len(raw)>16000*2*60:raise ValueError('Audio must be PCM16 mono 16kHz, max 60s')
  samples=np.frombuffer(raw,dtype='<i2').astype(np.float32)/32768
- if op=='embedding':return {'embedding':embedding(samples)}
- model=speaker_model()
+ if op=='embedding':return {'embedding':embedding(samples) if extractor is not None else None}
+ model=speaker_model() if extractor is not None else None
  extract=trial_embedding if model==trial_model else embedding
  if op=='identify_embedding':return {'embedding':extract(samples),'model':model}
- began=time.monotonic();turns=list(diarizer.process(samples).sort_by_start_time()) if len(samples)>=16000 else []
+ if recognizer is None:raise ValueError('Local transcription model is not loaded')
+ began=time.monotonic();turns=list(diarizer.process(samples).sort_by_start_time()) if diarizer is not None and len(samples)>=16000 else []
  rows=[]
  if not turns:rows=[{'start':0,'end':len(samples)/16000,'local_speaker':'S01','text':recognize(samples),'embedding':extract(samples),'continuation_embedding':embedding(samples) if model==trial_model else None,'overlap':False}]
  clean={}

@@ -151,7 +151,7 @@ export class Domain {
   return this.n.media.route(op,b)
  }
 
- case 'models.local.list':return this.n.localModels.list();case 'models.local.install':return this.n.localModels.request(b,true);case 'models.local.activate':return this.n.localModels.request(b,false);
+ case 'models.local.list':return this.n.localModels.list();case 'models.local.install':return this.n.localModels.request(b,true);case 'models.local.activate':return this.n.localModels.request(b,false);case 'models.local.release':return this.n.localModels.release(b.id);
  case 'models.list':case 'models.activate':case 'models.remove':case 'speech.load':case 'speech.unload':return this.n.models.route(op,b);
  case 'speak':return this.n.speech(b);case 'speech.status':return this.n.speechStatus(b);case 'speech.cancel':this.n.emit({type:'stop_audio'});return{cancelled:true};case 'speech.cue':this.n.emit({type:'cue'});return{played:true};
  case 'agent':{

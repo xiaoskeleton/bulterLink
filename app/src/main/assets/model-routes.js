@@ -45,6 +45,7 @@ async function modelResourcesPage(main,s){
  await localModelResources(local,s,packs.packs||[]);
 }
 let modelResourceTab='cloud';
+const collapsedModelGroups=new Set();
 const localModelStages={asr:'语音转写',speaker:'声纹识别与多人分段',vad:'语音活动检测',tts:'语音合成',model:'文字理解',vision:'视觉理解'};
 function localModelRequirement(row,platform){
  if(row.node)return row.origin;
@@ -83,15 +84,12 @@ async function localModelResources(section,s,packs){
  const platform=document.querySelector('meta[name="desktop-csrf"]')?'desktop':'android';
  const desktop=platform==='desktop';
  const title=el('div',undefined,'local-model-summary');
- const preferred=el('input');preferred.type='checkbox';
- const option=el('label',undefined,'local-model-preference');option.append(preferred,el('span','安装后设为家庭首选'));
- title.append(el('h3','本机模型'),el('p','按模型功能查看安装和运行状态。安装通过检查后可加入家庭的模型优先级。','muted'),option);
+ title.append(el('h3','本机模型'));
  const results=el('div');
  if(desktop){
   const deploy=toolbar(
    btn('部署 GGUF',()=>desktopLocalModelDialog('gguf',update)),
-   btn('登记本地服务',()=>desktopLocalModelDialog('service',update)),
-   btn('释放语音模型',async()=>{await api('speech.unload');await update()}));
+   btn('登记本地服务',()=>desktopLocalModelDialog('service',update)));
   deploy.classList.add('local-model-deploy');title.append(deploy);
  }
  section.append(title,results);
@@ -105,13 +103,14 @@ async function localModelResources(section,s,packs){
   const known=new Set(catalog.entries.map(row=>row.id));
   const extras=packs.filter(p=>!p.node&&!known.has(p.id)&&!builtins.has(p.id)&&p.kind!=='tts-cloud').map(p=>({
    id:p.id,label:p.label||p.model||p.id,stage:stageFor(p),status:p.active||p.state==='正常'?'运行中':'已安装',
-   installed:true,active:!!p.active,external:true,description:p.bytes?Math.round(p.bytes/1024/1024)+' MiB':'已接入本机运行环境'
+   installed:true,active:!!p.active,released:!!p.released,external:true,legacy:p.kind==='legacy-vits',
+   description:p.bytes?Math.round(p.bytes/1024/1024)+' MiB':'已接入本机运行环境'
   }));
   const providers=deployments?.providers??(desktop?packs.filter(p=>p.node):[]);
   const hosted=[...new Map(providers.map(p=>[p.node+'|'+p.id,p])).values()].map(p=>{
    const owner=s.terminals?.find(t=>t.id===p.node),local=p.node===s.id,offline=!local&&owner?.online===false;
    return {id:p.id,node:p.node,label:p.label||p.model||p.id,stage:stageFor(p),status:offline?'不可用':p.state==='正常'?'运行中':'已安装',
-    origin:local?'本机':owner?.name||'家庭终端',external:true,description:p.model||'',error:p.error,
+    origin:local?'本机':owner?.name||'家庭终端',external:true,managedProcess:!!p.executable,description:p.model||'',error:p.error,
     reason:offline?'来源终端离线':p.state==='正常'?'':p.state,starting:!offline&&p.state==='启动中',canManage:local};
   });
   const rows=[...catalog.entries,...extras,...hosted],error=catalog.error||deployments?.error;
@@ -122,8 +121,12 @@ async function localModelResources(section,s,packs){
    for(const [stage,name] of Object.entries(localModelStages)){
     const models=rows.filter(row=>row.stage===stage);
     if(!models.length)continue;
-    const group=el('section',undefined,'local-model-group'),grid=el('div',undefined,'model-resource-grid');
-    group.append(el('h4',name),grid);
+    const group=el('details',undefined,'local-model-group'),grid=el('div',undefined,'model-resource-grid');
+    group.open=!collapsedModelGroups.has(stage);
+    group.addEventListener('toggle',()=>group.open?collapsedModelGroups.delete(stage):collapsedModelGroups.add(stage));
+    const summary=el('summary',undefined,'local-model-group-heading');
+    summary.append(el('span',name),el('small',models.length+' 个模型'));
+    group.append(summary,grid);
     for(const row of models){
      const card=el('article',undefined,'model-resource-card local-model-card');
      card.dataset.modelId=row.id;card.dataset.modelStatus=row.status;
@@ -131,7 +134,7 @@ async function localModelResources(section,s,packs){
      const head=el('div',undefined,'model-resource-title'),badge=el('span',row.job==='安装中'?'正在准备':row.status,'model-resource-state');
      head.append(el('h3',row.label),badge);
      card.append(head,el('p',row.description||'','muted'),el('small',localModelRequirement(row,platform),'local-model-requirement'));
-     if(row.reason||row.error)card.append(el('small',row.error||row.reason,'local-model-reason'));
+     if(row.reason||row.error||row.released)card.append(el('small',row.error||row.reason||'已释放资源','local-model-reason'));
      const bar=toolbar();
      if(row.source){
       const source=el('a','模型来源');source.href=row.source;source.target='_blank';source.rel='noopener noreferrer';
@@ -141,16 +144,32 @@ async function localModelResources(section,s,packs){
      if(!row.external&&row.status!=='不可用'&&row.job!=='安装中'&&(!row.active||routable)){
       const action=row.active?'设为首选':row.installed?'加载模型':'一键安装';
       bar.append(btn(action,async()=>{
-       await launch(row,row.active||preferred.checked,routable);
+       if(row.active||!routable)return launch(row,!!row.active,routable);
+       const dialog=modal(action+' · '+row.label);
+       const form=el('div',undefined,'local-model-priority-form');
+       const priority=monitorSelect(form,'家庭模型优先级',[['fallback','加入备选'],['preferred','设为首选']],'fallback');
+       dialog.append(form,toolbar(btn('取消',()=>dialog.remove()),btn(row.installed?'加载':'安装',async()=>{
+        await launch(row,priority.value==='preferred',true);
+        dialog.remove();
+       },'primary')));
       },row.status==='可安装'?'primary':''));
      }
+     if(row.installed&&!row.node&&row.job!=='安装中'&&(!row.external||platform==='android')){
+      const release=btn('释放',async()=>{await api('models.local.release',{id:row.id});await render()});
+      release.title=desktop&&row.stage==='vad'?'释放后暂停本机音频转写，采集继续保留':'释放模型占用的资源，保留已安装文件';
+      release.disabled=row.released===true;
+      bar.append(release);
+     }
      if(row.external&&row.stage==='tts'&&platform==='android')bar.append(btn('音色设置',()=>nodeSettings('tts')));
+     if(row.external&&row.released&&!row.legacy&&platform==='android')bar.append(btn('加载模型',async()=>{
+      await api('models.activate',{id:row.id});await render();
+     }));
      if(row.external&&platform==='android')bar.append(btn('卸载',async()=>{await api('models.remove',{id:row.id});await render()}));
      if(row.canManage){
       if(row.status==='运行中')bar.append(btn('设为本机资源',async()=>{
        await api('desktop.model.select',{capability:row.stage,id:row.id});notify('本机资源选择已全网同步');
       }));
-      if(row.status==='运行中'||row.starting)bar.append(btn('停止',async()=>{
+      if(row.status==='运行中'||row.starting)bar.append(btn(row.managedProcess?'释放':'停止共享',async()=>{
        await api('desktop.model.stop',{id:row.id});await update();
       }));
      }

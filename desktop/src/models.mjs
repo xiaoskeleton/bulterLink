@@ -18,10 +18,30 @@ import {randomUUID} from 'node:crypto';
 export const cosine=(a,b)=>{if(!a||!b||a.length!==b.length)return-1;let d=0,x=0,y=0;for(let i=0;i<a.length;i++){d+=a[i]*b[i];x+=a[i]**2;y+=b[i]**2}return x*y?d/Math.sqrt(x*y):-1};
 export class Models {
  constructor(node){this.n=node;this.memberReferences=new MemberReferences(node);this.jobs=new Map();this.stage='未部署';this.active=0;this.circuits=new Map();this.anonymous=[];this.speakerSamples=new ReadCache({bytes:512*1024,entries:128,maxEntry:8192});this.provider='cpu'}
- async workerRequest(op,b={}){if(!this.proc){const python=path.join(this.n.project,'desktop/.venv/Scripts/python.exe');if(!existsSync(python))throw Error('PC端侧模型环境尚未安装');this.proc=spawn(python,['-u',path.join(this.n.project,'desktop/src/speech-worker.py'),path.join(this.n.project,'model-bundle')],{cwd:this.n.root,windowsHide:true,env:{...process.env,PYTHONUTF8:'1',TEMP:this.n.root,TMP:this.n.root},stdio:['pipe','pipe','pipe']});this.proc.stderr.on('data',b=>this.n.log('speech_worker',b.toString().slice(0,2000)));createInterface({input:this.proc.stdout}).on('line',line=>{try{const r=JSON.parse(line),p=this.jobs.get(r.id);if(p){this.jobs.delete(r.id);r.error?p.reject(Error(r.error)):p.resolve(r.result)}}catch{}});this.proc.on('exit',()=>{this.proc=null;this.stage='未加载';for(const p of this.jobs.values())p.reject(Error('端侧模型进程已退出'));this.jobs.clear();this.n.emit({type:'changed'})})}const id=randomUUID();return new Promise((resolve,reject)=>{this.jobs.set(id,{resolve,reject});this.proc.stdin.write(JSON.stringify({id,op,...b})+'\n',e=>{if(e){this.jobs.delete(id);reject(e)}})})}
- async load(){if(this.stage==='正常')return{ready:true,speaker_model:this.activeSpeakerModel};if(this.loading)return this.loading;this.stage='启动中';this.loading=this.workerRequest('load',{provider:this.provider}).then(r=>{this.stage='正常';this.activeSpeakerModel=r.speaker_model;this.n.emit({type:'changed'});return r}).catch(e=>{this.stage='异常';this.error=e.message;throw e}).finally(()=>this.loading=null);return this.loading}
- stop(){this.proc?.kill();this.proc=null;this.stage='未加载'}
- async speakerSample(member,sample,model){
+ async workerRequest(op,b={}){if(!this.proc){const python=path.join(this.n.project,'desktop/.venv/Scripts/python.exe');if(!existsSync(python))throw Error('PC端侧模型环境尚未安装');this.proc=spawn(python,['-u',path.join(this.n.project,'desktop/src/speech-worker.py'),path.join(this.n.project,'model-bundle')],{cwd:this.n.root,windowsHide:true,env:{...process.env,PYTHONUTF8:'1',TEMP:this.n.root,TMP:this.n.root},stdio:['pipe','pipe','pipe']});this.proc.stderr.on('data',b=>this.n.log('speech_worker',b.toString().slice(0,2000)));createInterface({input:this.proc.stdout}).on('line',line=>{try{const r=JSON.parse(line),p=this.jobs.get(r.id);if(p){this.jobs.delete(r.id);r.error?p.reject(Error(r.error)):p.resolve(r.result)}}catch{}});const child=this.proc;child.on('exit',()=>{if(this.proc!==child)return;this.proc=null;this.stage='未加载';this.asrReady=false;this.speakerReady=false;this.rejectPending();this.n.emit({type:'changed'})})}const id=randomUUID();return new Promise((resolve,reject)=>{this.jobs.set(id,{resolve,reject});this.proc.stdin.write(JSON.stringify({id,op,...b})+'\n',e=>{if(e){this.jobs.delete(id);reject(e)}})})}
+ async load(component='all'){
+  if(this.loading)await this.loading;
+  const need=stage=>(component==='all'||component===stage)&&!this.n.localModels?.released.has(stage==='asr'?'sensevoice-builtin':'speakers-builtin');
+  const asr=need('asr')&&!this.asrReady,speaker=need('speaker')&&!this.speakerReady;
+  if(!asr&&!speaker)return{ready:!!(this.asrReady||this.speakerReady),speaker_model:this.activeSpeakerModel};
+  if(asr)this.stage='启动中';
+  this.loading=this.workerRequest('load',{provider:this.provider,asr,speaker}).then(result=>{
+   this.asrReady=result.asr;this.speakerReady=result.speaker;this.activeSpeakerModel=result.speaker_model;
+   if(result.asr)this.stage='正常';
+   this.n.emit({type:'changed'});return result;
+  }).catch(error=>{if(asr)this.stage='异常';this.error=error.message;throw error}).finally(()=>this.loading=null);
+  return this.loading;
+ }
+ async release(component){
+  await this.loading?.catch(()=>{});
+  if(this.proc)await this.workerRequest('unload',{component});
+  if(component==='asr'){this.asrReady=false;this.stage='未加载';}
+  else{this.speakerReady=false;this.activeSpeakerModel=null;this.speakerSamples.clear();}
+  if(!this.asrReady&&!this.speakerReady)this.stop();
+ }
+ rejectPending(){for(const job of this.jobs.values())job.reject(Error('端侧模型进程已退出'));this.jobs.clear();}
+ stop(){const child=this.proc;this.proc=null;child?.kill();this.stage='未加载';this.asrReady=false;this.speakerReady=false;this.rejectPending();}
+  async speakerSample(member,sample,model){
   if(sample.model===model)return sample.embedding;
   if(model!=='redimnet2-b3-cn'||!sample.audio_file)return null;
   const id=sample.sample_id||sample.id;
@@ -67,7 +87,7 @@ export class Models {
   const candidate=first&&suggestsSpeaker(first.score,runner,first.support,seconds)?first.profile.name:undefined;
   return{name:'陌生人',candidate_name:candidate,voice_session_id:id,similarity:first?.score||0,threshold,model};
  }
- async localAsr(b,route={}){const moss=route.model==='moss-transcribe-diarize';if(!moss)this.n.modelLimits.localReserve('asr');this.n.modelLimits.localReserve('speaker');let speakerAvailable=true;try{await this.load()}catch(error){if(!moss)throw error;speakerAvailable=false}this.active++;try{
+ async localAsr(b,route={}){const moss=route.model==='moss-transcribe-diarize';if(this.n.localModels?.released.has(moss?route.model:'sensevoice-builtin'))throw Error('本机转写模型已释放');if(!moss)this.n.modelLimits.localReserve('asr');const speakerReleased=this.n.localModels?.released.has('speakers-builtin');if(!speakerReleased)this.n.modelLimits.localReserve('speaker');let speakerAvailable=!speakerReleased;try{await this.load(moss?'speaker':'all')}catch(error){if(!moss)throw error;speakerAvailable=false}this.active++;try{
  const callId=randomUUID();
  this.n.modelTraces?.save(callId,'asr','local-speech-worker',JSON.stringify({pcm:b.pcm}));
  let r;
