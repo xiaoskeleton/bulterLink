@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Network
 
 @MainActor
 final class MeshNode {
@@ -21,6 +22,7 @@ final class MeshNode {
     private var members: Set<String>
     private var peers: [URL: Peer] = [:]
     private var busy = Set<URL>()
+    private var syncJobs: [URL: Task<Void, Never>] = [:]
     private var incomingNonces = Set<Data>()
     private var nonceQueue: [Data] = []
     private var holds: [String: Fields] = [:]
@@ -30,7 +32,17 @@ final class MeshNode {
     private(set) var running = false
     private(set) var error: String?
     private var enrollmentBusy = false
+    private var networkMonitor: NWPathMonitor?
+    private var networkLoop: Task<Void, Never>?
+    private var networkPath: NWPath?
+    private var networkStatus: Fields = ["phase": "checking", "revision": 0]
+    private var requested = false
     var changed: (() -> Void)?
+    var networkChanged: (() -> Void)?
+
+    private var networkBlocked: Bool {
+        family != nil && !removed(id) && (networkStatus["phase"] as? String) != "ready"
+    }
 
     init(assets: URL, directory: URL, port: UInt16 = 18880, secret: String? = MeshKeychain.read(),
          persistSecret: @escaping (String) throws -> Void = MeshKeychain.save) throws {
@@ -49,6 +61,94 @@ final class MeshNode {
     }
 
     func start() throws {
+        requested = true
+        watchNetwork()
+        if let networkPath { try applyNetwork(MeshNetwork.lanIdentity(networkPath)) }
+        else if family == nil { try startMesh() }
+    }
+
+    private func watchNetwork() {
+        guard networkMonitor == nil else { return }
+        let monitor = NWPathMonitor()
+        networkMonitor = monitor
+        monitor.pathUpdateHandler = { [weak self, weak monitor] path in
+            Task { @MainActor in
+                guard let self, let monitor, self.networkMonitor === monitor else { return }
+                self.networkPath = path
+                self.refreshNetwork()
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "ButlerMesh.household-network"))
+        networkLoop = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                if !Task.isCancelled { self?.refreshNetwork() }
+            }
+        }
+    }
+
+    private func refreshNetwork() {
+        guard let networkPath else { return }
+        do { try applyNetwork(MeshNetwork.lanIdentity(networkPath)) }
+        catch { self.error = error.localizedDescription; changed?() }
+    }
+
+    private func equalNetwork(_ left: Fields?, _ right: Fields?) -> Bool {
+        (left as? [String: String]) == (right as? [String: String])
+    }
+
+    private func applyNetwork(_ current: Fields?, decision: String = "") throws {
+        let saved = try store.metadata("approved-household-network") ?? [:]
+        let approved = saved["approved"] as? Fields
+        let repairing = saved["repairing"] as? Bool ?? false
+        let held = saved["held"] as? Bool ?? false
+        let established = family != nil && !removed(id)
+        let policy: Fields
+        if established {
+            policy = try rules.networkEnvironment(approved: approved, current: current,
+                                                  repairing: repairing, decision: decision, held: held)
+        } else {
+            policy = ["phase": "ready"]
+        }
+        let phase = policy["phase"] as? String ?? "confirm"
+        let updated = policy["approved"] as? Fields
+        let repair = policy["repairing"] as? Bool ?? false
+        if established && (!equalNetwork(updated, approved) || repair != repairing || (phase != "ready") != held) {
+            try store.save("approved-household-network", ["approved": updated as Any? ?? NSNull(),
+                                                            "repairing": repair, "held": phase != "ready"])
+        }
+        let changed = phase != (networkStatus["phase"] as? String) ||
+            !equalNetwork(current, networkStatus["current"] as? Fields) ||
+            !equalNetwork(updated, networkStatus["approved"] as? Fields)
+        if changed {
+            networkStatus = ["phase": phase, "current": current as Any? ?? NSNull(),
+                             "approved": updated as Any? ?? NSNull(),
+                             "revision": (networkStatus["revision"] as? Int ?? 0) + 1]
+        }
+        if phase != "ready" {
+            stopMesh()
+            peers.removeAll()
+        } else if requested {
+            try startMesh()
+        }
+        if changed { networkChanged?() }
+    }
+
+    private func confirmNetwork(_ input: Fields) throws -> Fields {
+        let current = networkPath.flatMap { MeshNetwork.lanIdentity($0) }
+        guard let decision = input["decision"] as? String, ["repair","change"].contains(decision),
+              let phase = networkStatus["phase"] as? String, ["confirm","repair"].contains(phase),
+              let revision = input["revision"] as? Int, revision == (networkStatus["revision"] as? Int),
+              equalNetwork(current, networkStatus["current"] as? Fields) else {
+            refreshNetwork()
+            throw MeshError("网络又发生了变化，请重新确认。")
+        }
+        guard decision != "change" || current != nil else { throw MeshError("当前网络没有可用的局域网 IPv4 地址。") }
+        try applyNetwork(current, decision: decision)
+        return ["running": running]
+    }
+
+    private func startMesh() throws {
         guard !running, !removed(id) else { return }
         try network.start(name: "Xiaoyun-" + id.prefix(8), port: port) { [weak self] path, auth, data in
             guard let self else { return (400, Data()) }
@@ -68,11 +168,31 @@ final class MeshNode {
     }
 
     func stop() {
+        requested = false
+        stopMesh()
+    }
+
+    func suspend() {
+        stop()
+        networkMonitor?.cancel()
+        networkMonitor = nil
+        networkLoop?.cancel()
+        networkLoop = nil
+        networkPath = nil
+        if family != nil {
+            networkStatus = ["phase": "checking", "revision": (networkStatus["revision"] as? Int ?? 0) + 1]
+            networkChanged?()
+        }
+    }
+
+    private func stopMesh() {
         guard running else { return }
         generation += 1
         loop?.cancel()
         loop = nil
         network.stop()
+        syncJobs.values.forEach { $0.cancel() }
+        syncJobs.removeAll()
         busy.removeAll()
         running = false
         changed?()
@@ -110,9 +230,14 @@ final class MeshNode {
         let current = generation
         for url in peers.keys where busy.count < 12 && !busy.contains(url) {
             busy.insert(url)
-            Task { [weak self] in
+            syncJobs[url] = Task { [weak self] in
                 guard let self else { return }
-                defer { if generation == current { busy.remove(url) } }
+                defer {
+                    if generation == current {
+                        busy.remove(url)
+                        syncJobs.removeValue(forKey: url)
+                    }
+                }
                 do { try await sync(url, family: family, generation: current) }
                 catch {
                     if generation == current, let peer = peers[url], peer.seen > 0, now() - peer.seen >= 8000 {
@@ -354,6 +479,10 @@ final class MeshNode {
     }
 
     private func state() throws -> Fields {
+        if networkBlocked {
+            return ["id": id, "running": false, "data": [:], "peers": [], "resources": [:],
+                    "network_environment": networkStatus]
+        }
         let setup = try store.metadata("setup")
         var data = try store.prefix("config/", limit: 1500)
         for prefix in ["terminal-labels/", "devices/", "room-assignments/", "rooms/"] {
@@ -384,6 +513,10 @@ final class MeshNode {
     }
 
     func command(_ operation: String, _ data: Fields) async throws -> Fields {
+        if operation == "network.environment.confirm" { return try confirmNetwork(data) }
+        if networkBlocked && !["state","system.start","system.stop"].contains(operation) {
+            throw MeshError("家庭服务已暂停，请先确认网络。")
+        }
         switch operation {
         case "state": return try state()
         case "mesh.devices": return ["devices": terminals()]

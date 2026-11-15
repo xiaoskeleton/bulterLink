@@ -1,9 +1,42 @@
+import Darwin
 import Foundation
 import Network
 
 @MainActor
 final class MeshNetwork: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
     static let service = "_xiaoyun._tcp."
+
+    static func lanIdentity(_ path: NWPath) -> Fields? {
+        guard path.status == .satisfied else { return nil }
+        let candidates = path.availableInterfaces.filter {
+            ($0.type == .wifi || $0.type == .wiredEthernet) && path.usesInterfaceType($0.type)
+        }
+        var head: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&head) == 0, let head else { return nil }
+        defer { freeifaddrs(head) }
+        for candidate in candidates {
+            var entry: UnsafeMutablePointer<ifaddrs>? = head
+            while let pointer = entry {
+                entry = pointer.pointee.ifa_next
+                let item = pointer.pointee
+                guard String(cString: item.ifa_name) == candidate.name,
+                      let address = item.ifa_addr, let mask = item.ifa_netmask,
+                      address.pointee.sa_family == UInt8(AF_INET) else { continue }
+                let host = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) {
+                    UInt32(bigEndian: $0.pointee.sin_addr.s_addr)
+                }
+                let netmask = mask.withMemoryRebound(to: sockaddr_in.self, capacity: 1) {
+                    UInt32(bigEndian: $0.pointee.sin_addr.s_addr)
+                }
+                guard host != 0, host >> 24 != 127, host >> 16 != 0xa9fe, netmask != 0 else { continue }
+                let subnet = host & netmask
+                let network = [24, 16, 8, 0].map { String((subnet >> $0) & 255) }.joined(separator: ".")
+                return ["transport": candidate.type == .wifi ? "wifi" : "ethernet",
+                        "subnet": network + "/" + String(netmask.nonzeroBitCount), "gateway": "", "ssid": ""]
+            }
+        }
+        return nil
+    }
     private var browser: NetServiceBrowser?
     private var services: [String: NetService] = [:]
     private var listener: NWListener?

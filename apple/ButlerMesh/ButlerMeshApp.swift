@@ -45,7 +45,7 @@ private struct HouseholdView: View {
             if phase == .active {
                 do { try node.start() } catch { startupError = error.localizedDescription }
             } else if phase == .background {
-                node.stop()
+                node.suspend()
             }
         }
     }
@@ -70,6 +70,9 @@ private struct HouseholdWeb: UIViewRepresentable {
         node.changed = { [weak view] in
             view?.evaluateJavaScript("window.homeEvent?.({type:'changed'})", completionHandler: nil)
         }
+        node.networkChanged = { [weak view] in
+            view?.evaluateJavaScript("window.homeEvent?.({type:'network_environment'})", completionHandler: nil)
+        }
         view.loadFileURL(assets.appendingPathComponent("index.html"), allowingReadAccessTo: assets)
         return view
     }
@@ -79,6 +82,7 @@ private struct HouseholdWeb: UIViewRepresentable {
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
         view.configuration.userContentController.removeScriptMessageHandler(forName: "butler", contentWorld: .page)
         coordinator.node.changed = nil
+        coordinator.node.networkChanged = nil
     }
 
     private static let bridge = """

@@ -37,6 +37,16 @@ final class SharedMeshRules {
         rules.invokeMethod("invitation", withArguments: [invite, device, device, issuer, now()])?.toString()
     }
 
+    func networkEnvironment(approved: Fields?, current: Fields?, repairing: Bool,
+                            decision: String, held: Bool) throws -> Fields {
+        let arguments: [Any] = [approved as Any? ?? NSNull(), current as Any? ?? NSNull(), repairing, decision, held]
+        guard let result = rules.invokeMethod("networkEnvironment", withArguments: arguments),
+              let policy = result.toDictionary() as? Fields else {
+            throw MeshError("无法判断家庭网络")
+        }
+        return policy
+    }
+
     func majority(_ count: Int) -> Int {
         Int(rules.invokeMethod("majority", withArguments: [count]).toInt32())
     }
