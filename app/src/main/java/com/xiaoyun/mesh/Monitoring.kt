@@ -42,5 +42,5 @@ class Monitoring(val node:MeshNode){
   return node.evidence.frame(JSONObject().put("file",name).put("source_device_id",event.getString("camera"))).put("event_key",key)
  }
  fun tasks()=JSONObject().put("rules",node.rules.list()).put("attention",node.store.prefix("config/attention/")).put("video",node.store.get("config/video")?.optJSONObject("value")?:JSONObject()).put("sources",node.terminals.list()).put("now",System.currentTimeMillis())
- fun removeRule(b:JSONObject):JSONObject{val id=b.getString("id");require(id.matches(Regex("[A-Za-z0-9_-]{1,100}")));node.route("put",JSONObject().put("key","rules/$id").put("deleted",true));return JSONObject().put("removed",true)}
+ fun removeRule(b:JSONObject):JSONObject{val id=b.getString("id");require(id.matches(Regex("[A-Za-z0-9_-]{1,100}")));for(still in listOf(false,true))if(node.rules.operation(id,still)!=null)node.route("put",JSONObject().put("key",node.rules.key(id,still)).put("deleted",true));return JSONObject().put("removed",true)}
 }

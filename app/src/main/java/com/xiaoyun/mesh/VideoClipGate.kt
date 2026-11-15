@@ -2,7 +2,7 @@ package com.xiaoyun.mesh
 import org.json.*
 /** Local gate, independent of cloud latency. Idle scenes do not create model requests. */
 class VideoClipGate{
- data class Clip(val frames:List<ContinuousCamera.Frame>,val start:Long,val end:Long,val reason:String,val threshold:Double=.02,val endedByQuiet:Boolean=false,val referenceChange:Double?=null,val referenceAt:Long?=null,val referenceJpeg:ByteArray?=null)
+ data class Clip(val frames:List<ContinuousCamera.Frame>,val start:Long,val end:Long,val reason:String,val threshold:Double=.02,val endedByQuiet:Boolean=false,val referenceChange:Double?=null,val referenceAt:Long?=null,val referenceJpeg:ByteArray?=null,val stillness:JSONArray?=null)
  private var last=0L;private var start=0L;private var motion=0L;private val frames=ArrayList<ContinuousCamera.Frame>();private val candidates=ArrayList<ContinuousCamera.Frame>()
  private var previous:ContinuousCamera.Frame?=null
  private var before:ContinuousCamera.Frame?=null

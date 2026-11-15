@@ -17,11 +17,11 @@ export function isUnchangedObservation(analysis){
   !['changes','event_operations','risks','baseline_updates'].some(key=>analysis[key]?.length)&&
   !analysis.rule_matches?.some(match=>match&&match.matches!==false)&&
   !analysis.sightings?.some(item=>item?.motion?.direct===true||item?.member_identity==='new'&&item?.member_id)&&
-  !analysis.lens_obstruction&&!analysis.deep_analysis&&!analysis.screen_region;
+  !analysis.lens_obstruction&&!analysis.deep_analysis&&!analysis.screen_region&&!analysis.stillness_review?.length;
 }
 export function videoPromptContext(context){
  const empty=value=>value==null||(typeof value==='string'&&!value.trim())||(Array.isArray(value)&&!value.length);
- for(const key of ['room','previous','elapsed_seconds','guidance','temporary','rules','corrections','scene_reference'])
+ for(const key of ['room','previous','elapsed_seconds','guidance','temporary','rules','corrections','scene_reference','active_stillness'])
   if(empty(context[key]))delete context[key];
  if(!context.screen_calibration_requested)delete context.screen_calibration_requested;
  if(context.previous){
@@ -84,8 +84,8 @@ export function parseAnalysis(text){
   a=JSON.parse(fenced.length===1?fenced[0][1]:raw);
   if(Array.isArray(a)&&a.length===1&&!isEventOperation(a[0]))a=a[0];
  }catch{throw Error('视频模型返回了不完整或无效的 JSON');}
- const arrays=['changes','event_operations','activities','sightings','risks','rule_matches','baseline_updates','visible_objects'];
- const objects=['scene_comparison','deep_analysis','lens_obstruction','related_view_request','screen_region','possible_incident'];
+ const arrays=['changes','event_operations','activities','sightings','risks','rule_matches','baseline_updates','visible_objects','stillness_resolved'];
+ const objects=['scene_comparison','deep_analysis','lens_obstruction','related_view_request','screen_region','possible_incident','stillness_watch'];
  const isObject=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
  if(Array.isArray(a)&&a.length&&a.every(isEventOperation))a={event_operations:a};
  if(isObject(a)&&isEventOperation(a)&&!Object.hasOwn(a,'event_operations'))a={event_operations:[a]};

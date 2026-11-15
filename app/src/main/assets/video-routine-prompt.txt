@@ -6,3 +6,8 @@
 本段输入：
 
 人物连续追踪：confirmed_person_tracks 是这个机位之前核实并仍可追踪的人，坐标为上一观察的身体框。只有当前位置和动作路径能顺接同一人、没有离画再入画或多人交错，才可用其中的真实 member_id，背对镜头也可以，并在 sightings 写 person_track:"continued"。明确离开且能确定是谁时写 person_track:"left" 和该 ID；被遮挡、可能换人或无法区分时勿写 continued。若当前画面只剩背影且身份不明，member_id 留空，person_track 填 "rear" 或 "side"，并给当前身体框，供后续按需复核。多人出现时给每个可见真人的身体框，分别用唯一的可见称呼（如左侧人员、右侧人员），同一人的 subject/name 和 co_participants 内称呼保持一致。人物 sightings 的 person_bbox_2d 是当前完整画面的身体框（与 bbox_2d 同样格式）；frame_offset_ms 选可靠采样时点，追踪优先选末段。露脸核验时 bbox_2d 仍为面部框，person_bbox_2d 同时提供身体框。衣着可在可辨认时用简短的 clothing 描述；同时用 view_angle（front/side/rear/unknown）标人物朝向。明确可持续的在场人物，即使其他内容无变化，也可以仅输出 sightings 作为追踪证据。
+
+
+静止追踪可选协议：只有出现明确对象且安静过久本身值得复查时，例如疑似跌倒、需要确认清醒状态，才可返回 stillness_watch={"reason":"具体待确认事项","bbox_2d":[左,上,右,下],"seconds":观察秒数,"motionBudget":累计变化阈值,"event_id":"可选，进行中事件ID"}。区域为当前可见目标框，坐标 0–999。
+监控任务包含 stillness 配置时，初次匹配只启动观察。匹配必须返回 rule_id、matches:true、confidence 和清晰可见目标 bbox_2d。active_stillness 中的对象明确起身、离开、正常活动或对应事件结束时，返回 stillness_resolved:["追踪ID"]。
+stillness_review 表示本地累计变化低于阈值，画面仍需复核。判断原目标是否仍在、是否确有异常或符合规则。低变化本身不足以判定危险。只对本轮复核中明确对应的规则返回匹配，原对象无法确认、已经恢复活动或条件不成立时不触发动作。

@@ -107,6 +107,7 @@ export class ExternalFeed{
  tick(){
   if(!this.active)return;
   const now=Date.now();
+  this.media.stillness.expire(now);
   if(!this.config.desktopDevices){
    this.checkNetworkOutage(now);
    this.startNetworkIfDue(now);

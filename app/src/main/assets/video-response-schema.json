@@ -71,6 +71,52 @@
     },
     "screen_region": {
       "$ref": "#/$defs/screen"
+    },
+    "stillness_watch": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "bbox_2d": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 999
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "seconds": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 1800
+        },
+        "motionBudget": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 10
+        },
+        "event_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason",
+        "bbox_2d",
+        "seconds",
+        "motionBudget"
+      ]
+    },
+    "stillness_resolved": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 4
     }
   },
   "additionalProperties": false,
@@ -214,6 +260,26 @@
     {
       "required": [
         "screen_region"
+      ],
+      "not": {
+        "required": [
+          "no_change"
+        ]
+      }
+    },
+    {
+      "required": [
+        "stillness_watch"
+      ],
+      "not": {
+        "required": [
+          "no_change"
+        ]
+      }
+    },
+    {
+      "required": [
+        "stillness_resolved"
       ],
       "not": {
         "required": [
@@ -722,6 +788,19 @@
           "type": "string"
         },
         "member_id": {
+          "type": "string"
+        },
+        "bbox_2d": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 999
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "event_id": {
           "type": "string"
         }
       },
