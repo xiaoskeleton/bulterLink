@@ -108,7 +108,7 @@ export class LanEnrollment {
    }
    const {familyKey,token}=transport(createPrivateKey(entry.private_key),response.public_key,entry.id).open(response.grant,'enrollment:'+entry.id);
    if(digest('enrollment-public-id:'+familyKey).slice(0,24)!==entry.family_id)throw Error('家庭授权校验失败');
-   await this.n.finishOnboarding({mode:'join',name:entry.name,invitation:JSON.stringify({familyKey,token})});
+   await this.n.finishOnboarding({mode:'join',name:entry.name,invitation:JSON.stringify({familyKey,token})},entry.url);
    this.n.store.setMeta('enrollment:outgoing',null);
    return {status:'joined'};
   }finally{this.polling=false}
@@ -151,21 +151,19 @@ export class LanEnrollment {
  }
  async decide(b,forwarded=false){
   if(!this.ready()||!tokenFormat.test(b.id||'')||!['approve','reject'].includes(b.decision))throw Error('入网审批无效');
-  let row=this.n.store.value(prefix+b.id);
+  const row=this.n.store.value(prefix+b.id);
   if(!row||row.expires_at<=Date.now()||row.status!=='pending')throw Error('申请已处理或过期');
   if(row.issuer!==this.n.id){
    if(forwarded)throw Error('审批来源终端不符');
    return this.n.mesh.command(row.issuer,'enrollment.decide.forward',b,15000);
   }
-  return this.n.mesh.withLease('enrollment:'+b.id,async()=>{
-   row=this.n.store.value(prefix+b.id);
-   if(row.status!=='pending'||row.expires_at<=Date.now())throw Error('申请已处理或过期');
-   const status=b.decision==='approve'?'approved':'rejected';
-   if(status==='approved'){
-    this.n.store.put('mesh/invitations/'+digest(this.inviteToken(row.id)),{expires_at:row.expires_at,issued_by:this.n.id,approved_device:row.device});
-   }
-   this.n.store.put(prefix+b.id,{...row,status,decided_at:Date.now()});
-   this.n.emit({type:'changed',key:prefix+b.id});return {status};
-  });
+  // The receiving terminal owns the decision. There is no asynchronous step before it is recorded.
+  const status=b.decision==='approve'?'approved':'rejected';
+  if(status==='approved'){
+   this.n.store.put('mesh/invitations/'+digest(this.inviteToken(row.id)),{expires_at:row.expires_at,issued_by:this.n.id,approved_device:row.device});
+  }
+  this.n.store.put(prefix+b.id,{...row,status,decided_at:Date.now()});
+  this.n.emit({type:'changed',key:prefix+b.id});
+  return {status};
  }
 }

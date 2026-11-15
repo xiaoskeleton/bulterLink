@@ -141,7 +141,7 @@ internal class LanEnrollment(private val node:MeshNode){
    val privateKey=KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(decode(entry.getString("private_key"))))
    val grant=transport(privateKey,response.getString("public_key"),id).open(response.getJSONObject("grant"),"enrollment:"+id)
    require(tag(grant.getString("familyKey"))==entry.getString("family_id")){"家庭授权校验失败"}
-   node.onboarding.finish(JSONObject().put("mode","join").put("name",entry.getString("name")).put("invitation",grant.toString()))
+   node.onboarding.finish(JSONObject().put("mode","join").put("name",entry.getString("name")).put("invitation",grant.toString()),entry.getString("url"))
    save(null);return JSONObject().put("status","joined")
   }finally{synchronized(guard){polling=false}}
  }
@@ -197,7 +197,7 @@ internal class LanEnrollment(private val node:MeshNode){
     ?:throw IllegalStateException("接收申请的终端已离线，请在它上线后处理")
    return node.http(peer.getString("url")+"/command",JSONObject().put("operation","enrollment.decide.forward").put("data",b),node.key())
   }
-  return node.leases.withLease("enrollment:"+id){
+  return synchronized(guard){
    val row=pending();val status=if(decision=="approve")"approved" else "rejected"
    if(status=="approved")put("mesh/invitations/"+digest(inviteToken(id)),JSONObject().put("expires_at",row.getLong("expires_at"))
     .put("issued_by",node.id).put("approved_device",row.getString("device")))

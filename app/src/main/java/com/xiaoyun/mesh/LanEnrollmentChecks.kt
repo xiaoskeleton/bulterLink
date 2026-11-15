@@ -4,7 +4,7 @@ import org.json.JSONObject
 
 internal object LanEnrollmentChecks {
  fun joinDesktop(node:MeshNode,url:String):JSONObject{
-  require(android.os.Build.HARDWARE in listOf("ranchu","goldfish")&&node.app.packageName.endsWith(".lanpairtest"))
+  require(android.os.Build.HARDWARE in listOf("ranchu","goldfish")&&node.app.packageName.substringAfterLast(".") in setOf("lanpairtest","lanpairtestretry"))
   require(node.onboarding.required())
   node.prefs.edit().putString("listenPort","19180").commit()
   node.start()

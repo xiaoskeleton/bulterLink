@@ -13,5 +13,36 @@ class Membership(val node:MeshNode){
  fun detach(){node.prefs.edit().putBoolean("familyRemoved",true).commit();node.publish(JSONObject().put("type","membership_removed"));android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({node.app.stopService(android.content.Intent(node.app,MeshService::class.java))},300)}
  private fun hash(s:String)=java.security.MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString(""){"%02x".format(it)}
  fun invitation():JSONObject{require(!status().optBoolean("removed"));val token=UUID.randomUUID().toString()+UUID.randomUUID().toString();val expires=System.currentTimeMillis()+86400000;node.route("put",JSONObject().put("key","mesh/invitations/"+hash(token)).put("value",JSONObject().put("expires_at",expires).put("issued_by",node.id)));return JSONObject().put("familyKey",JSONObject().put("familyKey",node.key()).put("token",token).toString()).put("expires_at",expires)}
- fun join(b:JSONObject):JSONObject{require(node.running&&!status().optBoolean("removed"));val id=b.getString("id");require(id.matches(Regex("[A-Za-z0-9_-]{1,100}")));val token=b.getString("token");val key="mesh/invitations/"+hash(token);val invitation=node.store.get(key)?.optJSONObject("value")?:throw Exception("邀请已失效，请重新获取家庭邀请");require((!invitation.has("used_by")||invitation.optString("approved_device")==id&&invitation.optString("used_by")==id)&&(!invitation.has("approved_device")||invitation.optString("approved_device")==id)&&invitation.optLong("expires_at")>System.currentTimeMillis()){"邀请已使用或过期"};if(invitation.optString("approved_device")==id&&invitation.optString("used_by")==id&&!removed(id)){val op=node.store.get("mesh/members/$id");if(op?.optJSONObject("value")?.optString("status")=="active")return JSONObject().put("joined",true).put("op",op)};return node.leases.withLease("join:"+hash(token)){val current=node.store.get(key)!!.getJSONObject("value");if(current.has("used_by")){require(current.optString("approved_device")==id&&current.optString("used_by")==id&&!removed(id));return@withLease JSONObject().put("joined",true).put("op",node.store.get("mesh/members/$id"))};node.route("put",JSONObject().put("key","mesh/members/$id").put("value",JSONObject().put("id",id).put("status","active").put("joined_at",java.time.Instant.now().toString()).put("actor",node.id)));node.route("put",JSONObject().put("key",key).put("value",JSONObject(current.toString()).put("used_by",id)));node.members(JSONArray().put(id));JSONObject().put("joined",true).put("op",node.store.get("mesh/members/$id"))}}
+ private val enrollmentRedemption=Any()
+ fun join(b:JSONObject):JSONObject{
+  require(node.running&&!status().optBoolean("removed"))
+  val id=b.getString("id");require(id.matches(Regex("[A-Za-z0-9_-]{1,100}"))){"终端ID无效"}
+  val token=hash(b.getString("token"));val key="mesh/invitations/$token"
+  fun read():JSONObject{
+   val invite=node.store.get(key)?.optJSONObject("value")?:throw IllegalStateException("邀请已失效")
+   val approved=invite.optString("approved_device")
+   require(invite.optLong("expires_at")>=System.currentTimeMillis()&&(approved.isBlank()||approved==id)&&
+    (!invite.has("used_by")||approved==id&&invite.optString("used_by")==id)){"邀请已使用或过期"}
+   return invite
+  }
+  fun consume():JSONObject{
+   val invite=read()
+   if(invite.has("used_by")){
+    val op=node.store.get("mesh/members/$id")
+    require(!removed(id)&&op?.optJSONObject("value")?.optString("status")=="active"){"邀请已失效"}
+    return JSONObject().put("joined",true).put("op",op)
+   }
+   val active=JSONObject().put("id",id).put("status","active").put("joined_at",java.time.Instant.now().toString()).put("actor",node.id)
+   node.route("put",JSONObject().put("key","mesh/members/$id").put("value",active))
+   node.route("put",JSONObject().put("key",key).put("value",JSONObject(invite.toString()).put("used_by",id)))
+   node.members(JSONArray().put(id))
+   return JSONObject().put("joined",true).put("op",node.store.get("mesh/members/$id"))
+  }
+  val invite=read()
+  if(invite.optString("approved_device").isNotBlank()){
+   require(invite.optString("issued_by")==node.id&&b.optString("_sender")==id){"请通过接收申请的终端完成入网"}
+   return synchronized(enrollmentRedemption){consume()}
+  }
+  return node.leases.withLease("join:$token"){consume()}
+ }
 }

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import {randomBytes} from 'node:crypto';
 import {HomeNode} from '../src/node.mjs';
 import {createServers} from '../src/server.mjs';
+import {MeshCrypto} from '../src/crypto.mjs';
 
 const project=path.resolve(import.meta.dirname,'../..');
 const fresh=()=>randomBytes(32).toString('hex');
@@ -28,10 +29,15 @@ test('LAN enrollment exposes only metadata until approval and grants a device-bo
  const post=async(url,operation,data)=>(await fetch(url+'/enrollment/'+operation,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})).json();
  try{
   const home=await terminal(familyKey),reviewer=await terminal(familyKey),guest=await terminal(fresh(),true);
-  known(home,reviewer,true);known(reviewer,home,true);known(guest,home);known(guest,reviewer);
+  known(home,reviewer,true);known(reviewer,home,true);known(guest,reviewer);known(guest,home);
+  const offline=['offline-fixture-a','offline-fixture-b'];
+  home.n.mesh.rememberMembers(offline);reviewer.n.mesh.rememberMembers(offline);
+  await assert.rejects(home.n.mesh.withLease('fixture-majority',()=>assert.fail('quorum unexpectedly succeeded')),/未取得家庭多数/);
   home.n.store.configure('household',{name:'隔离测试家庭'});
   assert.equal((await post(guest.url,'info',{})).error,'没有可申请的局域网家庭');
-  const [family]= (await guest.n.enrollment.discover()).families;
+  const discover=await guest.n.enrollment.discover();
+  assert.equal(discover.families.length,1);
+  const family={...discover.families[0],url:home.url};
   assert.equal(family.family_id.length,24);
   assert(!JSON.stringify(family).includes(familyKey));
   const args={...family,name:'待加入终端'};
@@ -59,7 +65,14 @@ test('LAN enrollment exposes only metadata until approval and grants a device-bo
   assert.equal(response.status,'approved');
   assert(!JSON.stringify(response).includes(familyKey));
   assert.equal(home.n.mesh.members.has(guest.n.id),false);
+  reviewer.n.store.merge(home.n.store.page(0,128).ops);
+  const client=new MeshCrypto(familyKey),redemption={id:guest.n.id,token:home.n.enrollment.inviteToken(next.id)};
+  client.sender=reviewer.n.id;
+  await assert.rejects(client.call(home.url,'/join',redemption),/接收申请的终端/);
+  client.sender=guest.n.id;
+  await assert.rejects(client.call(reviewer.url,'/join',redemption),/接收申请的终端/);
   assert.equal((await guest.n.enrollment.poll()).status,'joined');
+  assert.equal((await client.call(home.url,'/join',redemption)).joined,true);
   assert.equal(guest.n.private.setupRequired,false);
   assert.equal(guest.n.crypto.secret,familyKey);
   assert(home.n.mesh.members.has(guest.n.id));
