@@ -81,8 +81,46 @@ export async function createServers(node,{uiPort=18900,meshPort=node.meshPort,ui
  const channel=attachUiChannel(ui,node,{uiPort,session,uiVersion});
  await Promise.all([new Promise((resolve,reject)=>{mesh.once('error',reject);mesh.listen(meshPort,meshHost,resolve)}),new Promise((resolve,reject)=>{ui.once('error',reject);ui.listen(uiPort,uiHost,resolve)})]);return{mesh,ui,url:'http://127.0.0.1:'+uiPort,close:async()=>{await node.close();channel.close();ui.closeAllConnections();mesh.closeAllConnections();await Promise.all([new Promise(r=>ui.close(r)),new Promise(r=>mesh.close(r))])}}
 }
-export function localConfig(project,root,isolated){mkdirSync(root,{recursive:true});const file=path.join(root,'private.json');let config=existsSync(file)?JSON.parse(readFileSync(file,'utf8')):{};if(!config.familyKey){if(isolated)config.familyKey=randomBytes(32).toString('hex');else{const source=path.join(project,'secrets/phone-provision.json');const provision=existsSync(source)?JSON.parse(readFileSync(source,'utf8')):{};if(!provision.familyKey){config.familyKey=randomBytes(32).toString('hex');config.setupRequired=true}for(const k of ['familyKey','modelUrl','modelKey','model','visionUrl','visionKey','visionModel'])if(provision[k])config[k]=provision[k];config.codexAuthSource=path.join(os.homedir(),'.codex/auth.json');config.codexModel='gpt-6-luna'}}writeFileSync(file,JSON.stringify(config,null,2));return config}
-if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){const args=process.argv.slice(2),option=(key,fallback)=>{const i=args.indexOf(key);return i>=0?args[i+1]:fallback},project=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..'),isolated=args.includes('--isolated'),root=path.resolve(option('--data',path.join(project,'desktop/data',isolated?'isolated':'live'))),config=localConfig(project,root,isolated),node=new HomeNode({project,root,secret:config.familyKey,privateConfig:config,meshPort:Number(option('--mesh-port',18890))});const servers=await createServers(node,{uiPort:Number(option('--ui-port',18900))});if(!args.includes('--paused'))await node.start({join:!isolated,loadModels:!args.includes('--no-models')});if(!isolated){
+export function localConfig(project,root,isolated){
+ mkdirSync(root,{recursive:true,mode:0o700});
+ const file=path.join(root,'private.json');
+ const config=existsSync(file)?JSON.parse(readFileSync(file,'utf8')):{};
+ if(!config.familyKey){
+  if(isolated){
+   config.familyKey=randomBytes(32).toString('hex');
+  }else{
+   const provisionFile=path.join(project,'secrets/phone-provision.json');
+   const provision=existsSync(provisionFile)?JSON.parse(readFileSync(provisionFile,'utf8')):{};
+   if(!provision.familyKey){
+    config.familyKey=randomBytes(32).toString('hex');
+    config.setupRequired=true;
+   }
+   for(const key of ['familyKey','modelUrl','modelKey','model','visionUrl','visionKey','visionModel']){
+    if(provision[key])config[key]=provision[key];
+   }
+   config.codexAuthSource=path.join(os.homedir(),'.codex/auth.json');
+   config.codexModel='gpt-6-luna';
+  }
+ }
+ writeFileSync(file,JSON.stringify(config,null,2),{mode:0o600});
+ return config;
+}
+if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+ const args=process.argv.slice(2);
+ const option=(key,fallback)=>{const i=args.lastIndexOf(key);return i<0?fallback:args[i+1]};
+ const project=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
+ const isolated=args.includes('--isolated');
+ const root=path.resolve(option('--data',path.join(project,'desktop/data',isolated?'isolated':'live')));
+ const config=localConfig(project,root,isolated);
+ const node=new HomeNode({project,root,secret:config.familyKey,privateConfig:config,meshPort:Number(option('--mesh-port',18890))});
+ const peer=option('--peer');
+ if(peer&&!isolated)node.mesh.addPeer({url:peer,name:'手动指定的家庭终端'});
+ const servers=await createServers(node,{
+  uiPort:Number(option('--ui-port',18900)),
+  ...(isolated?{meshHost:'127.0.0.1'}:{})
+ });
+ if(!args.includes('--paused'))await node.start({join:!isolated,loadModels:!args.includes('--no-models')});
+ if(!isolated){
  const workerConfig=path.join(root,'agent-codex-worker.json');
  let worker;
  const ensureWorker=()=>{
@@ -95,4 +133,6 @@ if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.ur
  ensureWorker();
  const workerTimer=setInterval(ensureWorker,5000);
  servers.ui.once('close',()=>{clearInterval(workerTimer);worker?.kill();});
-}console.log(JSON.stringify({desktop:true,url:servers.url,meshPort:node.meshPort,nodeId:node.id,isolated,data:root}));const stop=async()=>{await servers.close();process.exit(0)};process.once('SIGINT',stop);process.once('SIGTERM',stop)}
+}console.log(JSON.stringify({desktop:true,url:servers.url,meshPort:node.meshPort,nodeId:node.id,isolated,data:root}));
+if(process.platform==='darwin'&&args.includes('--open')&&!args.includes('--no-browser'))spawn('/usr/bin/open',[servers.url],{stdio:'ignore'}).on('error',error=>console.error(error.message));
+const stop=async()=>{await servers.close();process.exit(0)};process.once('SIGINT',stop);process.once('SIGTERM',stop)}

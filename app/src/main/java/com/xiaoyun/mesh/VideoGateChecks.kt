@@ -33,7 +33,7 @@ class VideoGateChecks(val node:MeshNode){
   val bright=ByteArray(dim.size){(dim[it]+48).toByte()}
   val moving=bright.copyOf()
   for(y in 90..138)for(x in 115..163)moving[y*width+x]=220.toByte()
-  val score=VisualGate();val clipGate=VideoClipGate();val config=JSONObject()
+  val score=VisualGate();val clipGate=VideoClipGate(node.meshKernel);val config=JSONObject()
   score.score(dim)
   repeat(36){i->
    val s=score.score(if(i%2==0)bright else dim)
@@ -107,12 +107,12 @@ class VideoGateChecks(val node:MeshNode){
    }
   }
  }
- fun run():JSONObject{checkExposureAndContext();checkOngoingExercise();require(android.os.Build.HARDWARE in listOf("ranchu","goldfish"));checkEventLifecycle();checkObservedPerson();val g=VideoClipGate();val cfg=JSONObject();for(t in 1000L..61000L step 333)require(g.push(ContinuousCamera.Frame(t,byteArrayOf(),0.0),cfg)==null);require(g.push(ContinuousCamera.Frame(62000,byteArrayOf(),.1),cfg)==null);require(g.push(ContinuousCamera.Frame(62333,byteArrayOf(),.1),cfg)==null);require(g.push(ContinuousCamera.Frame(62666,byteArrayOf(),0.0),cfg)==null);require(g.push(ContinuousCamera.Frame(63000,byteArrayOf(),0.0),cfg)==null);val c=g.push(ContinuousCamera.Frame(63333,byteArrayOf(),0.0),cfg)!!;require(c.start==62000L&&c.end==63333L);val moving=VideoClipGate();var clips=0;for(t in 1000L..15000L step 333)moving.push(ContinuousCamera.Frame(t,byteArrayOf(),.5),cfg)?.let{require(it.end-it.start<=4000);require(it.frames.all{f->f.time in it.start..it.end});clips++};require(clips>=3)
+ fun run():JSONObject{checkExposureAndContext();checkOngoingExercise();require(android.os.Build.HARDWARE in listOf("ranchu","goldfish"));checkEventLifecycle();checkObservedPerson();val g=VideoClipGate(node.meshKernel);val cfg=JSONObject();for(t in 1000L..61000L step 333)require(g.push(ContinuousCamera.Frame(t,byteArrayOf(),0.0),cfg)==null);require(g.push(ContinuousCamera.Frame(62000,byteArrayOf(),.1),cfg)==null);require(g.push(ContinuousCamera.Frame(62333,byteArrayOf(),.1),cfg)==null);require(g.push(ContinuousCamera.Frame(62666,byteArrayOf(),0.0),cfg)==null);require(g.push(ContinuousCamera.Frame(63000,byteArrayOf(),0.0),cfg)==null);val c=g.push(ContinuousCamera.Frame(63333,byteArrayOf(),0.0),cfg)!!;require(c.start==62000L&&c.end==63333L);val moving=VideoClipGate(node.meshKernel);var clips=0;for(t in 1000L..15000L step 333)moving.push(ContinuousCamera.Frame(t,byteArrayOf(),.5),cfg)?.let{require(it.end-it.start<=4000);require(it.frames.all{f->f.time in it.start..it.end});clips++};require(clips>=3)
  val a=VideoAnalysis.parse("""{"changes":[{"subject":"猫","change":"上桌","location":"桌面","risk":"不应进入归档"}],"risks":[{"evidence":"不应进入归档"}],"deep_analysis":{"needed":true},"caption":"不应进入归档"}""");val text=VideoAnalysis.changes(a);require(text.contains("上桌")&&!text.contains("不应进入归档"));require(VideoAnalysis.changes(JSONObject().put("changes",JSONArray())).isBlank());return JSONObject().put("passed",true).put("static_skipped",true).put("first_changed_frame",true).put("stranger_tracking_from_complete_head",true).put("four_second_cap",true).put("cross_camera_event_lifecycle",true).put("risk_excluded_from_archive",true).put("clips",clips).put("pixel_gate",VisualGate.checks()).put("keyframe_sheet",checkKeyframes()).put("paid_calls",0)
  }
  private fun checkKeyframes():String{
   val scores=listOf(0.0,.04,.05,.03,.92,.03,.05,0.0,0.0,0.0,0.0)
-  val gate=VideoClipGate()
+  val gate=VideoClipGate(node.meshKernel)
   val config=JSONObject()
   var clip:VideoClipGate.Clip?=null
   for((index,score) in scores.withIndex()){

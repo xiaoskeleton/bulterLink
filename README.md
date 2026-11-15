@@ -34,3 +34,58 @@ Open **Model resources → Local models** on the terminal that will run the mode
 The shared [model catalog](app/src/main/assets/local-models.json) contains upstream download locations, revisions and ONNX checksums. Android downloads and checks the files in app-private storage. Windows uses [the installer](desktop/src/install-local-model.py) to download the selected model and, for CUDA models, set up a separate Python environment under the node data directory. The Windows installer uses the desktop Python 3.10+ environment described above. Model weights and Python environments stay outside version control.
 
 A successful installation keeps the existing model order and adds compatible speech routes to the family, or moves the selected model first if requested. The information flow page can adjust the order later. Speaker identification and VAD run alongside the speech pipeline on the provider terminal.
+
+## macOS desktop node
+
+macOS runs the same desktop service and web console as Windows. With Node.js 24+
+on your PATH, start it from the repository root:
+
+```sh
+./desktop/start-mac.sh
+```
+
+The Mac stores its runtime data in `~/Library/Application Support/ButlerMesh`.
+On first launch, choose **加入家庭** and paste a fresh invitation from your
+Windows or Android terminal on the same local network. The Mac uses the existing
+encrypted mesh protocol on port 18890. If discovery does not find the inviting
+terminal, restart using its LAN address and mesh port:
+
+```sh
+./desktop/start-mac.sh --peer http://192.168.1.10:18890
+```
+
+The local console opens at `http://127.0.0.1:18900/`. Press Ctrl-C in the launch
+terminal to stop the node. Use `--no-browser` to suppress the browser or
+`--isolated --no-models` to start a local development instance.
+
+For local capture and playback, install an FFmpeg build with AVFoundation and
+allow camera and microphone access for the launch terminal in macOS settings.
+For local speech models and Python media processing, use a Python 3.10+
+virtual environment at `desktop/.venv`:
+
+```sh
+python3 -m venv desktop/.venv
+desktop/.venv/bin/python -m pip install imageio-ffmpeg Pillow NumPy opencv-python sherpa-onnx onnxruntime
+```
+
+Local ASR, VAD and speaker recognition also require the applicable model packs
+from **Model resources → Local models**. The CUDA packs require Windows and a
+compatible NVIDIA GPU.
+
+## iPhone node
+
+Open `apple/ButlerMesh.xcodeproj` in Xcode and run the ButlerMesh scheme on an
+iPhone simulator or a signed development device. The app loads the same
+interface and tool assets packaged by Android.
+
+The iPhone advertises `_xiaoyun._tcp` on port 18880 while in the foreground.
+Use **加入已有家庭** to find an updated Windows, Android or Mac node and send an
+enrollment request, or paste an invitation. The existing household approves a
+request from **设备 → 家庭终端**. The household key stays in the iPhone Keychain
+and replicated operations stay in a local SQLite database.
+
+The current iPhone target supports enrollment, bidirectional synchronization,
+household votes, room settings and commands through online capability hosts.
+The camera, microphone, local speech models and background surveillance have
+yet to be integrated on iPhone. Foreground participation uses the existing
+household membership and quorum rules.

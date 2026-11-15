@@ -1,3 +1,4 @@
+import {desktopPython} from './desktop-platform.mjs';
 import {createHash} from 'node:crypto';
 import {mkdirSync,rmSync,writeFileSync} from 'node:fs';
 import path from 'node:path';
@@ -11,7 +12,7 @@ const displayName=(kind,number)=>(kind==='pet'?'陌生宠物':'陌生人')+' '+n
 
 function facePortrait(project,jpeg){
  return new Promise(resolve=>{
-  const worker=spawn(path.join(project,'desktop/.venv/Scripts/python.exe'),[path.join(project,'desktop/src/observed-face.py')],{windowsHide:true,stdio:['pipe','pipe','ignore']});
+  const worker=spawn(desktopPython(project),[path.join(project,'desktop/src/observed-face.py')],{windowsHide:true,stdio:['pipe','pipe','ignore']});
   let image='';
   const timer=setTimeout(()=>worker.kill(),5000);
   worker.stdout.on('data',part=>{image+=part;if(image.length>300000)worker.kill()});

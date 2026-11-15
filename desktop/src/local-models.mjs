@@ -1,3 +1,4 @@
+import {desktopPython,venvPython} from './desktop-platform.mjs';
 import {execFile, spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {createInterface} from 'node:readline';
@@ -39,7 +40,7 @@ export class LocalModels{
   this.catalog=JSON.parse(readFileSync(this.catalogPath,'utf8'));
   this.builtinRoot=path.join(node.project,'model-bundle');
   this.runtime=path.join(node.root,'local-models');
-  this.bootstrap=path.join(node.project,'desktop/.venv/Scripts/python.exe');
+  this.bootstrap=desktopPython(node.project);
   this.jobs=new Map();
   this.workers=new Map();
   this.released=new Set(node.store.meta('released-local-models',[]));
@@ -68,12 +69,12 @@ export class LocalModels{
  folder(id){return path.join(this.runtime,id);}
  verifiedFile(entry){return path.join(this.folder(entry.id),'verified-'+entry.revision);}
  installed(entry){
-  if(!entry.requirements.desktop)return false;
+  if(!entry.requirements.desktop||entry.engine&&process.platform!=='win32')return false;
   if(entry.engine){
    try{
     const dir=this.folder(entry.id);
     return JSON.parse(readFileSync(path.join(dir,'installed.json'),'utf8')).revision===entry.revision
-     &&existsSync(path.join(dir,'weights/config.json'))&&existsSync(path.join(dir,'venv/Scripts/python.exe'));
+     &&existsSync(path.join(dir,'weights/config.json'))&&existsSync(venvPython(path.join(dir,'venv')));
    }catch{return false;}
   }
   return entry.files.every(file=>{
@@ -94,6 +95,7 @@ export class LocalModels{
   if(!rules)return '仅支持 Android 端侧运行';
   if(os.totalmem()<rules.ram*GiB*.94)return '系统内存不足';
   if(!existsSync(this.bootstrap))return '缺少电脑端 Python 3.10+ 环境';
+  if(entry.engine&&process.platform!=='win32')return '此 CUDA 模型需要 Windows 和 NVIDIA GPU';
   if(rules.vram){
    const gpu=await this.gpu();
    if(!gpu||gpu[1]<rules.vram*1024*.94)return '需要支持 BF16 的 NVIDIA GPU 和足够显存';
@@ -197,7 +199,7 @@ export class LocalModels{
   const gpu=await this.gpu();
   if(!this.n.running||this.released.has(entry.id))throw Error('本机模型已停止');
   if(this.workers.has(entry.id))return this.workers.get(entry.id).starting;
-  const folder=this.folder(entry.id),python=path.join(folder,'venv/Scripts/python.exe');
+  const folder=this.folder(entry.id),python=venvPython(path.join(folder,'venv'));
   const env={...this.env(entry),CUDA_VISIBLE_DEVICES:String(gpu[0]),HF_HUB_OFFLINE:'1',TRANSFORMERS_OFFLINE:'1'};
   const child=spawn(python,['-B','-u',path.join(this.n.project,'desktop/src/cuda-speech-worker.py'),entry.engine,path.join(folder,'weights')],
    {cwd:this.n.root,env,windowsHide:true,stdio:['pipe','pipe','pipe']});

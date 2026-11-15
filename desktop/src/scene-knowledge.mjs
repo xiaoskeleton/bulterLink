@@ -1,3 +1,4 @@
+import {desktopPython} from './desktop-platform.mjs';
 import {createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {ffmpeg} from './video-tools.mjs';
@@ -27,10 +28,11 @@ function objectCategory(name){
  }
  return index;
 }
+class ObjectUnavailable extends Error {}
 const archiveId=/^scene\/object\/[A-Za-z0-9_.:-]{1,128}\/[0-9a-f]{24}(?:\/[0-9a-f]{24})?$/;
 function objectOverlay(project,jpeg,rows){
  return new Promise(resolve=>{
-  const child=spawn(path.join(project,'desktop/.venv/Scripts/python.exe'),[fileURLToPath(new URL('./object-overlay.py',import.meta.url))],{windowsHide:true,stdio:['pipe','pipe','ignore']});
+  const child=spawn(desktopPython(project),[fileURLToPath(new URL('./object-overlay.py',import.meta.url))],{windowsHide:true,stdio:['pipe','pipe','ignore']});
   const chunks=[];let size=0;
   const timer=setTimeout(()=>{child.kill();resolve(null)},4000);
   child.stdout.on('data',chunk=>{size+=chunk.length;if(size>900000)child.kill();else chunks.push(chunk)});
@@ -836,12 +838,12 @@ export class SceneKnowledge{
    this.node.store.put(plan.key.replace('object-merge/','object-organized/'),{summary:plan.summary,image_ids:plan.image_ids,cover:plan.cover,updated_ms:Date.now()});
  }
  objectContext(id){
-  if(typeof id!=='string'||!archiveId.test(id))throw Error('物品编号无效');
+  if(typeof id!=='string'||!archiveId.test(id))throw new ObjectUnavailable('物品编号无效');
   const row=this.node.store.value(id);
-  if(!row?.name)throw Error('物品已不在档案中');
+  if(!row?.name)throw new ObjectUnavailable('物品已不在档案中');
   const ref=row.track_id?'track:'+row.track_id:id,groups=this.objectMergeGroups(),root=groups.get(ref)||ref;
   const refs=[...new Set([root,ref,...[...groups].filter(([,group])=>group===root).map(([key])=>key)])];
-  if(this.deletedObjectRoots(groups).has(root))throw Error('物品已删除');
+  if(this.deletedObjectRoots(groups).has(root))throw new ObjectUnavailable('物品已删除');
   const job=this.objectJobs(groups).get(root),organized=job?.result;
   const trackIds=refs.filter(key=>key.startsWith('track:')).map(key=>key.slice(6));
   const keys=[...refs.filter(key=>archiveId.test(key)),...trackIds.flatMap(track=>
@@ -881,7 +883,10 @@ export class SceneKnowledge{
     const relations=n.store.eventDb.relations.list({entities:[{kind:'object'}],limit:8,offset:this.photoRelationOffset||0});
     this.photoRelationOffset=relations.has_more?relations.next_offset:0;
     const ids=[...new Set(relations.relations.flatMap(r=>[r.from,r.to]).filter(e=>e.kind==='object'&&/^[a-f0-9]{24}$/.test(e.id)).map(e=>e.id))];
-    for(const id of ids)await this.objectSummary(id,true,true);
+    for(const id of ids){
+     try{await this.objectSummary(id,true,true)}
+     catch(error){if(!(error instanceof ObjectUnavailable))throw error;}
+    }
    }
   }catch(e){n.log('object_photo_sync',e.message)}finally{this.photoSyncBusy=false}
  }

@@ -25,38 +25,7 @@ export class ReviewedFrameGate {
  }
 }
 
-// Local-only gate: start at the first changed frame, never periodically submit static footage.
-export class VideoClipGate{
- constructor(){this.last=0;this.previous=null;this.reset()}
- reset(){this.frames=[];this.start=0;this.motion=0;this.candidates=[];this.before=null}
- push(frame,cfg={},attention=false){
-  const t=frame.time;
-  if(t<=this.last)return null;
-  if(this.last&&t-this.last>2000)this.reset();
-  const previous=this.previous,threshold=cfg.changeThreshold??.02;
-  const max=Math.min(4000,Math.max(333,(cfg.clipSeconds??4)*1000));
-  this.last=t;this.previous=frame;
-  const moving=frame.score>=threshold;
-  if(!this.frames.length){
-   if(!moving){this.candidates=[];this.before=null;return null}
-   if(!this.candidates.length&&previous&&previous.score<threshold&&t-previous.time<=500)this.before=previous;
-   this.candidates.push(frame);
-   if(this.candidates.length<2)return null;
-   this.frames=this.before&&t-this.before.time<=max?[this.before,...this.candidates]:this.candidates;
-   this.start=this.frames[0].time;
-   this.motion=t;
-   this.candidates=[];this.before=null;
-   return null;
-  }
-  const quiet=Math.max(333,(cfg.settleSeconds??1)*1000);
-  if(moving)this.motion=t;
-  const end=Math.min(t,this.start+max);if(t<=end)this.frames.push(frame);
-  if(t-this.start<max&&t-this.motion<quiet)return null;
-  const result={frames:this.frames.filter(f=>f.time<=end),start:this.start,end,threshold,endedByQuiet:t-this.motion>=quiet,reason:attention?'attention_visual_change':'visual_change'};
-  this.reset();if(t>end&&moving)this.candidates=[frame];
-  return result;
- }
-}
+export {default as VideoClipGate} from '../../app/src/main/assets/core/video-clip-gate.js';
 
 const reviewIntervals=[12000,24000,48000,60000];
 

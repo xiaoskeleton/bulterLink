@@ -35,98 +35,217 @@ function paintJoinRequests(s,container=document.querySelector('main .mesh-join-r
   card.append(symbol,details,actions);container.append(card);
  }
 }
+function setupIcon(kind){
+ const icon=el('span',undefined,'setup-icon');
+ icon.setAttribute('aria-hidden','true');
+ icon.innerHTML=terminalIcon(kind);
+ return icon;
+}
+
+function setupScreen(main,bodyClass,step){
+ const shell=el('section',undefined,'household-setup '+bodyClass);
+ const rail=el('div',undefined,'setup-rail');
+ const brand=el('div',undefined,'setup-brand');
+ brand.append(setupIcon('cloud'),el('strong','小云'));
+ rail.append(brand);
+ const progress=el('ol',undefined,'setup-progress');
+ for(const [i,label] of ['连接家庭','设置终端'].entries()){
+  const item=el('li',label);
+  if(i===step)item.setAttribute('aria-current','step');
+  if(i<step)item.dataset.complete='true';
+  progress.append(item);
+ }
+ rail.append(progress);
+ const content=el('div',undefined,'setup-content');
+ shell.append(rail,content);main.append(shell);
+ return {shell,content};
+}
+
+function setupHeading(content,title,description){
+ const heading=el('div',undefined,'setup-heading');
+ heading.append(el('h1',title));
+ if(description)heading.append(el('p',description));
+ content.append(heading);
+}
+
 function householdWelcome(main,s){
- const shell=el('section',undefined,'household-welcome');
- const title=el('div',undefined,'welcome-intro');title.innerHTML=terminalIcon('cloud');
- title.append(el('h1','欢迎回家'),el('p','先连接家庭，再设置这台终端。','muted'));shell.append(title);
- const choices=el('div',undefined,'welcome-choices'),form=el('div',undefined,'welcome-form');
- form.hidden=true;shell.append(choices,form);main.append(shell);
- let revision=0;
+ const {shell,content}=setupScreen(main,'household-welcome',0);
+ let revision=0,deviceName=s.resources?.name||s.name||'家庭终端',familyName='我的家';
+ const active=ticket=>revision===ticket&&shell.isConnected;
+ async function advance(){
+  current='总览';
+  await render({snapshot:await api('state'),force:true});
+ }
  async function finish(data){
   await api('onboarding.finish',data);
   await advance();
  }
- async function advance(){
-  current='总览';await render({snapshot:await api('state'),force:true});
+ function formScreen(title,description){
+  content.replaceChildren(btn('‹ 返回',choose,'setup-back'));
+  setupHeading(content,title,description);
+  const form=el('div',undefined,'setup-form');
+  content.append(form);
+  return form;
  }
- async function joinForm(ticket){
-  const name=field(form,'这台终端的名称',s.resources?.name||s.name||'家庭终端');name.maxLength=40;
-  const nearby=el('section',undefined,'welcome-nearby'),families=el('div',undefined,'welcome-families');
-  const status=el('p','','muted');status.setAttribute('role','status');
-  const scan=btn('重新探测',()=>discover(1));
-  nearby.append(el('h3','附近的家庭'),status,families,scan);
-  const alternate=el('details',undefined,'welcome-code'),summary=el('summary','使用家庭码');
-  alternate.append(summary,el('p','在已有终端的家庭终端页查看家庭邀请。','muted'));
-  const invitation=field(alternate,'家庭码','','password');invitation.autocomplete='off';
-  alternate.append(btn('使用家庭码加入',()=>finish({mode:'join',name:name.value,invitation:invitation.value}),'primary'));
+ function nameInput(form){
+  const name=field(form,'终端名称',deviceName);
+  name.maxLength=40;
+  name.addEventListener('input',()=>deviceName=name.value);
+  return name;
+ }
+ async function join(waiting){
+  const ticket=++revision;
+  const form=formScreen('加入家庭','让这台终端与家中已有的设备连接。');
+  const name=nameInput(form);
+  const nearby=el('section',undefined,'setup-panel');
+  const families=el('div',undefined,'setup-nearby-list');
+  const status=el('p','正在查找附近的家庭…','setup-status');
+  status.setAttribute('role','status');
+  const scan=btn('重新查找',()=>discover(1),'setup-secondary');
+  nearby.append(el('h2','附近的家庭'),status,families,scan);
+  const alternate=el('details',undefined,'setup-alternate');
+  alternate.append(el('summary','使用家庭码'),el('p','在已有终端的「家庭终端」页面查看家庭邀请。','setup-status'));
+  const invitation=field(alternate,'家庭码','','password');
+  invitation.autocomplete='off';
+  const address=s.resources?.platform==='ios'?field(alternate,'已有终端地址（选填）','','url'):null;
+  if(address){address.placeholder='192.168.1.10:18890';address.inputMode='url'}
+  alternate.append(btn('使用家庭码加入',async()=>{
+   if(address?.value.trim())await api('onboarding.apple.peer',{address:address.value});
+   await finish({mode:'join',name:name.value,invitation:invitation.value});
+  },'primary'));
   form.append(nearby,alternate);
-  const active=()=>ticket===revision&&shell.isConnected;
+
   async function poll(){
-   if(!active())return;
+   if(!active(ticket))return;
    try{
-    const value=await api('onboarding.lan.poll');
-    if(!active())return;
-    if(value.status==='joined'){await advance();return}
-    if(value.status==='pending'){status.textContent='等待家人在「设备 → 家庭终端」核对并同意。';setTimeout(poll,1800);return}
-    status.textContent=value.status==='rejected'?'入网申请已被拒绝。':'申请已过期，可重新探测。';
-    families.replaceChildren();scan.hidden=false;
-   }catch(error){if(active()){status.textContent='正在重试连接家庭终端。'+error.message;setTimeout(poll,2600)}}
+    const result=await api('onboarding.lan.poll');
+    if(!active(ticket))return;
+    if(result.status==='joined'){await advance();return}
+    const note=content.querySelector('.setup-status');
+    if(result.status==='pending'){
+     setTimeout(poll,1800);
+    }else if(note){
+     note.textContent=result.status==='rejected'?'申请已被拒绝。返回后可以重新申请。':'申请已过期。返回后可以重新申请。';
+    }
+   }catch(error){
+    if(!active(ticket))return;
+    const note=content.querySelector('.setup-status');
+    if(note)note.textContent='连接中断，正在重试。'+error.message;
+    setTimeout(poll,2600);
+   }
   }
-  function wait(value){
-   scan.hidden=true;families.replaceChildren(el('strong','核对码 '+value.code,'welcome-pair-code'));
-   status.textContent='等待家人在「设备 → 家庭终端」核对并同意。';
+  function approval(request){
+   const panel=formScreen('等待家人同意','请在已有终端打开「设备 → 家庭终端」，核对下面的码并同意。');
+   const code=el('div',undefined,'setup-code');
+   code.append(el('span','核对码'),el('strong',request.code));
+   const note=el('p','等待审批中…','setup-status');
+   note.setAttribute('role','status');
+   panel.append(code,note);
    setTimeout(poll,1000);
   }
   async function discover(retries){
-   if(!active())return;
-   status.textContent='正在探测同一局域网里的家庭…';
+   if(!active(ticket))return;
    scan.disabled=true;
+   status.textContent='正在查找附近的家庭…';
    try{
     const result=await api('onboarding.lan.discover');
-    if(!active())return;
+    if(!active(ticket))return;
     const rows=result.families||[];
     if(!rows.length&&retries>0){setTimeout(()=>discover(retries-1),1300);return}
     families.replaceChildren();
-    status.textContent=rows.length?'请选择要加入的家庭。':'暂未探测到家庭。请确认已有终端在线，并连接到同一个局域网。';
+    status.textContent=rows.length?'选择要加入的家庭。':'暂未找到家庭。请确认已有终端在线，并连接同一局域网。';
     for(const row of rows){
      const option=btn('',async()=>{
       const result=await api('onboarding.lan.request',{url:row.url,family_id:row.family_id,name:name.value});
-      if(active())wait(result);
-     },'welcome-family-choice');
-     const icon=el('i');icon.innerHTML=terminalIcon('home');
-     option.append(icon,el('span',row.name||'我的家'),el('small',row.terminal||'家庭终端'));families.append(option);
+      if(active(ticket))approval(result);
+     },'setup-option');
+     const label=el('span',undefined,'setup-option-label');
+     label.append(el('strong',row.name||'我的家'),el('small',row.terminal||'家庭终端'));
+     option.append(setupIcon('home'),label,el('span','›','setup-arrow'));
+     families.append(option);
     }
-   }catch(error){if(active())status.textContent=error.message}
-   finally{scan.disabled=false}
+   }catch(error){if(active(ticket))status.textContent=error.message}
+   finally{if(active(ticket))scan.disabled=false}
   }
-  const previous=await api('onboarding.lan.status').catch(()=>null);
-  if(active()){if(previous?.status==='pending')wait(previous);else await discover(3)}
+
+  const previous=waiting||await api('onboarding.lan.status').catch(()=>null);
+  if(active(ticket)){if(previous?.status==='pending')approval(previous);else await discover(3)}
  }
- for(const [id,label,detail,kind] of [['create','新建家庭','为家里建立独立空间。','home'],['join','加入已有家庭','探测附近家庭或使用家庭码。','terminal']]){
-  const button=btn('',async()=>{
-   const ticket=++revision;
-   choices.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
-   form.replaceChildren();form.hidden=false;
-   if(id==='join'){await joinForm(ticket);return}
-   const name=field(form,'这台终端的名称',s.resources?.name||s.name||'家庭终端');name.maxLength=40;
-   const family=field(form,'家庭名称','我的家');
-   form.append(btn('创建家庭',()=>finish({mode:'create',name:name.value,familyName:family.value}),'primary'));
-  },'welcome-choice');
-  button.setAttribute('aria-pressed','false');const symbol=el('i');symbol.innerHTML=terminalIcon(kind);
-  button.append(symbol,el('strong',label),el('small',detail));choices.append(button);
-  if(id==='join'&&s.onboarding?.preferredMode==='join')requestAnimationFrame(()=>{if(button.isConnected)button.click()});
+ function create(){
+  ++revision;
+  const form=formScreen('新建家庭','给家庭和这台终端起个名字。');
+  const family=field(form,'家庭名称',familyName);
+  family.addEventListener('input',()=>familyName=family.value);
+  const name=nameInput(form);
+  form.append(btn('创建家庭',()=>finish({mode:'create',name:name.value,familyName:family.value}),'primary setup-submit'));
  }
- // Restore a waiting request after a reload even when no onboarding mode was preselected.
- if(s.onboarding?.preferredMode!=='join')requestAnimationFrame(async()=>{
-  if(!shell.isConnected||revision)return;
+ function choose(){
+  ++revision;
+  content.replaceChildren();
+  setupHeading(content,'欢迎回家','设置这台终端，开始使用小云。');
+  const choices=el('div',undefined,'setup-choices');
+  for(const [title,description,kind,action] of [
+   ['加入已有家庭','在局域网查找家庭，或使用家庭码。','terminal',()=>join()],
+   ['新建家庭','创建一个家庭，再连接其他设备。','home',create]
+  ]){
+   const option=btn('',action,'setup-option');
+   const label=el('span',undefined,'setup-option-label');
+   label.append(el('strong',title),el('small',description));
+   option.append(setupIcon(kind),label,el('span','›','setup-arrow'));
+   choices.append(option);
+  }
+  content.append(choices);
+ }
+ choose();
+ const initial=revision;
+ requestAnimationFrame(async()=>{
   const previous=await api('onboarding.lan.status').catch(()=>null);
-  if(shell.isConnected&&!revision&&previous?.status==='pending')choices.lastElementChild.click();
+  if(active(initial)&&(previous?.status==='pending'||s.onboarding?.preferredMode==='join'))await join(previous);
  });
 }
 
 async function householdSetupGuide(main,s){
- const section=el('section',undefined,'card welcome-room-step');section.append(el('h3','为这台终端设置房间'),el('p','加入家庭后会自动同步资料。音视频暂时保持关闭，设置完成后可单独开启。','muted'));
- const rooms=await api('rooms.list');if(!rooms.rooms?.length){section.dataset.waiting='true';section.append(el('p','正在获取家庭房间；也可以新建一个本地房间。','muted'),btn('重新读取',()=>render({force:true})),btn('新建房间',()=>roomEdit()));main.append(section);return}
- const select=roomSelect(rooms.rooms,s.room_id,false);select.value=rooms.rooms.some(r=>r.id===s.room_id)?s.room_id:rooms.rooms[0].id;select.setAttribute('aria-label','终端所在房间');section.append(select);
- const audio=el('input');audio.type='checkbox';audio.checked=true;const video=el('input');video.type='checkbox';const a=el('label',undefined,'welcome-check'),v=el('label',undefined,'welcome-check');a.append(audio,el('span','开启语音助手'));v.append(video,el('span','开启摄像头监控'));section.append(a,v,btn('完成设置',async()=>{await api('rooms.assign',{target:s.id,room_id:select.value});await api('onboarding.complete');await api('terminal.capture',{device:s.id,audio:audio.checked,video:video.checked});if(audio.checked)window.DevicePermissions?.request('microphone');if(video.checked)window.DevicePermissions?.request('camera');current='总览';await render({snapshot:await api('state'),force:true})},'primary'));main.append(section)
+ const {shell,content}=setupScreen(main,'welcome-room-step',1);
+ setupHeading(content,'设置终端','为这台终端选择房间。');
+ const reply=await api('rooms.list');
+ const rooms=reply.rooms||[],form=el('div',undefined,'setup-form');
+ content.append(form);
+ if(!rooms.length)shell.dataset.waiting='true';
+ const roomLabel=el('label','所在房间','setup-room-label'),select=roomSelect(rooms,s.room_id,true);
+ select.options[0].textContent='暂不分配';
+ if(!rooms.length)form.append(el('p','家庭房间还在同步，你也可以先跳过。','setup-status'));
+ roomLabel.append(select);
+ form.append(roomLabel);
+ const roomActions=el('div',undefined,'setup-room-actions');
+ roomActions.append(btn('新建房间',()=>roomEdit(),'setup-secondary'));
+ if(!rooms.length)roomActions.append(btn('重新读取',()=>render({force:true}),'setup-secondary'));
+ form.append(roomActions);
+
+ const audio=el('input'),video=el('input'),canCapture=s.resources?.capture_supported!==false;
+ if(canCapture){
+  form.append(el('h2','音视频','setup-section-title'));
+  for(const [input,icon,title,description] of [
+   [audio,'mic','语音助手','允许这台终端监听语音指令。'],
+   [video,'camera','摄像头监控','允许在家庭终端中查看这台设备的画面。']
+  ]){
+   input.type='checkbox';
+   input.checked=false;
+   const row=el('label',undefined,'setup-switch');
+   const text=el('span',undefined,'setup-option-label');
+   text.append(el('strong',title),el('small',description));
+   row.append(setupIcon(icon),text,input);
+   form.append(row);
+  }
+ }
+ form.append(btn('完成设置',async()=>{
+  await api('rooms.assign',{target:s.id,room_id:select.value});
+  if(canCapture)await api('terminal.capture',{device:s.id,audio:audio.checked,video:video.checked});
+  await api('onboarding.complete');
+  if(!s.desktop){
+   if(audio.checked)window.DevicePermissions?.request('microphone');
+   if(video.checked)window.DevicePermissions?.request('camera');
+  }
+  current='总览';
+  await render({snapshot:await api('state'),force:true});
+ },'primary setup-submit'));
 }

@@ -1,3 +1,4 @@
+import meshRules from '../../app/src/main/assets/core/mesh-rules.js';
 import{randomUUID,randomBytes}from'node:crypto';import{digest}from'./crypto.mjs';
 export class Membership{
  constructor(n){this.n=n;this.confirmations=new Map()}
@@ -15,14 +16,13 @@ export class Membership{
   const token=digest(String(b.token||'')),key='mesh/invitations/'+token;
   const read=()=>{
    const invite=this.n.store.value(key);
-   if(!invite||invite.expires_at<Date.now()||
-    invite.approved_device&&invite.approved_device!==b.id||
-    invite.used_by&&(!invite.approved_device||invite.used_by!==b.id))
-    throw Error('邀请已失效，请从家庭内的终端重新获取邀请');
-   return invite;
+   const approval=meshRules.invitation(invite,b.id,b._sender,this.n.id,Date.now());
+   if(approval==='invalid')throw Error('邀请已失效，请从家庭内的终端重新获取邀请');
+   if(approval==='wrong-issuer')throw Error('请通过接收申请的终端完成入网');
+   return {invite,approval};
   };
   const consume=()=>{
-   const current=read();
+   const {invite:current}=read();
    if(current.used_by){
     const op=this.n.store.op('mesh/members/'+b.id);
     if(!this.removed(b.id)&&op?.value?.status==='active')return {joined:true,op};
@@ -33,11 +33,7 @@ export class Membership{
    this.n.mesh.members.add(b.id);this.n.mesh.rememberMembers([]);
    return {joined:true,op};
   };
-  const invite=read();
-  if(invite.approved_device){
-   if(invite.issued_by!==this.n.id||b._sender!==b.id)throw Error('请通过接收申请的终端完成入网');
-   return consume();
-  }
+  if(read().approval==='issuer')return consume();
   return this.n.mesh.withLease('join:'+token,consume);
  }
 }

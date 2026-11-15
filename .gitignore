@@ -2,6 +2,7 @@
 /*
 !/.gitignore
 !/README.md
+!/AGENTS.md
 !/build.gradle.kts
 !/settings.gradle.kts
 !/gradle.properties
@@ -15,6 +16,7 @@
 /desktop/*
 !/desktop/package.json
 !/desktop/start.ps1
+!/desktop/start-mac.sh
 !/desktop/stop.ps1
 !/desktop/allow-lan.ps1
 !/desktop/src/
@@ -56,3 +58,7 @@
 *.log
 __pycache__/
 *.pyc
+
+!/apple/
+apple/DerivedData/
+**/xcuserdata/

@@ -18,15 +18,17 @@ class Membership(val node:MeshNode){
   require(node.running&&!status().optBoolean("removed"))
   val id=b.getString("id");require(id.matches(Regex("[A-Za-z0-9_-]{1,100}"))){"终端ID无效"}
   val token=hash(b.getString("token"));val key="mesh/invitations/$token"
-  fun read():JSONObject{
+  fun read():Pair<JSONObject,String>{
    val invite=node.store.get(key)?.optJSONObject("value")?:throw IllegalStateException("邀请已失效")
-   val approved=invite.optString("approved_device")
-   require(invite.optLong("expires_at")>=System.currentTimeMillis()&&(approved.isBlank()||approved==id)&&
-    (!invite.has("used_by")||approved==id&&invite.optString("used_by")==id)){"邀请已使用或过期"}
-   return invite
+   val args=JSONArray().put(invite).put(id).put(b.optString("_sender")).put(node.id).put(System.currentTimeMillis())
+   val approval=node.meshKernel.call("invitation",args.toString()).removeSurrounding("\"")
+   require(approval=="issuer"||approval=="quorum"){
+    if(approval=="wrong-issuer")"请通过接收申请的终端完成入网" else "邀请已使用或过期"
+   }
+   return invite to approval
   }
   fun consume():JSONObject{
-   val invite=read()
+   val (invite)=read()
    if(invite.has("used_by")){
     val op=node.store.get("mesh/members/$id")
     require(!removed(id)&&op?.optJSONObject("value")?.optString("status")=="active"){"邀请已失效"}
@@ -38,11 +40,7 @@ class Membership(val node:MeshNode){
    node.members(JSONArray().put(id))
    return JSONObject().put("joined",true).put("op",node.store.get("mesh/members/$id"))
   }
-  val invite=read()
-  if(invite.optString("approved_device").isNotBlank()){
-   require(invite.optString("issued_by")==node.id&&b.optString("_sender")==id){"请通过接收申请的终端完成入网"}
-   return synchronized(enrollmentRedemption){consume()}
-  }
+  if(read().second=="issuer")return synchronized(enrollmentRedemption){consume()}
   return node.leases.withLease("join:$token"){consume()}
  }
 }

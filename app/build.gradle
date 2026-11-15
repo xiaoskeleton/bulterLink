@@ -20,7 +20,7 @@ android {
  if(project.hasProperty('bundleHome')) { sourceSets.main.assets.srcDirs += rootProject.file('home-bundle') }
  if(project.hasProperty('bundleSpeech')) { sourceSets.main.assets.srcDirs += layout.buildDirectory.dir('generated/speech-assets').get().asFile }
 }
-dependencies { implementation files('libs/sherpa-onnx-2.0.1.aar');implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1';implementation files('libs/jgit-mesh.jar','libs/javaewah-mesh.jar','libs/slf4j-api-mesh.jar','libs/slf4j-nop-mesh.jar') }
+dependencies { implementation files('libs/sherpa-onnx-2.0.1.aar');implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1';implementation 'org.mozilla:rhino:1.8.1';implementation files('libs/jgit-mesh.jar','libs/javaewah-mesh.jar','libs/slf4j-api-mesh.jar','libs/slf4j-nop-mesh.jar') }
 
 // Include only files in the verified manifest, so retired model folders cannot re-enter releases.
 if(project.hasProperty('bundleSpeech')) {

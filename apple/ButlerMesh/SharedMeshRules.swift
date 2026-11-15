@@ -1,0 +1,43 @@
+import Foundation
+import JavaScriptCore
+
+@MainActor
+final class SharedMeshRules {
+    private let context: JSContext
+    private let rules: JSValue
+
+    init(assets: URL) throws {
+        guard let context = JSContext() else { throw MeshError("无法初始化组网逻辑") }
+        let source = try String(contentsOf: assets.appendingPathComponent("core/mesh-rules.js"), encoding: .utf8)
+        context.evaluateScript(source)
+        guard context.exception == nil, let js = context.objectForKeyedSubscript("MeshRules"), js.isObject else {
+            throw MeshError("未加载共用组网规则")
+        }
+        self.context = context
+        rules = js
+    }
+
+    func request(id: String, members: Set<String>, page: Fields, cursor: Int) throws -> Fields {
+        guard let result = rules.invokeMethod("syncRequest", withArguments: [id, members.sorted(), page, cursor]),
+              let body = result.toDictionary() as? Fields else {
+            throw MeshError("无法生成同步请求")
+        }
+        return body
+    }
+
+    func vote(hold: Fields?, ballot: Fields, running: Bool) throws -> Fields {
+        guard let result = rules.invokeMethod("lease", withArguments: [hold as Any? ?? NSNull(), ballot, now(), running]),
+              let body = result.toDictionary() as? Fields else {
+            throw MeshError("无法处理租约")
+        }
+        return body
+    }
+
+    func invitation(_ invite: Fields, device: String, issuer: String) -> String? {
+        rules.invokeMethod("invitation", withArguments: [invite, device, device, issuer, now()])?.toString()
+    }
+
+    func majority(_ count: Int) -> Int {
+        Int(rules.invokeMethod("majority", withArguments: [count]).toInt32())
+    }
+}

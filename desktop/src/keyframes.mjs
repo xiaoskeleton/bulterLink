@@ -1,3 +1,4 @@
+import {desktopPython} from './desktop-platform.mjs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
@@ -31,7 +32,7 @@ export function createKeyframeSheet(project,frames){
  if(frames.length<2||frames.length>6||frames.some(f=>!Number.isFinite(f.offset_ms)))return Promise.resolve(null);
  const script=fileURLToPath(new URL('./keyframe-sheet.py',import.meta.url));
  return new Promise(resolve=>{
-  const child=spawn(path.join(project,'desktop/.venv/Scripts/python.exe'),[script],{
+  const child=spawn(desktopPython(project),[script],{
    windowsHide:true,stdio:['pipe','pipe','ignore']
   });
   const output=[];

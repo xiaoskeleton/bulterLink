@@ -136,6 +136,11 @@ class MeshNode(val app:android.content.Context):TextToSpeech.OnInitListener{
   return describeFrames(listOf(frame),prompt,sceneReference=taskVisual.parts(image.optString("camera"),at,frame.jpeg,members=false))
  }
  val videoScheduler=Executors.newScheduledThreadPool(2)
+ internal val meshKernel by lazy {
+  fun core(name:String)=app.assets.open("core/$name").bufferedReader().use { it.readText() }
+  MeshKernel(core("mesh-rules.js"),core("video-clip-gate.js"))
+ }
+ internal fun meshMajority(size:Int)=meshKernel.call("majority",JSONArray().put(size).toString()).toInt()
  val leases by lazy { LeaseCoordinator(this) }
  @Synchronized fun members(ids:JSONArray){val known=prefs.getStringSet("members",setOf(id))!!.toMutableSet();known.add(id);for(i in 0 until ids.length())if(!membership.removed(ids.getString(i)))known.add(ids.getString(i));prefs.edit().putStringSet("members",known).commit()}
  val microphone by lazy { MicrophoneLoop(this) }

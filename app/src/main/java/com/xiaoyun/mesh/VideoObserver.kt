@@ -8,7 +8,7 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
  private val exerciseGate=OngoingExerciseGate()
  private val personTrack=VideoPersonTrack()
  private val stillness=StillnessWatches{result->node.record("stillness_watch_closed",result.put("camera",feed.sourceId))}
- private val gate=VideoClipGate();private val baseline=SceneBaseline(node,feed.sourceId);private var cursor=0L;private var busy=false
+ private val gate=VideoClipGate(node.meshKernel);private val baseline=SceneBaseline(node,feed.sourceId);private var cursor=0L;private var busy=false
  private data class Job(val clip:VideoClipGate.Clip,val focuses:List<JSONObject>,val audio:JSONObject,val video:java.util.concurrent.Future<JSONObject>?)
  private val queue=java.util.ArrayDeque<Job>()
  

@@ -1,0 +1,8 @@
+# ButlerMesh project constraints
+
+ButlerMesh supports Windows, macOS, Android and iPhone. Treat all four as first-class terminals. Keep the mesh protocol and on-disk or synchronized data compatible with deployed versions.
+
+- Put portable business rules in `app/src/main/assets/core/`. Share protocol rules, authorization decisions, sync policy, routing, event processing and media decisions whenever they can operate on plain data. Keep dependencies on clocks, network, storage and native APIs in platform adapters. The shared assets directory is packaged by both mobile apps and read directly by the desktop runtime.
+- Keep one implementation of a rule once it has moved into the core. Use Node.js on Windows/macOS, the Android mesh adapter in the service, and JavaScriptCore on iPhone. Keep Android/iPhone foreground and background lifecycle, media I/O, permissions, UI bridges, secure storage, sockets and OS packaging in the appropriate adapter. Windows and macOS share the desktop services and select platform behavior only at the relevant I/O boundary.
+- For every change, review Windows, macOS, Android and iPhone entry points and compatibility. Update all affected adapters and shared UI together. Validate the affected platforms and report any platform that could not be built or exercised, including the blocker. Use fixtures for wire compatibility and regression checks when changing rules that affect multiple participants.
+- Commit each completed code change with a clear message and push it to the intended remote branch. Pull and preserve other work before pushing, and verify the remote ref contains the commit. Follow any more specific branch or review direction from the user.

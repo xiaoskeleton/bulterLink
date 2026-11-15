@@ -1,0 +1,205 @@
+import Foundation
+import Network
+
+@MainActor
+final class MeshNetwork: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
+    static let service = "_xiaoyun._tcp."
+    private var browser: NetServiceBrowser?
+    private var services: [String: NetService] = [:]
+    private var listener: NWListener?
+    private var clients: [ObjectIdentifier: HTTPPeer] = [:]
+    var onPeer: ((URL) -> Void)?
+    var onFailure: ((String) -> Void)?
+
+    func start(name: String, port: UInt16,
+               handler: @escaping (String, String?, Data) async -> (Int, Data)) throws {
+        guard listener == nil else { return }
+        guard let networkPort = NWEndpoint.Port(rawValue: port) else { throw MeshError("组网端口无效") }
+        let incoming = try NWListener(using: .tcp, on: networkPort)
+        incoming.service = NWListener.Service(name: name, type: Self.service, domain: "local.")
+        incoming.stateUpdateHandler = { [weak self] state in
+            if case .failed(let error) = state {
+                Task { @MainActor in self?.onFailure?(error.localizedDescription) }
+            }
+        }
+        incoming.newConnectionHandler = { [weak self] connection in
+            Task { @MainActor in
+                guard let self, self.listener != nil, self.clients.count < 16 else {
+                    connection.cancel()
+                    return
+                }
+                let key = ObjectIdentifier(connection)
+                let peer = HTTPPeer(connection: connection, handler: handler) { [weak self] in
+                    self?.clients.removeValue(forKey: key)
+                }
+                self.clients[key] = peer
+                peer.start()
+            }
+        }
+        listener = incoming
+        incoming.start(queue: .main)
+        let discovery = NetServiceBrowser()
+        discovery.delegate = self
+        browser = discovery
+        discovery.searchForServices(ofType: Self.service, inDomain: "local.")
+    }
+
+    func stop() {
+        browser?.stop()
+        browser = nil
+        services.values.forEach { $0.stop() }
+        services.removeAll()
+        listener?.cancel()
+        listener = nil
+        let active = Array(clients.values)
+        clients.removeAll()
+        active.forEach { $0.cancel() }
+    }
+
+    nonisolated func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
+        MainActor.assumeIsolated {
+            guard self.browser === browser, services[service.name] == nil else { return }
+            services[service.name] = service
+            service.delegate = self
+            service.resolve(withTimeout: 5)
+        }
+    }
+
+    nonisolated func netServiceBrowser(_ browser: NetServiceBrowser, didRemove service: NetService, moreComing: Bool) {
+        MainActor.assumeIsolated { services.removeValue(forKey: service.name)?.stop() }
+    }
+
+    nonisolated func netService(_ service: NetService, didNotResolve errorDict: [String: NSNumber]) {
+        MainActor.assumeIsolated { services.removeValue(forKey: service.name)?.stop() }
+    }
+
+    nonisolated func netServiceDidResolveAddress(_ service: NetService) {
+        MainActor.assumeIsolated {
+            guard services[service.name] === service, service.port > 0 else { return }
+            for bytes in service.addresses ?? [] {
+                let host: String? = bytes.withUnsafeBytes { raw in
+                    guard raw.count >= MemoryLayout<sockaddr_in>.size, let address = raw.baseAddress else { return nil }
+                    let socket = address.assumingMemoryBound(to: sockaddr.self)
+                    guard socket.pointee.sa_family == sa_family_t(AF_INET) else { return nil }
+                    var ip = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                    guard getnameinfo(socket, socklen_t(raw.count), &ip, socklen_t(ip.count),
+                                      nil, 0, NI_NUMERICHOST) == 0 else { return nil }
+                    return String(cString: ip)
+                }
+                guard let host, let url = Self.lanURL("http://\(host):\(service.port)") else { continue }
+                onPeer?(url)
+                return
+            }
+        }
+    }
+
+    static func lanURL(_ raw: String) -> URL? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let input = text.contains("://") ? text : "http://" + text
+        guard let parts = URLComponents(string: input), parts.scheme == "http",
+              let host = parts.host, let port = parts.port, (1...65535).contains(port),
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+              ["", "/"].contains(parts.path) else { return nil }
+        let pieces = host.split(separator: ".", omittingEmptySubsequences: false)
+        let ip = pieces.compactMap { UInt8($0) }
+        guard ip.count == 4, pieces.count == 4 else { return nil }
+        guard ip[0] == 10 || ip[0] == 127 || ip[0] == 192 && ip[1] == 168 ||
+                ip[0] == 172 && (16...31).contains(ip[1]) || ip[0] == 169 && ip[1] == 254 else { return nil }
+        var url = parts
+        url.path = ""
+        return url.url
+    }
+}
+
+@MainActor
+private final class HTTPPeer {
+    private let connection: NWConnection
+    private let handler: (String, String?, Data) async -> (Int, Data)
+    private let onClose: () -> Void
+    private var buffer = Data()
+    private var timer: Task<Void, Never>?
+    private var closed = false
+
+    init(connection: NWConnection, handler: @escaping (String, String?, Data) async -> (Int, Data),
+         onClose: @escaping () -> Void) {
+        self.connection = connection
+        self.handler = handler
+        self.onClose = onClose
+    }
+
+    func start() {
+        connection.start(queue: .main)
+        timer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            if !Task.isCancelled { self?.cancel() }
+        }
+        receive()
+    }
+
+    func cancel() {
+        guard !closed else { return }
+        closed = true
+        timer?.cancel()
+        connection.cancel()
+        onClose()
+    }
+
+    private func receive() {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] bytes, _, completed, error in
+            Task { @MainActor in
+                guard let self, !self.closed else { return }
+                if error != nil { self.cancel(); return }
+                if let bytes { self.buffer.append(bytes) }
+                if self.process() { return }
+                if completed { self.cancel() } else { self.receive() }
+            }
+        }
+    }
+
+    private func process() -> Bool {
+        guard let separator = buffer.range(of: Data([13, 10, 13, 10])) else {
+            if buffer.count <= 8192 { return false }
+            send(400, Data())
+            return true
+        }
+        guard separator.lowerBound <= 8192,
+              let header = String(data: buffer[..<separator.lowerBound], encoding: .utf8) else {
+            send(400, Data())
+            return true
+        }
+        let lines = header.components(separatedBy: "\r\n")
+        let request = lines.first?.split(separator: " ") ?? []
+        var headers: [String: String] = [:]
+        for line in lines.dropFirst() {
+            let pair = line.split(separator: ":", maxSplits: 1)
+            if pair.count == 2 { headers[pair[0].lowercased()] = pair[1].trimmingCharacters(in: .whitespaces) }
+        }
+        guard request.count == 3, request[0] == "POST", request[1].hasPrefix("/"),
+              headers["transfer-encoding"] == nil,
+              let length = Int(headers["content-length"] ?? ""), (0...4_000_000).contains(length) else {
+            send(400, Data())
+            return true
+        }
+        let end = separator.upperBound + length
+        guard buffer.count >= end else { return false }
+        timer?.cancel()
+        let body = Data(buffer[separator.upperBound..<end])
+        let path = String(request[1])
+        let authorization = headers["authorization"]
+        Task { [weak self] in
+            guard let self else { return }
+            let result = await handler(path, authorization, body)
+            send(result.0, result.1)
+        }
+        return true
+    }
+
+    private func send(_ status: Int, _ body: Data) {
+        guard !closed else { return }
+        let reason = status == 200 ? "OK" : status == 401 ? "Unauthorized" : "Bad Request"
+        let head = "HTTP/1.1 \(status) \(reason)\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+        connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { [weak self] _ in
+            Task { @MainActor in self?.cancel() }
+        })
+    }
+}

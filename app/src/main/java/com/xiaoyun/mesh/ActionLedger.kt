@@ -25,7 +25,7 @@ class ActionLedger(val node:MeshNode){
   fun inspect(result:JSONObject):JSONObject?{if(result.optBoolean("done"))return result.getJSONObject("result").put("deduplicated",true);if(result.optBoolean("granted"))count++;return null}
   inspect(vote(ballot))?.let{return it}
   for(peer in peers)try{val reply=node.http(peer.getString("url")+"/command",JSONObject().put("operation","action.vote").put("data",ballot),node.key());inspect(reply)?.let{return it};if(reply.optBoolean("granted"))accepted.add(peer)}catch(_:Exception){}
-  require(count>=members.size/2+1){"未取得操作ID的多数持久预留；不执行设备写入"}
+  require(count>=node.meshMajority(members.size)){"未取得操作ID的多数持久预留；不执行设备写入"}
   val result=work();ballot.put("finish",true).put("result",result);vote(ballot)
   for(peer in accepted)runCatching{node.http(peer.getString("url")+"/command",JSONObject().put("operation","action.vote").put("data",ballot),node.key())}
   return result
