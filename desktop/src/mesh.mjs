@@ -2,19 +2,63 @@ import meshRules from '../../app/src/main/assets/core/mesh-rules.js';
 import{SyncProgress}from'./sync-progress.mjs';
 import {normalizeVoice,similarVoice} from './voice-similarity.mjs';
 import os from 'node:os';
+import {isIPv4} from 'node:net';
+import {enrollmentLanAddress} from './lan-enrollment.mjs';
 import {randomUUID} from 'node:crypto';
 import {Discovery} from './discovery.mjs';
 import {digest} from './crypto.mjs';
 export class Mesh {
- constructor(node){this.node=node;this.peers=new Map(node.store.meta('peers',[]).map(p=>[p.url,{...p,trusted:false}]));this.members=new Set(node.store.meta('members',[node.id]));this.members.add(node.id);this.held=new Map();this.activeActions=new Map();this.leader=node.id;this.contender='';this.contenderSince=0;this.busy=new Set();this.joined=false;this.progress=new SyncProgress(node);this.voiceOffers=[];for(const column of ['normalized','input_device'])try{node.store.db.exec(`ALTER TABLE voice_claims ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`)}catch{}node.store.db.exec('CREATE INDEX IF NOT EXISTS voice_claims_recent ON voice_claims(started,seen)')}
+ constructor(node){this.node=node;this.peers=new Map(node.store.meta('peers',[]).map(p=>[p.url,{...p,trusted:false}]));this.members=new Set(node.store.meta('members',[node.id]));this.members.add(node.id);this.held=new Map();this.activeActions=new Map();this.leader=node.id;this.contender='';this.contenderSince=0;this.busy=new Set();this.returnProbeAfter=new Map();this.joined=false;this.progress=new SyncProgress(node);this.voiceOffers=[];for(const column of ['normalized','input_device'])try{node.store.db.exec(`ALTER TABLE voice_claims ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`)}catch{}node.store.db.exec('CREATE INDEX IF NOT EXISTS voice_claims_recent ON voice_claims(started,seen)')}
  capacity(){const priorities=this.node.store.value('config/mesh',{}).priorities||{};return{score:(priorities[this.node.id]||0)*1000000+Math.floor(os.totalmem()/100000000)+os.availableParallelism()*5+100,total_memory:os.totalmem(),available_memory:os.freemem(),cpu_cores:os.availableParallelism(),plugged:true}}
  live(){const unique=new Map();for(const p of [...this.peers.values()].filter(p=>p.id&&p.id!==this.node.id&&!this.node.membership?.removed(p.id)&&p.trusted&&Date.now()-p.seenAt<8000).sort((a,b)=>a.seenAt-b.seenAt))unique.set(p.id,p);return[...unique.values()]}
  rememberMembers(ids){for(const id of ids||[])if(typeof id==='string'&&/^[a-zA-Z0-9_-]{1,100}$/.test(id)){if(!this.node.membership?.removed(id))this.members.add(id)};this.node.store.setMeta('members',[...this.members])}
  addPeer(p){if(!/^http:\/\/(?:\d{1,3}\.){3}\d{1,3}:\d{1,5}$/.test(p.url))throw Error('节点地址无效');if(!this.peers.has(p.url))this.peers.set(p.url,{...p,sentCursor:0,receivedCursor:0,trusted:false});else Object.assign(this.peers.get(p.url),p);return this.peers.get(p.url)}
+ // An authenticated inbound sync can find us even when its mDNS advertisement cannot.
+ async learnReturnAddress(request,address){
+  const id=request.id;
+  if(!this.joined||!this.node.running||request._sender!==id||id===this.node.id||
+     !this.members.has(id)||this.node.membership?.removed(id)||this.live().some(p=>p.id===id))return;
+  const host=address?.replace(/^::ffff:/i,'');
+  if(!host||!isIPv4(host)||!enrollmentLanAddress(host))return;
+  const port=request.mesh_port;
+  if(port!==undefined&&(!Number.isInteger(port)||port<1||port>65535))return;
+  const now=Date.now();
+  if((this.returnProbeAfter.get(id)||0)>now)return;
+  this.returnProbeAfter.set(id,now+30000);
+  const crypto=this.node.crypto;
+  // Older desktop and mobile versions use these ports and do not announce one in sync.
+  for(const candidate of port===undefined?[18890,18880]:[port]){
+   const url='http://'+host+':'+candidate;
+   if(this.peers.get(url)?.id&&this.peers.get(url).id!==id)continue;
+   let result;
+   try{result=await crypto.call(url,'/state',{view:'终端'},1800)}catch{continue}
+   if(!this.joined||!this.node.running||this.node.crypto!==crypto||this.node.membership?.removed(id))return;
+   if(result.id!==id||result.running!==true)continue;
+   const peer=this.addPeer({url});
+   Object.assign(peer,{id,resources:result.resources,seenAt:Date.now(),trusted:true});
+   this.savePeers();
+   this.node.emit({type:'changed'});
+   return peer;
+  }
+ }
+ savePeers(){this.node.store.setMeta('peers',[...this.peers.values()].map(p=>({...p,trusted:false})))}
  start(){if(this.joined)return;this.joined=true;this.discovery=new Discovery(this.node.id,this.node.meshPort,p=>this.addPeer(p)).start();this.timer=setInterval(()=>this.tick(),1000);this.tick()}
  async tick(){this.node.membership?.apply();this.elect();this.node.cloudCredentials?.tick().catch(()=>{});for(const peer of this.peers.values())if(!this.busy.has(peer.url)){this.busy.add(peer.url);this.sync(peer).catch(e=>{peer.last_error=e.message;peer.syncing=false;this.node.emit({type:'sync',active:[...this.peers.values()].some(p=>p.syncing)});if(Date.now()-(peer.seenAt||0)>8000)peer.trusted=false}).finally(()=>this.busy.delete(peer.url))}}
- async sync(peer){if(await this.progress.sync(peer))return;for(let batch=0;batch<8;batch++){if(!this.node.running)return;const outgoing=this.node.store.page(peer.sentCursor||0,128);const r=await this.node.crypto.call(peer.url,'/sync',meshRules.syncRequest(this.node.id,[...this.members],outgoing,peer.receivedCursor||0),7000);if(!Array.isArray(r.ops)||!r.id||r.id===this.node.id)throw Error('同步身份无效');if(!this.node.running)return;this.node.store.merge(r.ops);this.rememberMembers([...(r.members||[]),r.id]);Object.assign(peer,{id:r.id,resources:r.resources,trusted:true,sentCursor:r.ack,receivedCursor:r.cursor,seenAt:Date.now(),last_error:'',syncing:!!outgoing.has_more||!!r.has_more});this.node.store.setMeta('peers',[...this.peers.values()].map(p=>({...p,trusted:false})));this.node.emit({type:'sync',active:[...this.peers.values()].some(p=>p.syncing)});if(!peer.syncing)break}}
- receiveSync(b){if(this.node.membership?.removed(b.id))return this.node.membership.denied(b.id);if(!b.id||!Array.isArray(b.members))throw Error('同步身份缺失');this.rememberMembers([...b.members,b.id]);if(b.phase)return this.progress.receive(b);this.node.store.merge(b.ops);return{...this.node.store.page(b.cursor||0,128),ack:b.sentCursor,resources:this.node.resources(),id:this.node.id,members:[...this.members]}}
+ async sync(peer){if(await this.progress.sync(peer))return;for(let batch=0;batch<8;batch++){if(!this.node.running)return;const outgoing=this.node.store.page(peer.sentCursor||0,128);const r=await this.node.crypto.call(peer.url,'/sync',{...meshRules.syncRequest(this.node.id,[...this.members],outgoing,peer.receivedCursor||0),mesh_port:this.node.meshPort},7000);if(!Array.isArray(r.ops)||!r.id||r.id===this.node.id)throw Error('同步身份无效');if(!this.node.running)return;this.node.store.merge(r.ops);this.rememberMembers([...(r.members||[]),r.id]);Object.assign(peer,{id:r.id,resources:r.resources,trusted:true,sentCursor:r.ack,receivedCursor:r.cursor,seenAt:Date.now(),last_error:'',syncing:!!outgoing.has_more||!!r.has_more});this.savePeers();this.node.emit({type:'sync',active:[...this.peers.values()].some(p=>p.syncing)});if(!peer.syncing)break}}
+ receiveSync(b,address){
+  if(this.node.membership?.removed(b.id))return this.node.membership.denied(b.id);
+  if(!b.id||!Array.isArray(b.members))throw Error('同步身份缺失');
+  const known=this.members.has(b.id);
+  this.rememberMembers([...b.members,b.id]);
+  let answer;
+  if(b.phase)answer=this.progress.receive(b);
+  else{
+   this.node.store.merge(b.ops);
+   answer={...this.node.store.page(b.cursor||0,128),ack:b.sentCursor,resources:this.node.resources(),id:this.node.id,members:[...this.members]};
+  }
+  if(known&&(!b.phase||b.phase==='hello'))this.learnReturnAddress(b,address).catch(()=>{});
+  return answer;
+ }
  elect(){
  const remembered=this.node.wikiWrites?.rememberedLeader();
  if(remembered){
@@ -65,5 +109,5 @@ export class Mesh {
   await new Promise(r=>setTimeout(r,ids.indexOf(this.node.id)*120));
   for(const voter of ids){if(voter===this.node.id){if(!this.voiceVote(b).granted)return false}else{const peer=peers.find(p=>p.id===voter);try{const r=await this.node.crypto.call(peer.url,'/lease',b,3000);if(!r.granted)return false}catch{}}}return true}
 
- stop(){this.joined=false;clearInterval(this.timer);this.discovery?.stop();this.node.store.setMeta('peers',[...this.peers.values()].map(p=>({...p,trusted:false})))}
+ stop(){this.joined=false;this.returnProbeAfter.clear();clearInterval(this.timer);this.discovery?.stop();this.savePeers()}
 }
