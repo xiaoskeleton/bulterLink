@@ -1,7 +1,7 @@
 import {screenMask} from './screen-mask.mjs';
 import {spawn} from 'node:child_process';import {randomUUID} from 'node:crypto';import fs from 'node:fs';import path from 'node:path';import {ffmpeg} from './video-tools.mjs';import {digest} from './crypto.mjs';import {Media} from './media.mjs';
 import {visualScore} from './visual-gate.mjs';
-const networkOutageMs=30000,networkStallMs=20000;
+const networkOutageMs=30000,networkStallMs=20000,recoveryStableMs=90000;
 function javaHash(text){let h=0;for(const c of text)h=(Math.imul(h,31)+c.charCodeAt(0))|0;return h&0x7fffffff}
 export class Inputs{
  constructor(node){this.n=node;this.feeds=new Map();this.next=0}
@@ -62,6 +62,10 @@ export class ExternalFeed{
  }
  networkPacket(now){
   const recovered=!this.networkOnline(now)||!!this.outageError;
+  if(this.outageReported){
+   if(this.recoverySince==null||now-(this.lastSeen??0)>=networkStallMs)this.recoverySince=now;
+   if(now-this.recoverySince>=recoveryStableMs)this.outageReported=false;
+  }
   this.lastSeen=now;
   this.retries=0;
   this.error='';
@@ -86,8 +90,12 @@ export class ExternalFeed{
  checkNetworkOutage(now){
   if(!this.outageError&&now-(this.lastSeen??this.createdAt)>=networkOutageMs){
    this.outageError=this.error||'采集流持续无数据';
-   this.n.record('input_error',{input_device:this.id,error:this.outageError,
-    downtime_ms:now-(this.lastSeen??this.createdAt),retry_in_ms:Math.max(0,this.next-now)});
+   this.recoverySince=null;
+   if(!this.outageReported){
+    this.outageReported=true;
+    this.n.record('input_error',{input_device:this.id,error:this.outageError,
+     downtime_ms:now-(this.lastSeen??this.createdAt),retry_in_ms:Math.max(0,this.next-now)});
+   }
    this.n.emit({type:'changed'});
   }
   if(this.proc&&!this.restarting&&!this.stallKilled&&now-Math.max(this.startTime,this.lastSeen??0)>=networkStallMs){

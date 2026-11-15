@@ -24,11 +24,26 @@ class HouseholdTools(val node:MeshNode){
  val limit=b.optInt("limit",30).coerceIn(1,100);val sorted=records.values.sortedWith(compareByDescending<JSONObject>{it.getString("at")}.thenByDescending{it.getString("source_key")});val selected=sorted.take(limit);val last=selected.lastOrNull();val cursor=if(last==null)""else android.util.Base64.encodeToString(JSONObject().put("at",last.getString("at")).put("key",last.getString("source_key")).toString().toByteArray(),android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING)
  return local.put("records",JSONArray(selected)).put("before",cursor).put("has_more",sorted.size>limit||(0 until sources.length()).any{sources.getJSONObject(it).optBoolean("has_more")}).put("sources",sources).put("scope","本机已同步事件与在线认证终端最新事件；离线终端以最后同步资料为准")
  }
+ private fun archiveEventExcerpt(op:JSONObject):JSONObject{
+  val compact=node.store.eventDb.compact(op)?:JSONObject()
+  val raw=op.optJSONObject("value")?:JSONObject()
+  val analysis=raw.optJSONObject("analysis")?:JSONObject()
+  val speaker=raw.optJSONObject("speaker")?:JSONObject()
+  fun clean(value:String,limit:Int)=value.replace(Regex("[\r\n\t]+")," ").take(limit)
+  fun pick(vararg values:String)=values.firstOrNull{it.isNotBlank()}.orEmpty()
+  return JSONObject().put("key",op.optString("key")).put("clock",op.optString("clock")).put("value",JSONObject()
+   .put("kind",clean(pick(compact.optString("kind"),raw.optString("kind")),60))
+   .put("at",clean(pick(compact.optString("at"),raw.optString("at"),raw.optString("timestamp")),40))
+   .put("input_device",clean(pick(compact.optString("input_device"),raw.optString("input_device"),raw.optString("camera")),100))
+   .put("room",clean(pick(compact.optString("room"),raw.optString("room")),80))
+   .put("person",clean(pick(compact.optString("person"),speaker.optString("name")),80))
+   .put("text",clean(pick(compact.optString("text"),raw.optString("text"),raw.optString("summary"),analysis.optString("summary"),analysis.optString("caption"),raw.optString("error")),450)))
+ }
  fun events(b:JSONObject):JSONObject{
  val prefix=b.optString("prefix","events/");require(prefix in listOf("events/","dialogue/","wiki/","people/"))
- val from=b.optString("from").let{if(it.isBlank())it else HouseholdTime.utc(it)};val to=b.optString("to").let{if(it.isBlank())it else HouseholdTime.utc(it)};val query=b.optString("query");val limit=b.optInt("limit",40).coerceIn(1,100);val out=JSONArray();var cursor=b.optLong("cursor");var bytes=0;var more=false
- node.store.db.rawQuery("SELECT seq,json FROM ops WHERE seq>? ORDER BY seq LIMIT 129",arrayOf(cursor.toString())).use{c->var scanned=0;while(c.moveToNext()){if(scanned++>=128){more=true;break};val op=JSONObject(c.getString(1));val key=op.getString("key");val v=op.opt("value");val stamp=if(v is JSONObject)v.optString("timestamp").ifBlank{v.optString("at")}else key.substringAfter('/').substringBefore('/');val raw=v.toString();if(key.startsWith(prefix)&&(from.isBlank()||stamp>=from)&&(to.isBlank()||stamp<=to)&&(query.isBlank()||raw.contains(query,true))){if(out.length()>=limit||bytes+raw.length>50000){more=true;break};out.put(op);bytes+=raw.length};cursor=c.getLong(0)}}
- return JSONObject().put("records",out).put("cursor",cursor).put("has_more",more)
+ val from=b.optString("from").let{if(it.isBlank())it else HouseholdTime.utc(it)};val to=b.optString("to").let{if(it.isBlank())it else HouseholdTime.utc(it)};val query=b.optString("query");val excerpt=b.optBoolean("_archive_evidence");val limit=b.optInt("limit",40).coerceIn(1,if(excerpt)6 else 100);val out=JSONArray();var cursor=b.optLong("cursor");var bytes=0;var more=false
+ node.store.db.rawQuery("SELECT seq,json FROM ops WHERE seq>? ORDER BY seq LIMIT 129",arrayOf(cursor.toString())).use{c->var scanned=0;while(c.moveToNext()){if(scanned++>=128){more=true;break};val op=JSONObject(c.getString(1));val key=op.getString("key");val v=op.opt("value");val stamp=if(v is JSONObject)v.optString("timestamp").ifBlank{v.optString("at")}else key.substringAfter('/').substringBefore('/');val raw=v.toString();if(key.startsWith(prefix)&&(from.isBlank()||stamp>=from)&&(to.isBlank()||stamp<=to)&&(query.isBlank()||raw.contains(query,true))){val row=if(excerpt)archiveEventExcerpt(op)else op;val size=if(excerpt)row.toString().length else raw.length;if(out.length()>=limit||bytes+size>50000){more=true;break};out.put(row);bytes+=size};cursor=c.getLong(0)}}
+ return JSONObject().put("records",out).put("cursor",cursor).put("has_more",more).apply{if(excerpt)put("view","evidence_excerpt")}
  }
  fun remember(b:JSONObject):JSONObject{
   val member=b.optString("memberId")

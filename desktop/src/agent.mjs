@@ -60,6 +60,7 @@ export class Agent {
   const outputBudget=Math.min(request.max_tokens,Math.floor(window-estimateModelTokens({...request,max_tokens:0},'archive')));
   if(outputBudget<512)throw Error('归档请求超过上下文窗口，原始事件保留待处理');
   request.max_tokens=outputBudget;
+  ctx.archiveReadTokens=Math.max(0,window-estimateModelTokens({...request,max_tokens:0},'archive')-8192);
  }
  pendingMedia=[];const at=Date.now(),r=await this.n.models.run('model',{_stage:ctx.mode==='wiki_merge'?'wiki_merge':ctx.mode==='archive'?'archive':'task',...(ctx.mode==='wiki_merge'?{_route_stage:'compression'}:{}),...(ctx.archiveEscalated?{_route_stage:'task'}:{}),
  _voice_audio:step===0?ctx.voiceAudio:undefined,_agentTools:objectReview?request.tools:tools,_agentTool:async(name,args,id)=>{
@@ -143,7 +144,15 @@ export class Agent {
   if(this.media.open(a.media_id).kind==='audio')ctx.speechUsed=true;
   return {presented:true,media_id:a.media_id};
  }
- case 'review_audio':return n.reviewAudio(a);case 'query_household_events':return this.n.domain.route('events.query',a);case 'read_events':return op('events.read');case 'read_node_config':return op('config.read');case 'configure_node':return op('configure',{...a,patch:true});case 'list_scheduled_tasks':return n.scheduled.list(a);case 'save_scheduled_task':return n.scheduled.save(a,{input:ctx.input,speaker:ctx.speaker});case 'cancel_scheduled_task':return n.scheduled.cancel(a);case 'finish_scheduled_task':return n.scheduled.finish(a);case 'scheduled_task_history':return op('schedule.history',a);case 'list_rules':return op('rules.list');case 'save_rule':return op('rules.save');case 'list_rooms':return op('rooms.list');case 'assign_room':return op('rooms.assign');case 'save_room':return op('rooms.save');case 'read_life_events':return op('records.life');case 'publish_life_event':return op('records.publish');case 'adjust_video_analysis':return op('attention',a);case 'stop_video_attention':return op('attention.stop',{id:a.attentionId});case 'acknowledge_incident':return op('incident.ack');
+ case 'review_audio':return n.reviewAudio(a);case 'query_household_events':return this.n.domain.route('events.query',a);case 'read_events':{
+  if(!ctx.archiveBatch)return op('events.read');
+  const remaining=ctx.archiveReadTokens??0;
+  const limit=Math.min(6,Math.max(1,Math.floor(Number(a.limit)||6)),Math.floor(remaining/1800));
+  if(limit<1)return {records:[],cursor:a.cursor||0,context_limited:true,instruction:'本批事件读取预算已用完，请依据已取得的证据提交；证据不足的物品不要合并。'};
+  const page=await op('events.read',{...a,limit,_archive_evidence:true});
+  ctx.archiveReadTokens=Math.max(0,remaining-estimateModelTokens(page,'archive'));
+  return page;
+ }case 'read_node_config':return op('config.read');case 'configure_node':return op('configure',{...a,patch:true});case 'list_scheduled_tasks':return n.scheduled.list(a);case 'save_scheduled_task':return n.scheduled.save(a,{input:ctx.input,speaker:ctx.speaker});case 'cancel_scheduled_task':return n.scheduled.cancel(a);case 'finish_scheduled_task':return n.scheduled.finish(a);case 'scheduled_task_history':return op('schedule.history',a);case 'list_rules':return op('rules.list');case 'save_rule':return op('rules.save');case 'list_rooms':return op('rooms.list');case 'assign_room':return op('rooms.assign');case 'save_room':return op('rooms.save');case 'read_life_events':return op('records.life');case 'publish_life_event':return op('records.publish');case 'adjust_video_analysis':return op('attention',a);case 'stop_video_attention':return op('attention.stop',{id:a.attentionId});case 'acknowledge_incident':return op('incident.ack');
  case 'correct_perception':{
   if(!a.quote?.trim()||!ctx.text.includes(a.quote)||!a.condition?.trim()||!a.correction?.trim())throw Error('须提供本轮住户原话、适用条件和纠错内容');
   return n.knowledge.confirm({title:'感知纠错',quote:a.quote,body:'适用条件：'+a.condition+'\n修正：'+a.correction,source:'perception'});
@@ -211,7 +220,7 @@ export class Agent {
   if(this.n.mesh.joined&&this.n.mesh.leader!==this.n.id)throw new WikiDeferred('','归档等待当前主设备');
   batches++;
   try{
-   const result=await this.run({mode:'archive',text:'核对同房间的物品目录，按需查证后提交确定的合并组。\n'+JSON.stringify(review),conversation_id:randomUUID(),_archiveBatch:{batch:review.key,sources:[],object_review:review}});
+   const result=await this.run({mode:'archive',text:'核对同房间的物品目录，先按物品或时间筛选相关证据。read_events 每页提供简要事件和来源键。证据不足的物品暂不合并。\n'+JSON.stringify(review),conversation_id:randomUUID(),_archiveBatch:{batch:review.key,sources:[],object_review:review}});
    if(!result.archive_completed)throw Error('物品目录核对缺少归档回执');
   }catch(error){
    if(error.wikiDeferred||this.n.store.value('runtime/archive-commit'))throw error;

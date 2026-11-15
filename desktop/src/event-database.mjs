@@ -3,6 +3,17 @@ import {EntityRelations,entitiesFor,objectEvent,objectEventPrefix,relationPrefix
 import{sceneChanges}from'./video-analysis.mjs';
 const clean=(v,n=800)=>String(v??'').replace(/[\r\n\t]+/g,' ').replace(/\|/g,'｜').slice(0,n);
 export const hasTranscriptText=value=>/[\p{L}\p{N}]/u.test(String(value??''));
+export function archiveEventExcerpt(op,resolve){
+ const compact=compactEvent(op,resolve), raw=op.value||{}, analysis=raw.analysis||{};
+ const text=compact?.text||raw.text||raw.summary||analysis.summary||analysis.caption||raw.error||'';
+ return {key:op.key,clock:op.clock,value:{
+  kind:clean(compact?.kind||raw.kind,60),
+  at:clean(compact?.at||raw.at||raw.timestamp,40),
+  input_device:clean(compact?.input_device||raw.input_device||raw.camera,100),
+  room:clean(compact?.room||raw.room,80),person:clean(compact?.person||raw.speaker?.name,80),
+  text:clean(text,450)
+ }};
+}
 const observationKinds=['scene','life_activity','life_journey'];
 function eventTime(kind,value){
  const end=Math.trunc(Number(kind==='transcript'?value.end_ms:value.ended_ms));

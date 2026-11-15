@@ -1,7 +1,46 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';
 import{HomeNode}from'../src/node.mjs';import{readWikiMany}from'../src/wiki-read-many.mjs';
+import {ExternalFeed} from '../src/inputs.mjs';
+import {estimateModelTokens} from '../src/model-limits.mjs';
 const make=()=>new HomeNode({project:path.resolve('.'),root:fs.mkdtempSync(path.resolve('desktop/data/tests/archive199-')),secret:'synthetic-archive-efficiency199-isolated-family'});
 const calls=(...items)=>({choices:[{message:{role:'assistant',tool_calls:items.map(([name,args],i)=>({id:'tool-'+i,type:'function',function:{name,arguments:JSON.stringify(args)}}))}}]});
+test('archive history reads preserve pagination and source keys without raw video payloads',async()=>{
+ const n=make();n.running=true;
+ try{
+  const prefix='events/fixture-large/';
+  for(let i=0;i<8;i++)n.store.put(prefix+i,{kind:'video_observation',at:'2026-11-15T10:00:00Z',camera:'fixture',
+   analysis:{summary:'玩具被放回柜子',changes:['玩具被放回柜子']},frames:[{jpeg:'a'.repeat(150000)}]});
+  const context={archiveBatch:{},archiveReadTokens:18000};
+  const page=await n.agent.tool(context,'read_events',{prefix,limit:100});
+  assert.equal(page.view,'evidence_excerpt');
+  assert.equal(page.records.length,6);
+  assert.equal(page.records[0].key,prefix+'0');
+  assert(page.records[0].value.text.includes('玩具'));
+  assert.equal(page.has_more,true);
+  assert(estimateModelTokens(page,'archive')<2000);
+  const next=await n.agent.tool(context,'read_events',{prefix,cursor:page.cursor,limit:100});
+  assert.deepEqual(next.records.map(event=>event.key),[prefix+'6',prefix+'7']);
+  assert.equal(next.has_more,false);
+  assert.equal((await n.agent.tool({archiveBatch:{},archiveReadTokens:100},'read_events',{prefix})).context_limited,true);
+  const original=await n.agent.tool({},'read_events',{prefix,limit:1});
+  assert.equal(original.records[0].value.frames[0].jpeg.length,150000);
+ }finally{n.running=false;n.store.close()}
+});
+test('short recoveries fold repeated input outages into one incident',()=>{
+ const records=[];
+ const feed=Object.assign(Object.create(ExternalFeed.prototype),{
+  id:'fixture-camera',createdAt:0,n:{record:(...row)=>records.push(row),emit(){}}
+ });
+ feed.networkPacket(1000);
+ feed.checkNetworkOutage(32000);
+ feed.networkPacket(35000);
+ feed.checkNetworkOutage(67000);
+ assert.equal(records.length,1);
+ assert(!feed.networkOnline(67000));
+ for(let at=70000;at<=160000;at+=5000)feed.networkPacket(at);
+ feed.checkNetworkOutage(192000);
+ assert.equal(records.length,2);
+});
 test('full archive request that exceeds context is withheld and the journal remains pending',async()=>{
  const n=make();n.running=true;
  try{
