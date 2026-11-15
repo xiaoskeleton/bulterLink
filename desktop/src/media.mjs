@@ -75,13 +75,19 @@ const playback=relevantPlayback(this.echo,start-tailMs,end,this.group.session,so
   }
   const key=JSON.stringify(region);
   if(key!==this.reviewMaskKey){this.reviewMaskKey=key;this.reviewMask=screenMask(64,36,region);gate.candidate=null}
-  const change=gate.score(frame,threshold,this.reviewMask);
+  // Network snapshots may arrive seconds apart. Confirm the change across real samples,
+  // but keep the submitted window capped at four seconds.
+  const previousFrame=this.ring.at(-2);
+  const gap=previousFrame?frame.time-previousFrame.time:0;
+  const sparseInput=!!this.n.inputs?.source(this.sourceId)&&gap>1500&&gap<=8000;
+  const change=gate.score(frame,threshold,this.reviewMask,sparseInput?{maxSampleGap:8000}:undefined);
   if(!change||this.analysisBusy||this.clipQueue.length||frame.time-(this.lastStableChangeReview||0)<12000)return null;
   const frames=this.ring.filter(row=>row.time>=frame.time-4000);
-  if(frames.length<2)return null;
+  if(frames.length<2&&!sparseInput)return null;
   this.clipGate.reset();
   this.lastStableChangeReview=frame.time;
-  return {frames,start:frames[0].time,end:frame.time,reason:'stable_change_since_review',reference_change:change,reference_at_ms:gate.reference.time,reference_jpeg:this.reviewedTailImage};
+  const start=frames.length<2?frame.time-4000:frames[0].time;
+  return {frames,start,end:frame.time,reason:'stable_change_since_review',reference_change:change,reference_at_ms:gate.reference.time,reference_jpeg:this.reviewedTailImage};
  }
  activitySettledClip(end){
   const quiet=this.baseline.quietSince;

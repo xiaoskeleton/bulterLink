@@ -203,3 +203,26 @@ test('tail comparison waits for a persistent stable change and cancels transient
  gate.remember({time:9000,luma:changed});
  assert.equal(score(12000,changed),0);
 });
+
+test('external snapshots can confirm persistent change across a slow sample gap',async()=>{
+ const {Media}=await import('../src/media.mjs');
+ const {ReviewedFrameGate}=await import('../src/video-gate.mjs');
+ const camera='sparse-camera',at=60000,original=Buffer.alloc(2304,100),changed=Buffer.from(original);
+ for(let y=8;y<20;y++)for(let x=44;x<52;x++)changed[y*64+x]=180;
+ const gate=new ReviewedFrameGate();
+ gate.remember({time:1000,luma:original});
+ const media={sourceId:camera,n:{inputs:{source:id=>id===camera?{}:null}},reviewedFrameGate:gate,
+  clipGate:{reset(){}},clipQueue:[],ring:[]};
+ const observe=(time,luma)=>{
+  const frame={time,luma,score:.06};
+  media.ring.push(frame);
+  return Media.prototype.reviewedFrameClip.call(media,frame,.02,null);
+ };
+ assert.equal(observe(at,changed),null);
+ assert.equal(observe(at+5000,original),null);
+ assert.equal(observe(at+10000,changed),null);
+ const clip=observe(at+15000,changed);
+ assert.equal(clip.reason,'stable_change_since_review');
+ assert.equal(clip.end-clip.start,4000);
+ assert.deepEqual(clip.frames.map(frame=>frame.time),[at+15000]);
+});
