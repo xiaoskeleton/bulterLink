@@ -1,6 +1,32 @@
 package com.xiaoyun.mesh
 import org.json.*
 class VideoGateChecks(val node:MeshNode){
+ private fun checkObservedPerson(){
+  val bitmap=android.graphics.Bitmap.createBitmap(320,240,android.graphics.Bitmap.Config.ARGB_8888)
+  bitmap.eraseColor(android.graphics.Color.rgb(135,142,153))
+  val output=java.io.ByteArrayOutputStream()
+  try{require(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG,85,output))}finally{bitmap.recycle()}
+  val at=System.currentTimeMillis()
+  val frame=ContinuousCamera.Frame(at,output.toByteArray())
+  val track=VideoPersonTrack()
+  val side=JSONObject().put("kind","person").put("name","模拟侧脸").put("member_identity","new").put("head_view","rear_oblique")
+   .put("visible",true).put("confidence",.58).put("frame_offset_ms",0).put("bbox_2d",JSONArray(listOf(130,170,310,430)))
+   .put("person_bbox_2d",JSONArray(listOf(100,150,440,900)))
+  val back=JSONObject(side.toString()).put("head_view","rear")
+  val cropped=JSONObject(side.toString()).put("bbox_2d",JSONArray(listOf(0,170,310,430)))
+  node.observedMembers.observe(JSONObject().put("sightings",JSONArray(listOf(back,cropped,side))),listOf(frame),node.id,at,track,1)
+  require(!back.has("member_id")&&!cropped.has("member_id"))
+  val id=side.optString("member_id")
+  require(id.startsWith("observed-")&&node.store.get("people/$id/appearance")!=null)
+  val next=frame.copy(time=at+4000)
+  val prior=track.candidates(next.time,1){true}
+  require(prior.single().memberId==id&&!prior.single().faceAnchored)
+  val turned=JSONObject().put("kind","person").put("name",side.getString("name")).put("member_id",id)
+   .put("person_track","continued").put("visible",true).put("confidence",.95).put("frame_offset_ms",0)
+   .put("person_bbox_2d",JSONArray(listOf(105,155,445,901)))
+  node.observedMembers.verifyPeople(JSONObject().put("sightings",JSONArray(listOf(turned))),listOf(next),next.time,null,track,1,prior)
+  require(turned.optString("member_id")==id&&turned.optString("identity_basis")=="continuous_visual_track")
+ }
  private fun checkExposureAndContext(){
   val width=448
   val dim=ByteArray(width*width){(42+(it*7)%43).toByte()}
@@ -81,8 +107,8 @@ class VideoGateChecks(val node:MeshNode){
    }
   }
  }
- fun run():JSONObject{checkExposureAndContext();checkOngoingExercise();require(android.os.Build.HARDWARE in listOf("ranchu","goldfish"));checkEventLifecycle();val g=VideoClipGate();val cfg=JSONObject();for(t in 1000L..61000L step 333)require(g.push(ContinuousCamera.Frame(t,byteArrayOf(),0.0),cfg)==null);require(g.push(ContinuousCamera.Frame(62000,byteArrayOf(),.1),cfg)==null);require(g.push(ContinuousCamera.Frame(62333,byteArrayOf(),.1),cfg)==null);require(g.push(ContinuousCamera.Frame(62666,byteArrayOf(),0.0),cfg)==null);require(g.push(ContinuousCamera.Frame(63000,byteArrayOf(),0.0),cfg)==null);val c=g.push(ContinuousCamera.Frame(63333,byteArrayOf(),0.0),cfg)!!;require(c.start==62000L&&c.end==63333L);val moving=VideoClipGate();var clips=0;for(t in 1000L..15000L step 333)moving.push(ContinuousCamera.Frame(t,byteArrayOf(),.5),cfg)?.let{require(it.end-it.start<=4000);require(it.frames.all{f->f.time in it.start..it.end});clips++};require(clips>=3)
- val a=VideoAnalysis.parse("""{"changes":[{"subject":"猫","change":"上桌","location":"桌面","risk":"不应进入归档"}],"risks":[{"evidence":"不应进入归档"}],"deep_analysis":{"needed":true},"caption":"不应进入归档"}""");val text=VideoAnalysis.changes(a);require(text.contains("上桌")&&!text.contains("不应进入归档"));require(VideoAnalysis.changes(JSONObject().put("changes",JSONArray())).isBlank());return JSONObject().put("passed",true).put("static_skipped",true).put("first_changed_frame",true).put("four_second_cap",true).put("cross_camera_event_lifecycle",true).put("risk_excluded_from_archive",true).put("clips",clips).put("pixel_gate",VisualGate.checks()).put("keyframe_sheet",checkKeyframes()).put("paid_calls",0)
+ fun run():JSONObject{checkExposureAndContext();checkOngoingExercise();require(android.os.Build.HARDWARE in listOf("ranchu","goldfish"));checkEventLifecycle();checkObservedPerson();val g=VideoClipGate();val cfg=JSONObject();for(t in 1000L..61000L step 333)require(g.push(ContinuousCamera.Frame(t,byteArrayOf(),0.0),cfg)==null);require(g.push(ContinuousCamera.Frame(62000,byteArrayOf(),.1),cfg)==null);require(g.push(ContinuousCamera.Frame(62333,byteArrayOf(),.1),cfg)==null);require(g.push(ContinuousCamera.Frame(62666,byteArrayOf(),0.0),cfg)==null);require(g.push(ContinuousCamera.Frame(63000,byteArrayOf(),0.0),cfg)==null);val c=g.push(ContinuousCamera.Frame(63333,byteArrayOf(),0.0),cfg)!!;require(c.start==62000L&&c.end==63333L);val moving=VideoClipGate();var clips=0;for(t in 1000L..15000L step 333)moving.push(ContinuousCamera.Frame(t,byteArrayOf(),.5),cfg)?.let{require(it.end-it.start<=4000);require(it.frames.all{f->f.time in it.start..it.end});clips++};require(clips>=3)
+ val a=VideoAnalysis.parse("""{"changes":[{"subject":"猫","change":"上桌","location":"桌面","risk":"不应进入归档"}],"risks":[{"evidence":"不应进入归档"}],"deep_analysis":{"needed":true},"caption":"不应进入归档"}""");val text=VideoAnalysis.changes(a);require(text.contains("上桌")&&!text.contains("不应进入归档"));require(VideoAnalysis.changes(JSONObject().put("changes",JSONArray())).isBlank());return JSONObject().put("passed",true).put("static_skipped",true).put("first_changed_frame",true).put("stranger_tracking_from_complete_head",true).put("four_second_cap",true).put("cross_camera_event_lifecycle",true).put("risk_excluded_from_archive",true).put("clips",clips).put("pixel_gate",VisualGate.checks()).put("keyframe_sheet",checkKeyframes()).put("paid_calls",0)
  }
  private fun checkKeyframes():String{
   val scores=listOf(0.0,.04,.05,.03,.92,.03,.05,0.0,0.0,0.0,0.0)

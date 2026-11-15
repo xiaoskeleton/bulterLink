@@ -49,6 +49,13 @@ internal class ObservedMembers(private val node: MeshNode) {
   }finally{image.recycle()}
  }
 
+ private fun observedHeadBox(row:JSONObject):DoubleArray?{
+  if(row.optString("head_view") !in setOf("front","three_quarter","side","rear_oblique"))return null
+  val bounds=row.optJSONArray("bbox_2d")?:return null
+  if((0 until bounds.length()).any{bounds.optDouble(it).let{coordinate->coordinate==0.0||coordinate==999.0}})return null
+  return node.timeline.sceneKnowledge.box(bounds)
+ }
+
  private var nextNumberCheck=0L
 
  fun tick(){
@@ -94,20 +101,24 @@ internal class ObservedMembers(private val node: MeshNode) {
 
  fun verifyPeople(analysis:JSONObject,frames:List<ContinuousCamera.Frame>,start:Long,references:JSONArray?,tracking:VideoPersonTrack?=null,pose:Long=0,prior:List<VideoPersonTrack.Anchor> = emptyList(),reidentified:Set<String> = emptySet()){
   val confirmed=HashSet<String>()
+  val observedHeads=HashSet<String>()
   val sightings=analysis.optJSONArray("sightings")?:JSONArray()
   for(i in 0 until sightings.length()){
    val row=sightings.optJSONObject(i)?:continue
    val id=row.optString("member_id")
    if(row.optString("kind")!="person"||id.isBlank()||!row.optBoolean("visible",true)||row.optDouble("confidence") !in .9..1.0)continue
-   val box=node.timeline.sceneKnowledge.box(row.optJSONArray("bbox_2d"))?:continue
+   val observedHead=if(value(profileKey(id))?.optString("status")=="observed")observedHeadBox(row) else null
+   val box=observedHead?:node.timeline.sceneKnowledge.box(row.optJSONArray("bbox_2d"))?:continue
    val offset=row.optLong("frame_offset_ms",-1)
    if(offset<0)continue
    val frame=frames.minByOrNull{abs(it.time-start-offset)}?:continue
    if(abs(frame.time-start-offset)>400)continue
    val crop=node.timeline.sceneKnowledge.crop(frame.jpeg,box)?:continue
-   if(facePortrait(crop)!=null)confirmed.add(id)
+   if(observedHead!=null)observedHeads.add(id)
+   else if(facePortrait(crop)!=null)confirmed.add(id)
   }
-  tracking?.update(analysis,frames,start,pose,prior,confirmed,reidentified)?.let(confirmed::addAll)
+  tracking?.update(analysis,frames,start,pose,prior,confirmed,reidentified,observedHeads)?.let(confirmed::addAll)
+  confirmed.addAll(observedHeads)
   val roster=List(references?.length()?:0){references!!.optString(it)}
   for(id in (roster+prior.map{it.memberId}+reidentified).distinct()){
    val profile=value(profileKey(id))?:continue
@@ -134,7 +145,7 @@ internal class ObservedMembers(private val node: MeshNode) {
   }
  }
 
- @Synchronized fun observe(analysis: JSONObject, frames: List<ContinuousCamera.Frame>, camera: String, start: Long) {
+ @Synchronized fun observe(analysis: JSONObject, frames: List<ContinuousCamera.Frame>, camera: String, start: Long, tracking:VideoPersonTrack?=null,pose:Long=0) {
   val sightings = analysis.optJSONArray("sightings") ?: return
   val rows = (0 until sightings.length()).mapNotNull { sightings.optJSONObject(it) }
   for (row in rows) {
@@ -148,15 +159,16 @@ internal class ObservedMembers(private val node: MeshNode) {
    it.optString("kind") in setOf("person", "pet") && it.optString("member_identity") == "new" && it.optString("member_id").isBlank()
   }
   for (row in additions.take(4)) {
-   if (!row.optBoolean("visible", true) || row.optDouble("confidence") !in .9..1.0) continue
-   val crop = node.timeline.sceneKnowledge.box(row.optJSONArray("bbox_2d")) ?: continue
+   val person=row.optString("kind")=="person"
+   val minimumConfidence=if(person)0.0 else .9
+   if (!row.optBoolean("visible", true) || row.optDouble("confidence") !in minimumConfidence..1.0) continue
+   val crop = (if(person)observedHeadBox(row) else node.timeline.sceneKnowledge.box(row.optJSONArray("bbox_2d"))) ?: continue
    val offset = row.optLong("frame_offset_ms", -1)
    if (offset < 0) continue
    val target = start + offset
    val frame = frames.minByOrNull { abs(it.time - target) } ?: continue
    if (abs(frame.time - target) > 400) continue
-   val candidate = node.timeline.sceneKnowledge.crop(frame.jpeg, crop) ?: continue
-   val jpeg = if(row.optString("kind")=="person") facePortrait(candidate) ?: continue else candidate
+   val jpeg = node.timeline.sceneKnowledge.crop(frame.jpeg, crop) ?: continue
    val fingerprint = hash(jpeg)
    val id = "observed-" + fingerprint.take(24)
    val kind = row.getString("kind")
@@ -184,6 +196,7 @@ internal class ObservedMembers(private val node: MeshNode) {
     put("people/$id/appearance", meta)
    }
    row.put("name", profile.getString("name")).put("member_id", profile.getString("id"))
+   if(person&&analysis.optString("occupancy")!="empty")tracking?.seedObserved(row,frame,pose)
   }
  }
 

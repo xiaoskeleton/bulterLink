@@ -23,7 +23,11 @@ export class VideoPersonTrack {
   }
   return [...this.tracks.values()].slice(0,8);
  }
- update(analysis,frames,start,pose,prior,faces,reidentified){
+ seedObserved(row,frame,pose){
+  const body=personBounds(row.person_bbox_2d);
+  if(body)this.tracks.set(row.member_id,{member_id:row.member_id,at:frame.time_ms,bbox_2d:body,pose,face_anchored:false,jpeg:frame.jpeg});
+ }
+ update(analysis,frames,start,pose,prior,faces,reidentified,observedHeads=new Set()){
   const rows=(analysis.sightings||[]).filter(row=>row?.kind==='person');
   const broken=analysis.occupancy==='empty'||POSE_BREAKS.has(analysis.scene_comparison?.type)||analysis.lens_obstruction?.coverage>=.5;
   if(broken)this.clear();
@@ -40,13 +44,13 @@ export class VideoPersonTrack {
    const frame=frames.reduce((best,f)=>!best||Math.abs(f.time_ms-at)<Math.abs(best.time_ms-at)?f:best,null);
    if(!frame||!Number.isFinite(at)||row.frame_offset_ms<0||Math.abs(frame.time_ms-at)>400)continue;
    const old=prior.find(entry=>entry.member_id===id);
-   const matched=faces.has(id)||reidentified.has(id)||(!broken&&old&&this.tracks.has(id)&&frame.time_ms>=old.at&&
+   const matched=faces.has(id)||observedHeads.has(id)||reidentified.has(id)||(!broken&&old&&this.tracks.has(id)&&frame.time_ms>=old.at&&
     row.person_track==='continued'&&nearby(old.bbox_2d,body)&&
     !detections.some(other=>other.row!==row&&(other.row.member_id===id||overlap(body,other.body)>.28||nearby(old.bbox_2d,other.body)))&&
     !prior.some(other=>other.member_id!==id&&nearby(other.bbox_2d,body)));
    if(!matched){this.tracks.delete(id);continue}
    row.face_anchored=faces.has(id)||(!reidentified.has(id)&&old?.face_anchored===true);
-   row.identity_basis=faces.has(id)?'face':reidentified.has(id)?'appearance_review':'continuous_visual_track';
+   row.identity_basis=faces.has(id)?'face':observedHeads.has(id)?'observed_head':reidentified.has(id)?'appearance_review':'continuous_visual_track';
    confirmed.add(id);
    if(analysis.occupancy!=='empty')this.tracks.set(id,{member_id:id,at:frame.time_ms,bbox_2d:body,pose,face_anchored:row.face_anchored,jpeg:frame.jpeg});
   }

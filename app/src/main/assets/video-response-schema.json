@@ -464,6 +464,10 @@
         "member_id": {
           "type": "string"
         },
+        "head_view": {
+          "description": "现场真人仅在完整头部可见时填写；bbox_2d 框头顶到下巴。背影、出画、明显遮挡或朝向不明时省略。",
+          "enum": ["front", "three_quarter", "side", "rear_oblique"]
+        },
         "member_identity": {
           "enum": [
             "new"

@@ -57,7 +57,7 @@ internal class HouseholdTimeline(private val node:MeshNode){
   val sightings=items(a.optJSONArray("sightings"),24)+items(a.optJSONArray("visible_objects"),16).map{JSONObject(it.toString()).put("kind","object").put("confidence",.7)}
   for(x in sightings){
    val name=x.optString("name").trim().take(80);val normalized=normalized(name);val kind=x.optString("kind");val confidence=x.optDouble("confidence")
-   if(normalized.isBlank()||kind !in setOf("person","pet","object")||confidence !in .65..1.0||!x.optBoolean("visible",true))continue
+   if(normalized.isBlank()||kind !in setOf("person","pet","object")||confidence !in 0.0..1.0||!x.optBoolean("visible",true))continue
    val color=x.optString("color").trim().take(24).takeIf{kind=="object"}.orEmpty()
    val feature=x.optString("feature").trim().take(100).takeIf{kind=="object"}.orEmpty()
    var ownerName=x.optString("owner_name").trim().take(60).takeIf{kind=="object"}.orEmpty()
@@ -83,15 +83,18 @@ internal class HouseholdTimeline(private val node:MeshNode){
    if(!seen.add(key))continue
    val identity=x.optString("member_id").take(80)
    val profile=if(identity.matches(Regex("[A-Za-z0-9_-]{1,80}")))value("people/$identity/profile") else null
-   val member=if(profile?.optString("name")==name&&profile.optString("kind")==kind&&(referenced==null||identity in referenced||x.optString("member_identity")=="new"&&identity.startsWith("observed-")))identity else ""
-   if(!indexable(name,kind,member))continue
+   val observedTrack=profile?.optString("status")=="observed"&&identity.startsWith("observed-")&&(
+    x.optString("member_identity")=="new"||x.optString("identity_basis")=="continuous_visual_track")
+   val member=if(profile?.optString("name")==name&&profile.optString("kind")==kind&&(referenced==null||identity in referenced||observedTrack))identity else ""
+   val newStranger=member.isNotBlank()&&kind=="person"&&profile?.optString("status")=="observed"&&x.optString("member_identity")=="new"
+   if((!newStranger&&confidence<.65)||!indexable(name,kind,member))continue
    val sighting=JSONObject().put("name",name).put("kind",kind).put("confidence",confidence).put("member_id",member)
     .put("position",x.optString("position").ifBlank{x.optString("location")}.take(180)).put("frame_position",x.optString("frame_position").take(100)).put("camera",camera).put("room",room).put("room_id",roomId)
     .put("observed_ms",now).put("at",Instant.ofEpochMilli(now).toString()).put("evidence",evidence)
    if(color.isNotBlank())sighting.put("color",color)
    if(feature.isNotBlank())sighting.put("feature",feature)
    if(ownerId.isNotBlank())sighting.put("owner_id",ownerId).put("owner_name",ownerName).put("owner_evidence",ownerEvidence).put("owner_seen_ms",ownerSeen)
-   if(member.isNotBlank()&&confidence>=.9&&roomId.isNotBlank()){
+   if(member.isNotBlank()&&(confidence>=.9||newStranger)&&roomId.isNotBlank()){
     val previous=memberLocation(member);val gap=now-(previous?.optLong("observed_ms")?:0)
     put("life/member-location/$member/$camera",sighting)
     if(gap>0){

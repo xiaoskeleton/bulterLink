@@ -48,7 +48,7 @@ export class HouseholdTimeline{
   const seen=new Set();
   for(const x of observations){
    const name=clean(x?.name,80),kind=x?.kind,confidence=Number(x?.confidence);
-   if(!name||!normalize(name)||!['person','pet','object'].includes(kind)||!Number.isFinite(confidence)||confidence<.65||confidence>1||x.visible===false)continue;
+   if(!name||!normalize(name)||!['person','pet','object'].includes(kind)||!Number.isFinite(confidence)||confidence<0||confidence>1||x.visible===false)continue;
    const color=kind==='object'?clean(x.color,24):'',feature=kind==='object'?clean(x.feature,100):'';
    let namedOwner=kind==='object'?clean(x.owner_name,60):'',ownerEvidence=clean(x.owner_evidence,160),ownerSeen=now;
    const owners=namedOwner&&ownerEvidence.includes(namedOwner)?Object.entries(this.n.store.prefix('people/%/profile',200)).filter(([,p])=>p.kind==='person'&&p.name===namedOwner):[];
@@ -64,10 +64,13 @@ export class HouseholdTimeline{
    const key='life/seen/'+keyOf(name)+'/'+camera+suffix;
    if(seen.has(key))continue;seen.add(key);
    const identity=clean(x.member_id,80),profile=/^[A-Za-z0-9_-]{1,80}$/.test(identity)?this.n.store.value('people/'+identity+'/profile'):null;
-   const member=profile?.name===name&&profile.kind===kind&&(!referenced||referenced.has(identity)||x.member_identity==='new'&&identity.startsWith('observed-'))?identity:'';
-   if(!indexableSighting(name,kind,member))continue;
+   const observedTrack=profile?.status==='observed'&&identity.startsWith('observed-')&&(
+    x.member_identity==='new'||x.identity_basis==='continuous_visual_track');
+   const member=profile?.name===name&&profile.kind===kind&&(!referenced||referenced.has(identity)||observedTrack)?identity:'';
+   const newStranger=member&&kind==='person'&&profile?.status==='observed'&&x.member_identity==='new';
+   if((!newStranger&&confidence<.65)||!indexableSighting(name,kind,member))continue;
    const sighting={name,kind,confidence,member_id:member,...(color?{color}:{}),...(feature?{feature}:{}),...(ownerId?{owner_id:ownerId,owner_name:namedOwner,owner_evidence:ownerEvidence,owner_seen_ms:ownerSeen}:{}),position:clean(x.position||x.location,180),frame_position:clean(x.frame_position,100),camera,room:where,room_id:roomId,observed_ms:now,at:new Date(now).toISOString(),evidence};
-   if(member&&confidence>=.9&&roomId){
+   if(member&&(confidence>=.9||newStranger)&&roomId){
     const previous=this.memberLocation(member),gap=now-(previous?.observed_ms||0);
     this.n.store.put('life/member-location/'+member+'/'+camera,sighting);
     if(gap>0){

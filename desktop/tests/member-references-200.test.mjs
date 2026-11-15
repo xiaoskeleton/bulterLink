@@ -15,3 +15,40 @@ test('clip-local IDs only resolve against actually attached reference sheets',as
 });
 test('video description attaches cached multi-angle member sheets and metadata without putting images into logs',async()=>{const n=make();n.running=true;let fetches=0,sheets=0;try{n.store.put('people/person/profile',{id:'person',name:'测试成员'});for(let i=0;i<6;i++)n.store.put('people/person/media/p'+i,{id:'p'+i,type:'image/jpeg',asset_owner_id:n.id});n.store.put('people/person/appearance',{media_id:'p3'});n.domain.assetRead=async()=>{fetches++;return{data:photo}};n.models.memberReferences.sheet=async photos=>{sheets++;assert.equal(photos.length,5);return{data:'synthetic-sheet',photo_count:5}};n.models.run=async(_,b)=>{const r=visionRequest(b.request,b._media,{model:'test-video',inputs:['video','image']});const content=r.messages[0].content;assert.equal(content.filter(c=>c.type==='video_url').length,1);assert.equal(content.filter(c=>c.type==='image_url').length,1);assert(content.some(c=>c.text?.includes('名称=测试成员')));return{choices:[{message:{content:'{"changes":[]}'}}]}};for(let i=0;i<2;i++)await n.models.describe([{jpeg:'frame'}],'模拟片段',{video:{data:'video'},onMedia:media=>assert.deepEqual(media.member_reference_ids,['person'])});assert.equal(fetches,5);assert.equal(sheets,1);const audit=Object.values(n.store.prefix('events/')).find(v=>v.kind==='vision_references');assert.equal(audit.members[0].photo_count,5);assert.equal(audit.members[0].photo_ids[0],'p3');assert(!JSON.stringify(audit).includes('synthetic-sheet'));n.store.put('people/person/media/p1',null,{deleted:true});await n.models.describe([{jpeg:'frame'}],'模拟片段',{video:{data:'video'}});assert.equal(sheets,2);}finally{n.running=false;n.store.close()}});
 test('inline primary survives an offline photo owner; unavailable members never silently vanish from audit',async()=>{const n=make();try{n.store.put('people/person/profile',{id:'person',name:'测试成员'});n.store.put('people/person/media/p',{id:'p',type:'image/jpeg',asset_owner_id:'offline'});n.store.put('people/person/appearance',{media_id:'p',data:photo});n.models.memberReferences.sheet=async()=>({data:'sheet',photo_count:1});const r=await n.models.memberReferences.build();assert.equal(r.members.length,1);assert.equal(r.members[0].photo_count,1);n.store.put('people/person/appearance',{media_id:'p'});const unavailable=await n.models.memberReferences.build();assert.equal(unavailable.members.length,0);assert.equal(unavailable.unavailable.length,1);}finally{n.store.close()}});
+
+test('complete side profiles register a stranger and can continue across a turn away',async()=>{
+ const {observeNewMembers,verifyVideoPeople}=await import('../src/observed-members.mjs');
+ const {VideoPersonTrack}=await import('../src/video-person-track.mjs');
+ const n=make(),track=new VideoPersonTrack(),camera=n.id,pose=3;
+ const jpeg=Buffer.concat([Buffer.from('P6\n320 240\n255\n'),Buffer.alloc(320*240*3,128)]).toString('base64');
+ const frame={jpeg,time_ms:Date.now()};
+ const side={kind:'person',name:'侧脸人员',member_identity:'new',head_view:'side',confidence:.58,visible:true,
+  bbox_2d:[130,170,310,430],person_bbox_2d:[100,150,440,900],frame_offset_ms:0};
+ const back={...side,head_view:'rear',confidence:.97};
+ const cutOff={...side,bbox_2d:[0,170,310,430]};
+ const unknown={...side,head_view:undefined};
+ const pet={...side,kind:'pet',name:'小狗',confidence:.89};
+ try{
+  const a={sightings:[back,cutOff,unknown,side]};
+  await observeNewMembers(n,a,[frame],camera,frame.time_ms,{track,pose});
+  await observeNewMembers(n,{sightings:[pet]},[frame],camera,frame.time_ms);
+  for(const row of [back,cutOff,unknown,pet])assert.equal(row.member_id,undefined);
+  assert.match(side.member_id,/^observed-/);
+  assert.equal(n.store.value('people/'+side.member_id+'/profile').status,'observed');
+  const portrait=n.store.value('people/'+side.member_id+'/appearance');
+  assert(portrait?.file&&fs.existsSync(path.join(n.root,'members',side.member_id,'images',portrait.file)));
+  const next={jpeg,time_ms:frame.time_ms+4000};
+  const prior=track.candidates(next.time_ms,pose,()=>true);
+  assert.equal(prior[0].face_anchored,false);
+  const turned={kind:'person',name:side.name,member_id:side.member_id,person_track:'continued',confidence:.95,
+   visible:true,person_bbox_2d:[105,155,445,901],frame_offset_ms:0};
+  await verifyVideoPeople(n,{sightings:[turned]},[next],next.time_ms,[],{track,pose,prior});
+  assert.equal(turned.member_id,side.member_id);
+  assert.equal(turned.identity_basis,'continuous_visual_track');
+  assert.equal(turned.face_anchored,false);
+  const later={...side,member_id:side.member_id,confidence:.95};
+  delete later.member_identity;
+  await verifyVideoPeople(n,{sightings:[later]},[next],next.time_ms,[side.member_id],{track,pose,prior:[]});
+  assert.equal(later.identity_basis,'observed_head');
+ }finally{n.store.close()}
+});

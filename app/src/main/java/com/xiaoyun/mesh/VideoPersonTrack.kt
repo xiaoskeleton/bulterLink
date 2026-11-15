@@ -15,21 +15,27 @@ internal class VideoPersonTrack {
   tracks.entries.removeAll{(id,a)->start-a.at>90000||pose!=a.pose||!eligible(id)}
   return tracks.values.take(8)
  }
- @Synchronized fun update(analysis:JSONObject,frames:List<ContinuousCamera.Frame>,start:Long,pose:Long,prior:List<Anchor>,faces:Set<String>,reidentified:Set<String>):Set<String>{
+ private fun personBox(row:JSONObject):List<Int>?{
+  val value=row.optJSONArray("person_bbox_2d")?:return null
+  if(value.length()!=4)return null
+  val numbers=(0..3).map{value.optDouble(it)}
+  if(numbers.any{it !in 0.0..999.0||it%1!=0.0})return null
+  val body=numbers.map{it.toInt()}
+  return body.takeIf{it[2]-it[0]>=25&&it[3]-it[1]>=25}
+ }
+ @Synchronized fun seedObserved(row:JSONObject,frame:ContinuousCamera.Frame,pose:Long){
+  val body=personBox(row)?:return
+  val id=row.getString("member_id")
+  tracks[id]=Anchor(id,frame.time,body,pose,false,frame.jpeg)
+ }
+ @Synchronized fun update(analysis:JSONObject,frames:List<ContinuousCamera.Frame>,start:Long,pose:Long,prior:List<Anchor>,faces:Set<String>,reidentified:Set<String>,observedHeads:Set<String> = emptySet()):Set<String>{
   val sightings=analysis.optJSONArray("sightings")
   val rows=(0 until (sightings?.length()?:0)).mapNotNull{sightings?.optJSONObject(it)}.filter{it.optString("kind")=="person"}
   val broken=analysis.optString("occupancy")=="empty"||analysis.optJSONObject("scene_comparison")?.optString("type") in setOf("camera_repositioned","camera_rotated")||
    (analysis.optJSONObject("lens_obstruction")?.optDouble("coverage",0.0)?:0.0)>=.5
   if(broken)tracks.clear()
   if(analysis.optString("occupancy")=="empty")return emptySet()
-  val detections=rows.mapNotNull{row->
-   val value=row.optJSONArray("person_bbox_2d")?:return@mapNotNull null
-   if(value.length()!=4)return@mapNotNull null
-   val numbers=(0..3).map{value.optDouble(it)}
-   if(numbers.any{it !in 0.0..999.0||it%1!=0.0})return@mapNotNull null
-   val body=numbers.map{it.toInt()}
-   if(body[2]-body[0]<25||body[3]-body[1]<25)null else Detection(row,body)
-  }
+  val detections=rows.mapNotNull{row->personBox(row)?.let{Detection(row,it)}}
   val confirmed=hashSetOf<String>()
   for((row,body) in detections){
    val id=row.optString("member_id")
@@ -40,13 +46,13 @@ internal class VideoPersonTrack {
    val frame=frames.minByOrNull{abs(it.time-at)}?:continue
    if(abs(frame.time-at)>400)continue
    val old=prior.find{it.memberId==id}
-   val matched=id in faces||id in reidentified||(!broken&&old!=null&&id in tracks&&frame.time>=old.at&&row.optString("person_track")=="continued"&&nearby(old.box,body)&&
+   val matched=id in faces||id in observedHeads||id in reidentified||(!broken&&old!=null&&id in tracks&&frame.time>=old.at&&row.optString("person_track")=="continued"&&nearby(old.box,body)&&
     detections.none{it.row!==row&&(it.row.optString("member_id")==id||overlap(body,it.body)>.28||nearby(old.box,it.body))}&&
     prior.none{it.memberId!=id&&nearby(it.box,body)})
    if(!matched){tracks.remove(id);continue}
    val faceAnchored=id in faces||(id !in reidentified&&old?.faceAnchored==true)
    row.put("face_anchored",faceAnchored)
-   row.put("identity_basis",if(id in faces)"face" else if(id in reidentified)"appearance_review" else "continuous_visual_track")
+   row.put("identity_basis",if(id in faces)"face" else if(id in observedHeads)"observed_head" else if(id in reidentified)"appearance_review" else "continuous_visual_track")
    confirmed.add(id)
    if(analysis.optString("occupancy")!="empty")tracks[id]=Anchor(id,frame.time,body,pose,faceAnchored,frame.jpeg)
   }

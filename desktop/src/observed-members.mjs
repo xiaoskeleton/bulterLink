@@ -51,19 +51,27 @@ export function observedMemberOrder(store,profiles,camera,at=Date.now()){
  });
 }
 
-export async function observeNewMembers(node,analysis,frames,camera,start){
+const completeHeadViews=new Set(['front','three_quarter','side','rear_oblique']);
+function observedHeadBox(row){
+ const bounds=row.bbox_2d;
+ if(!completeHeadViews.has(row.head_view)||!Array.isArray(bounds)||bounds.some(n=>n===0||n===999))return null;
+ return box(bounds);
+}
+
+export async function observeNewMembers(node,analysis,frames,camera,start,tracking){
  for(const row of analysis.sightings||[]){
   const profile=row?.member_id&&node.store.value(key(row.member_id));
   if(profile&&profile.kind===row.kind&&!['merged','removed'].includes(profile.status))row.name=profile.name;
  }
  for(const row of (analysis.sightings||[]).filter(x=>x&&['person','pet'].includes(x.kind)&&x.member_identity==='new'&&!x.member_id).slice(0,4)){
-  const region=box(row.bbox_2d);
-  if(!region||row.frame_offset_ms<0||row.confidence<.9||row.confidence>1||!Number.isFinite(row.confidence)||row.visible===false||!Number.isFinite(row.frame_offset_ms))continue;
+  const person=row.kind==='person';
+  const region=person?observedHeadBox(row):box(row.bbox_2d);
+  if(!region||row.frame_offset_ms<0||!Number.isFinite(row.frame_offset_ms)||!Number.isFinite(row.confidence)||
+   row.confidence<(person?0:.9)||row.confidence>1||row.visible===false)continue;
   const target=start+row.frame_offset_ms;
   const frame=frames.reduce((best,f)=>!best||Math.abs(f.time_ms-target)<Math.abs(best.time_ms-target)?f:best,null);
   if(!frame||Math.abs(frame.time_ms-target)>400)continue;
-  let jpeg=await crop(node.project,Buffer.from(frame.jpeg,'base64'),region);
-  if(jpeg&&row.kind==='person')jpeg=await facePortrait(node.project,jpeg);
+  const jpeg=await crop(node.project,Buffer.from(frame.jpeg,'base64'),region);
   if(!jpeg)continue;
   const fingerprint=hash(Buffer.from(jpeg,'base64'));
   const id='observed-'+fingerprint.slice(0,24);
@@ -90,26 +98,31 @@ export async function observeNewMembers(node,analysis,frames,camera,start){
    node.emit({type:'changed',key:key(id)});
   }
   row.name=profile.name;row.member_id=profile.id;
+  if(person&&analysis.occupancy!=='empty')tracking?.track.seedObserved(row,frame,tracking.pose);
  }
 }
 
 export async function verifyVideoPeople(node,analysis,frames,start,references,tracking){
  const roster=[...new Set([...references,...(tracking?.prior||[]).map(row=>row.member_id),...(tracking?.reidentified||[])])].map(id=>({id,alias:references.includes(id)?'P'+(references.indexOf(id)+1):'',profile:node.store.value(key(id))}))
   .filter(({profile})=>profile?.kind==='person');
- const confirmed=new Set();
+ const confirmed=new Set(),observedHeads=new Set();
  for(const row of analysis.sightings||[]){
   if(row?.kind!=='person'||!row.member_id||row.visible===false||!Number.isFinite(row.confidence)||row.confidence<.9||row.confidence>1)continue;
-  const region=box(row.bbox_2d);
+  const profile=node.store.value(key(row.member_id));
+  const observedHead=profile?.status==='observed'&&observedHeadBox(row);
+  const region=observedHead||box(row.bbox_2d);
   if(!region||!Number.isFinite(row.frame_offset_ms)||row.frame_offset_ms<0)continue;
   const target=start+row.frame_offset_ms;
   const frame=frames.reduce((best,f)=>!best||Math.abs(f.time_ms-target)<Math.abs(best.time_ms-target)?f:best,null);
   if(!frame||Math.abs(frame.time_ms-target)>400)continue;
   const candidate=await crop(node.project,Buffer.from(frame.jpeg,'base64'),region);
-  if(candidate&&await facePortrait(node.project,candidate))confirmed.add(row.member_id);
+  if(candidate&&observedHead)observedHeads.add(row.member_id);
+  else if(candidate&&await facePortrait(node.project,candidate))confirmed.add(row.member_id);
  }
  if(tracking){
-  for(const id of tracking.track.update(analysis,frames,start,tracking.pose,tracking.prior,confirmed,tracking.reidentified||new Set()))confirmed.add(id);
+  for(const id of tracking.track.update(analysis,frames,start,tracking.pose,tracking.prior,confirmed,tracking.reidentified||new Set(),observedHeads))confirmed.add(id);
  }
+ for(const id of observedHeads)confirmed.add(id);
  clearUnverifiedVideoPeople(analysis,roster.filter(({id})=>!confirmed.has(id)));
 }
 
