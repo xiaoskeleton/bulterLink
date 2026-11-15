@@ -89,3 +89,20 @@ household votes, room settings and commands through online capability hosts.
 The camera, microphone, local speech models and background surveillance have
 yet to be integrated on iPhone. Foreground participation uses the existing
 household membership and quorum rules.
+
+### Mac window video input
+
+A Mac can bridge a visible player window to the existing external video input
+format. The bridge matches one window by app bundle identifier and title.
+Coordinates are normalized to the whole window, measured from the top left.
+
+```sh
+./desktop/start-mac-window-feed.sh com.xiaomi.mihome 米家 0.004,0.155,0.992,0.724
+```
+
+Keep the live player open at the calibrated size and allow macOS screen
+recording for the launcher. The default stream is
+`http://127.0.0.1:18938/living-room.mjpg`. Set the video input's processing
+terminal to this Mac. The bridge starts capture when the local stream is
+opened and releases it when the last reader disconnects. Press Ctrl-C in the
+launcher to stop the bridge.

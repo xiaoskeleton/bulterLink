@@ -17,6 +17,7 @@
 !/desktop/package.json
 !/desktop/start.ps1
 !/desktop/start-mac.sh
+!/desktop/start-mac-window-feed.sh
 !/desktop/stop.ps1
 !/desktop/allow-lan.ps1
 !/desktop/src/
