@@ -136,11 +136,13 @@ export class HouseholdRecords{
   const indexed=profileEvidence&&new Map(profileEvidence.map(row=>[row.source_key,row]));
   const allowed=new Set((profileEvidence||sources).map(row=>row.source_key));
   const grouped=new Map();
-  for(const row of records){
+  for(const [recordIndex,row] of records.entries()){
    if(!row||typeof row!=='object')throw Error('records 每条资料必须是对象');
    const kind=row.kind,id=kind==='household'?'family':clean(row.entity_id,240),type=row.type,title=clean(row.title,100),body=clean(row.body,3000);
    const evidence=Array.isArray(row.evidence)?[...new Set(row.evidence)]:[];
-   if(!kinds.has(kind)||!(legacyKinds.includes(type)||Object.hasOwn(profileCategories[kind],type))||!id||!title||!body||evidence.length<1||evidence.length>8||evidence.some(key=>!allowed.has(key)))throw Error('归档资料必须包含实体、标题、正文和本批事件键');
+   if(!kinds.has(kind)||!(legacyKinds.includes(type)||Object.hasOwn(profileCategories[kind],type))||!id||!title||!body||evidence.length<1||evidence.length>8)throw Error('归档资料必须包含实体、标题、正文和本批事件键');
+   const invalid=row.evidence.findIndex(key=>!allowed.has(key));
+   if(invalid!==-1)throw Error(`records[${recordIndex}].evidence[${invalid}] 不是可引用的本批事件键或档案观察证据；删除该引用，若其余证据不足则省略该条资料`);
    const key=prefix(kind,id)+'archive-'+hash(type+'\\0'+title);
    const group=grouped.get(key)||{value:{kind,entity_id:id,type,title,origin:'archive',confirmed:false,updated_ms:at},bodies:new Set(),evidence:new Set()};
    if(group.bodies.size&&!group.bodies.has(body)&&indexed)throw Error('同一主题只接受一条归纳结论，请合成一条并引用多次观察');

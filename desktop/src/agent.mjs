@@ -21,6 +21,15 @@ import {archiveView,estimateTokens} from './event-tokens.mjs';
 import {archivePack,addArchiveBehavior,addProfileEvidence} from './archive-pack.mjs';
 import {estimateModelTokens} from './model-limits.mjs';
 import {archiveBehavior} from './behavior-sequences.mjs';
+function archiveEventScope(batch){
+ if(!batch?.sources||batch.object_review||batch.object_job)return undefined;
+ return batch.sources.map(row=>row.source_key);
+}
+function checkArchiveEvent(batch,key){
+ const scope=archiveEventScope(batch);
+ if(scope&&!scope.includes(key)&&!batch.profile_evidence?.some(row=>row.source_key===key))
+  throw Error('仅可复查本批事件或已提供的档案证据');
+}
 const readOnlyTools=new Set(['read_entity_profile','query_entity_relations','read_entity_relation','query_household_events','read_events','read_household_recent','read_device_state','read_indoor_air','read_file','read_files','files','wiki_shell','list_scheduled_tasks','scheduled_task_history','read_web','search','find_object','read_event_evidence','review_event_video','review_event_detail','review_object_reference','list_rooms','list_rules']);
 const compactReceipts=rows=>rows.map(r=>({tool:r.tool,at:r.at,turn_id:r.turn_id,path:r.arguments?.path,error:r.receipt?.error}));
 const stamp=()=>new Date().toISOString();
@@ -131,7 +140,7 @@ export class Agent {
  case 'read_camera':{const frame=await d.preview({device:a.camera||ctx.input}),camera=frame.source_device_id||frame.camera||a.camera||ctx.input||n.id;return{data:{camera,captured_at:frame.captured_at,question:a.question,historical:false},images:['data:image/jpeg;base64,'+frame.jpeg],visualReferences:await taskVisualContext(n,camera,Date.parse(frame.captured_at),frame.jpeg)}}
  case 'review_household_video':{const data=await d.cameraFrames(a);if(!data.frames?.length)throw Error('指定时间的原始录像已清理、来源离线或取帧暂不可用');const first=data.frames[0];return{data:{source_device_id:data.source_device_id,frame_times:data.frames.map(f=>f.time_ms),sampling_only:true,historical:true},images:data.frames.map(f=>'data:image/jpeg;base64,'+f.jpeg),visualReferences:await taskVisualContext(n,data.source_device_id,first.time_ms,first.jpeg)}}
  case 'read_observation_frame':{const rows=n.store.eventQuery({camera:a.camera,query:a.file,limit:10}).map(o=>[o.key,o.value]).find(([k,v])=>(v.frames||[]).some(f=>f.file===a.file));if(!rows)throw Error('没有找到对应截图索引');const [key,v]=rows,frame=await op('monitor.frame',{event_key:key,owner_node_id:n.store.op(key).node,index:v.frames.findIndex(f=>f.file===a.file)});const camera=frame.source_device_id||v.source_device_id||v.camera;return{data:{camera,captured_at:frame.captured_at,historical:true},images:['data:image/jpeg;base64,'+frame.jpeg],visualReferences:await taskVisualContext(n,camera,Date.parse(frame.captured_at),frame.jpeg)}}
- case 'review_event_detail':{ctx.videoReviews=(ctx.videoReviews||0)+1;if(ctx.videoReviews>2)throw Error('本轮原始媒体复查上限为2次');return n.timeline.reviewDetail(a)}case 'review_event_video':{ctx.videoReviews=(ctx.videoReviews||0)+1;if(ctx.videoReviews>2)throw Error('本轮原始录像复查上限为2次');return n.timeline.review(a)}case 'read_event_evidence':return op('life.evidence');case 'review_object_reference':return n.timeline.sceneKnowledge.review(a.query,a.question);case 'find_object':return locateNow(n,a,this.media,ctx.speaker);
+ case 'review_event_detail':{checkArchiveEvent(ctx.archiveBatch,a.event_key);ctx.videoReviews=(ctx.videoReviews||0)+1;if(ctx.videoReviews>2)throw Error('本轮原始媒体复查上限为2次');return n.timeline.reviewDetail(a)}case 'review_event_video':{checkArchiveEvent(ctx.archiveBatch,a.event_key);ctx.videoReviews=(ctx.videoReviews||0)+1;if(ctx.videoReviews>2)throw Error('本轮原始录像复查上限为2次');return n.timeline.review(a)}case 'read_event_evidence':checkArchiveEvent(ctx.archiveBatch,a.event_key);return op('life.evidence');case 'review_object_reference':return n.timeline.sceneKnowledge.review(a.query,a.question);case 'find_object':return locateNow(n,a,this.media,ctx.speaker);
  case 'read_media_file':{
   ctx.mediaReads=(ctx.mediaReads||0)+1;
   if(ctx.mediaReads>3)throw Error('本轮最多读取三个原始媒体片段');
@@ -145,12 +154,15 @@ export class Agent {
   if(this.media.open(a.media_id).kind==='audio')ctx.speechUsed=true;
   return {presented:true,media_id:a.media_id};
  }
- case 'review_audio':return n.reviewAudio(a);case 'query_household_events':return this.n.domain.route('events.query',a);case 'read_events':{
+ case 'review_audio':return n.reviewAudio(a);case 'query_household_events':{
+  const scope=archiveEventScope(ctx.archiveBatch);
+  return scope?d.queryEvents({...a,limit:Math.min(6,Number(a.limit)||6)},scope):op('events.query');
+ }case 'read_events':{
   if(!ctx.archiveBatch)return op('events.read');
   const remaining=ctx.archiveReadTokens??0;
   const limit=Math.min(6,Math.max(1,Math.floor(Number(a.limit)||6)),Math.floor(remaining/1800));
   if(limit<1)return {records:[],cursor:a.cursor||0,context_limited:true,instruction:'本批事件读取预算已用完，请依据已取得的证据提交；证据不足的物品不要合并。'};
-  const page=await op('events.read',{...a,limit,_archive_evidence:true});
+  const page=d.eventRows({...a,limit,_archive_evidence:true},archiveEventScope(ctx.archiveBatch));
   ctx.archiveReadTokens=Math.max(0,remaining-estimateModelTokens(page,'archive'));
   return page;
  }case 'read_node_config':return op('config.read');case 'configure_node':return op('configure',{...a,patch:true});case 'list_scheduled_tasks':return n.scheduled.list(a);case 'save_scheduled_task':return n.scheduled.save(a,{input:ctx.input,speaker:ctx.speaker});case 'cancel_scheduled_task':return n.scheduled.cancel(a);case 'finish_scheduled_task':return n.scheduled.finish(a);case 'scheduled_task_history':return op('schedule.history',a);case 'list_rules':return op('rules.list');case 'save_rule':return op('rules.save');case 'list_rooms':return op('rooms.list');case 'assign_room':return op('rooms.assign');case 'save_room':return op('rooms.save');case 'read_life_events':return op('records.life');case 'publish_life_event':return op('records.publish');case 'adjust_video_analysis':return op('attention',a);case 'stop_video_attention':return op('attention.stop',{id:a.attentionId});case 'acknowledge_incident':return op('incident.ack');

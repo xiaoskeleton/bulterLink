@@ -26,6 +26,25 @@ test('archive history reads preserve pagination and source keys without raw vide
   assert.equal(original.records[0].value.frames[0].jpeg.length,150000);
  }finally{n.running=false;n.store.close()}
 });
+test('event archive cannot surface historical keys outside the submission scope',async()=>{
+ const n=make();n.running=true;
+ try{
+  const [older,current]=observations(n);
+  const source_key=current.key;
+  const context={archiveBatch:{sources:[{source_key}]},archiveReadTokens:18000};
+  const request={from:'2026-01-01T00:00:00Z',limit:6,local_only:true};
+  const unscoped=await n.agent.tool({},'query_household_events',request);
+  assert(unscoped.records.some(row=>row.source_key===older.key));
+  const scoped=await n.agent.tool(context,'query_household_events',request);
+  assert.deepEqual(scoped.records.map(row=>row.source_key),[current.key]);
+  assert.equal(scoped.has_more,false);
+  const raw=await n.agent.tool(context,'read_events',{prefix:'events/'});
+  assert.deepEqual(raw.records.map(row=>row.key),[current.key]);
+  assert.deepEqual((await n.agent.tool(context,'query_household_events',{event_id:older.key})).records,[]);
+  await assert.rejects(n.agent.tool(context,'read_event_evidence',{event_key:older.key}),/本批事件/);
+  assert.deepEqual((await n.agent.tool({archiveBatch:{sources:[]}},'query_household_events',request)).records,[]);
+ }finally{n.running=false;n.store.close()}
+});
 test('short recoveries fold repeated input outages into one incident',()=>{
  const records=[];
  const feed=Object.assign(Object.create(ExternalFeed.prototype),{

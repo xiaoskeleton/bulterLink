@@ -2,6 +2,10 @@ package com.xiaoyun.mesh
 import org.json.*
 import java.time.Instant
 import java.util.UUID
+// Archive batches can exceed the bind parameter limit on older Android SQLite builds.
+internal fun archiveKeyCondition(keys:List<String>):String =
+ if(keys.isEmpty())"0" else keys.joinToString(",", "k IN (", ")"){android.database.DatabaseUtils.sqlEscapeString(it)}
+
 class HouseholdTools(val node:MeshNode){
  fun entityFilters(b:JSONObject):JSONObject {
   val filters=b.optJSONArray("entities")?:return b
@@ -15,8 +19,8 @@ class HouseholdTools(val node:MeshNode){
   }
   return JSONObject(b.toString()).put("entities",clean)
  }
- fun queryEvents(b:JSONObject):JSONObject{
- val args=entityFilters(JSONObject(b.toString()));if(args.optString("from").isBlank())args.put("from",Instant.now().minusSeconds(86400).toString());val local=node.store.eventDb.query(args).put("queried_node",node.id);if(b.optBoolean("local_only"))return local
+ fun queryEvents(b:JSONObject,archiveKeys:List<String>?=null):JSONObject{
+ val args=entityFilters(JSONObject(b.toString()));if(archiveKeys==null&&args.optString("from").isBlank())args.put("from",Instant.now().minusSeconds(86400).toString());val local=node.store.eventDb.query(args,archiveKeys).put("queried_node",node.id);if(archiveKeys!=null)return local.put("scope","仅本批可引用事件");if(b.optBoolean("local_only"))return local
  val records=HashMap<String,JSONObject>();val sources=JSONArray().put(JSONObject().put("node",node.id).put("ok",true).put("index_ready",local.optBoolean("index_ready")).put("has_more",local.optBoolean("has_more")));val own=local.getJSONArray("records");for(i in 0 until own.length()){val e=own.getJSONObject(i);records[e.getString("event_id")]=e}
  val peers=node.peers.values.filter{it.optBoolean("trusted")&&System.currentTimeMillis()-it.optLong("seenAt")<8000}.take(8)
  val jobs=peers.map{p->node.pool.submit<JSONObject>{try{node.http(p.getString("url")+"/command",JSONObject().put("operation","events.query").put("data",JSONObject(args.toString()).put("local_only",true)),node.key()).put("queried_peer",p.getString("id"))}catch(e:Exception){JSONObject().put("queried_peer",p.optString("id")).put("error",e.message)}}}
@@ -39,10 +43,11 @@ class HouseholdTools(val node:MeshNode){
    .put("person",clean(pick(compact.optString("person"),speaker.optString("name")),80))
    .put("text",clean(pick(compact.optString("text"),raw.optString("text"),raw.optString("summary"),analysis.optString("summary"),analysis.optString("caption"),raw.optString("error")),450)))
  }
- fun events(b:JSONObject):JSONObject{
+ fun events(b:JSONObject,archiveKeys:List<String>?=null):JSONObject{
  val prefix=b.optString("prefix","events/");require(prefix in listOf("events/","dialogue/","wiki/","people/"))
  val from=b.optString("from").let{if(it.isBlank())it else HouseholdTime.utc(it)};val to=b.optString("to").let{if(it.isBlank())it else HouseholdTime.utc(it)};val query=b.optString("query");val excerpt=b.optBoolean("_archive_evidence");val limit=b.optInt("limit",40).coerceIn(1,if(excerpt)6 else 100);val out=JSONArray();var cursor=b.optLong("cursor");var bytes=0;var more=false
- node.store.db.rawQuery("SELECT seq,json FROM ops WHERE seq>? ORDER BY seq LIMIT 129",arrayOf(cursor.toString())).use{c->var scanned=0;while(c.moveToNext()){if(scanned++>=128){more=true;break};val op=JSONObject(c.getString(1));val key=op.getString("key");val v=op.opt("value");val stamp=if(v is JSONObject)v.optString("timestamp").ifBlank{v.optString("at")}else key.substringAfter('/').substringBefore('/');val raw=v.toString();if(key.startsWith(prefix)&&(from.isBlank()||stamp>=from)&&(to.isBlank()||stamp<=to)&&(query.isBlank()||raw.contains(query,true))){val row=if(excerpt)archiveEventExcerpt(op)else op;val size=if(excerpt)row.toString().length else raw.length;if(out.length()>=limit||bytes+size>50000){more=true;break};out.put(row);bytes+=size};cursor=c.getLong(0)}}
+ val filter=archiveKeys?.let{" AND "+archiveKeyCondition(it)}.orEmpty()
+ node.store.db.rawQuery("SELECT seq,json FROM ops WHERE seq>?"+filter+" ORDER BY seq LIMIT 129",arrayOf(cursor.toString())).use{c->var scanned=0;while(c.moveToNext()){if(scanned++>=128){more=true;break};val op=JSONObject(c.getString(1));val key=op.getString("key");val v=op.opt("value");val stamp=if(v is JSONObject)v.optString("timestamp").ifBlank{v.optString("at")}else key.substringAfter('/').substringBefore('/');val raw=v.toString();if(key.startsWith(prefix)&&(from.isBlank()||stamp>=from)&&(to.isBlank()||stamp<=to)&&(query.isBlank()||raw.contains(query,true))){val row=if(excerpt)archiveEventExcerpt(op)else op;val size=if(excerpt)row.toString().length else raw.length;if(out.length()>=limit||bytes+size>50000){more=true;break};out.put(row);bytes+=size};cursor=c.getLong(0)}}
  return JSONObject().put("records",out).put("cursor",cursor).put("has_more",more).apply{if(excerpt)put("view","evidence_excerpt")}
  }
  fun remember(b:JSONObject):JSONObject{

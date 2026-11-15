@@ -184,12 +184,14 @@ internal class HouseholdKnowledge(private val node:MeshNode){
   val allowed=rows(profileEvidence?:sources).map{it.getString("source_key")}.toSet()
   data class Group(val value:JSONObject,val bodies:LinkedHashSet<String>,val evidence:LinkedHashSet<String>)
   val grouped=LinkedHashMap<String,Group>()
-  for(row in rows(records)){
+  for((index,row) in rows(records).withIndex()){
    val kind=row.optString("kind");val id=if(kind=="household")"family"else row.optString("entity_id").trim().take(240)
    val type=row.optString("type");val title=row.optString("title").trim().take(100);val body=row.optString("body").trim().take(3000)
    val refs=row.optJSONArray("evidence")?:JSONArray()
    val evidence=(0 until refs.length()).map{refs.getString(it)}.distinct()
-   require(kind in kinds&&(type in types||categories.optJSONObject(kind)?.has(type)==true)&&id.isNotBlank()&&title.isNotBlank()&&body.isNotBlank()&&evidence.size in 1..8&&evidence.all{it in allowed}){"归档资料必须包含实体、标题、正文和本批事件键"}
+   require(kind in kinds&&(type in types||categories.optJSONObject(kind)?.has(type)==true)&&id.isNotBlank()&&title.isNotBlank()&&body.isNotBlank()&&evidence.size in 1..8){"归档资料必须包含实体、标题、正文和本批事件键"}
+   val invalid=(0 until refs.length()).firstOrNull{refs.getString(it) !in allowed}
+   require(invalid==null){"records[$index].evidence[$invalid] 不是可引用的本批事件键或档案观察证据；删除该引用，若其余证据不足则省略该条资料"}
    val key=prefix(kind,id)+"archive-"+hash(type+"\\0"+title)
    val group=grouped.getOrPut(key){Group(JSONObject().put("kind",kind).put("entity_id",id).put("type",type).put("title",title)
     .put("origin","archive").put("confirmed",false).put("updated_ms",at),LinkedHashSet(),LinkedHashSet())}
