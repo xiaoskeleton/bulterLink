@@ -137,7 +137,11 @@ export class EntityRelations{
   const from=endpoint(input.from),to=endpoint(input.to),name=clean(input.name,80),description=clean(input.description,1200);
   if(!name||!description||from.kind===to.kind&&from.id===to.id)throw Error('需填写关系名、说明和两个不同实体');
   const evidence=[...new Set((Array.isArray(input.evidence)?input.evidence:[]).map(e=>clean(e,280)).filter(Boolean))].slice(0,8);
-  if(source==='archive'&&(!evidence.length||!evidence.every(k=>allowed.has(k))))throw Error('归档关系必须引用本批事件证据');
+  if(source==='archive'){
+   if(!evidence.length)throw Error('evidence 至少引用一条本轮提供的事件');
+   const invalid=input.evidence.findIndex(key=>!allowed.has(clean(key,280)));
+   if(invalid!==-1)throw Error(`evidence[${invalid}] 未进入本轮证据范围；使用本批事件或已提供的历史观察，证据不足就省略该条关系`);
+  }
   if(source==='resident'&&!evidence.every(k=>this.s.value(k)&&/^(events\/|dialogue\/|scene\/object-events\/)/.test(k)))throw Error('找不到所选证据');
   if(source==='archive'){
    const covered=new Set(evidence.flatMap(key=>(this.s.statement('SELECT kind,entity_id FROM family_event_entities WHERE event_key=?').all(key)).map(e=>e.kind+':'+e.entity_id)));

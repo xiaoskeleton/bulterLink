@@ -190,7 +190,9 @@ class EntityRelations(private val store:MeshStore){
   val refs=input.optJSONArray("evidence")?:JSONArray()
   val evidence=(0 until minOf(refs.length(),8)).map{refs.optString(it).trim().take(280)}.filter{it.isNotBlank()}.distinct()
   if(source=="archive"){
-   require(evidence.isNotEmpty()&&evidence.all{it in allowed}){"归档关系必须引用本批事件证据"}
+   require(evidence.isNotEmpty()){"evidence 至少引用一条本轮提供的事件"}
+   val invalid=(0 until refs.length()).firstOrNull{refs.optString(it).trim().take(280) !in allowed}
+   require(invalid==null){"evidence[$invalid] 未进入本轮证据范围；使用本批事件或已提供的历史观察，证据不足就省略该条关系"}
    val covered=HashSet<String>()
    for(key in evidence)db.rawQuery("SELECT kind,entity_id FROM family_event_entities WHERE event_key=?",arrayOf(key)).use{
     while(it.moveToNext())covered.add(it.getString(0)+":"+it.getString(1))

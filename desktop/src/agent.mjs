@@ -23,11 +23,11 @@ import {estimateModelTokens} from './model-limits.mjs';
 import {archiveBehavior} from './behavior-sequences.mjs';
 function archiveEventScope(batch){
  if(!batch?.sources||batch.object_review||batch.object_job)return undefined;
- return batch.sources.map(row=>row.source_key);
+ return [...new Set([...batch.sources,...(batch.profile_evidence||[])].map(row=>row.source_key))];
 }
 function checkArchiveEvent(batch,key){
  const scope=archiveEventScope(batch);
- if(scope&&!scope.includes(key)&&!batch.profile_evidence?.some(row=>row.source_key===key))
+ if(scope&&!scope.includes(key))
   throw Error('仅可复查本批事件或已提供的档案证据');
 }
 const readOnlyTools=new Set(['read_entity_profile','query_entity_relations','read_entity_relation','query_household_events','read_events','read_household_recent','read_device_state','read_indoor_air','read_file','read_files','files','wiki_shell','list_scheduled_tasks','scheduled_task_history','read_web','search','find_object','read_event_evidence','review_event_video','review_event_detail','review_object_reference','list_rooms','list_rules']);
@@ -122,8 +122,11 @@ export class Agent {
    noChanges=!records.length&&!relationships.length&&!organized&&!duplicates?.merges.length&&!duplicates?.corrections.length;
    if(noChanges&&args.no_changes!==true)throw Error('空批次需明确传 no_changes=true，或提交有效的资料');
    entries=this.n.knowledge.plan(records,ctx.archiveBatch.sources,at,ctx.archiveBatch.profile_evidence);
-   const allowed=new Set(ctx.archiveBatch.sources.map(e=>e.source_key));
-   relationEntries=relationships.map(row=>this.n.store.eventDb.relations.plan(row,'archive',allowed,at));
+   const allowed=new Set(archiveEventScope(ctx.archiveBatch));
+   relationEntries=relationships.map((row,index)=>{
+    try{return this.n.store.eventDb.relations.plan(row,'archive',allowed,at)}
+    catch(error){throw Error(`relationships[${index}] ${error.message}`)}
+   });
   }catch(error){throw Error("归档提交格式："+error.message)}
   const {object_job,object_review,profile_evidence,...batch}=ctx.archiveBatch;
   const plan={...batch,entries,relationEntries,organized,duplicates,at:new Date(at).toISOString()};

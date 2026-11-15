@@ -48,6 +48,37 @@ test('archive persists inferred relationships only when both endpoints appear in
  }finally{n.running=false;n.store.close()}
 });
 
+test('archive rolls selected historical observations into a relation without reprocessing them',async()=>{
+ const n=make();n.running=true;
+ const past=key+'-past',current=key+'-current',outside=key+'-outside';
+ const relation={from:person,to:object,name:'常用',description:'在不同日期多次直接使用',core_targets:['to'],evidence:[past,current]};
+ const receipt=args=>({choices:[{message:{role:'assistant',tool_calls:[{id:'finish',type:'function',function:{name:'finish_archive',arguments:JSON.stringify(args)}}]}}]});
+ const save=(ref,age)=>n.store.put(ref,{track_id:object.id,name:object.name,member_id:person.id,at_ms:Date.now()-age*86400000,
+  camera:n.id,action:'use',event_key:'events/source'});
+ try{
+  save(past,2);
+  n.models.run=async()=>receipt({no_changes:true});
+  assert.equal((await n.agent.archive({maxBatches:1})).events,1);
+  save(current,0);
+  n.models.run=async(_,b)=>{
+   const input=JSON.parse(b.request.messages.find(m=>m.role==='user').content).request;
+   assert(input.includes('profile_observations')&&input.includes(past));
+   return receipt({relationships:[relation]});
+  };
+  assert.equal((await n.agent.archive({maxBatches:1})).events,1);
+  const [row]=n.store.eventDb.relations.list({entities:[person,object]}).relations;
+  assert.deepEqual(n.store.eventDb.relations.get(row.id).evidence,[past,current]);
+  assert.equal(n.store.eventDb.pending(n.store.lastSeq()).length,0);
+
+  save(outside,4);
+  const ctx={mode:'archive',archiveBatch:{sources:[{source_key:current}],profile_evidence:[{source_key:past}]}};
+  const page=await n.agent.tool(ctx,'query_household_events',{entities:[person,object]});
+  assert.deepEqual(page.records.map(row=>row.source_key),[current,past]);
+  await assert.rejects(n.agent.tool(ctx,'finish_archive',{relationships:[{...relation,evidence:[current,outside]}]}),/relationships\[0\] evidence\[1\] 未进入本轮/);
+  await assert.rejects(n.agent.tool(ctx,'finish_archive',{relationships:[{...relation,to:{...object,id:'other'}}]}),/两端/);
+ }finally{n.running=false;n.store.close()}
+});
+
 test('only confirmed critical relations appear in each entity’s core fields',async()=>{
  const n=make();
  try{

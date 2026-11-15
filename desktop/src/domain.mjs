@@ -44,7 +44,7 @@ export class Domain {
   }):[];
   return {...b,entities};
  }
- async queryEvents(b={},archiveKeys){const args={...this.entityFilters(b),from:b.from||(archiveKeys?undefined:new Date(Date.now()-86400000).toISOString()),limit:Math.min(100,b.limit||30)},local=this.s.eventDb.query(args,archiveKeys);if(archiveKeys)return {...local,scope:'仅本批可引用事件'};if(b.local_only)return local;
+ async queryEvents(b={},archiveKeys){const args={...this.entityFilters(b),from:b.from||(archiveKeys?undefined:new Date(Date.now()-86400000).toISOString()),limit:Math.min(100,b.limit||30)},local=this.s.eventDb.query(args,archiveKeys);if(archiveKeys)return {...local,scope:'仅本批事件和本轮入选的历史观察'};if(b.local_only)return local;
  const records=new Map(local.records.map(e=>[e.event_id,e])),sources=[{node:this.n.id,ok:true,index_ready:local.index_ready,has_more:local.has_more}];await Promise.allSettled(this.mesh.live().slice(0,8).map(async p=>{try{const r=await this.mesh.command(p.id,'events.query',{...args,local_only:true},4000);sources.push({node:p.id,ok:true,index_ready:r.index_ready,has_more:r.has_more});if(args.entities.length&&!Object.hasOwn(r,'entity_index_ready'))return;for(const e of r.records||[]){const old=records.get(e.event_id);if(!old||old.source_clock<e.source_clock)records.set(e.event_id,e)}}catch(e){sources.push({node:p.id,ok:false,error:e.message})}}));
  const all=[...records.values()].sort((a,b)=>b.at.localeCompare(a.at)||b.source_key.localeCompare(a.source_key)),selected=all.slice(0,args.limit),last=selected.at(-1);return{...local,records:selected,has_more:all.length>args.limit||sources.some(s=>s.has_more),before:last?Buffer.from(JSON.stringify({at:last.at,key:last.source_key})).toString('base64url'):'',sources,scope:'本机已同步事件＋在线认证终端的最新数据；离线终端以最后同步内容为准'}
  }

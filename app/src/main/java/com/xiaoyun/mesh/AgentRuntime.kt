@@ -6,12 +6,14 @@ import java.io.File
 private fun archiveEventScope(batch:JSONObject?):List<String>?{
  if(batch==null||batch.has("object_review")||batch.has("object_job"))return null
  val sources=batch.optJSONArray("sources")?:return null
- return List(sources.length()){sources.getJSONObject(it).getString("source_key")}
+ val history=batch.optJSONArray("profile_evidence")?:JSONArray()
+ return listOf(sources,history).flatMap{rows->
+  List(rows.length()){rows.getJSONObject(it).getString("source_key")}
+ }.distinct()
 }
 private fun checkArchiveEvent(batch:JSONObject?,key:String){
  val scope=archiveEventScope(batch)?:return
- val observations=batch?.optJSONArray("profile_evidence")?:JSONArray()
- require(key in scope||(0 until observations.length()).any{observations.getJSONObject(it).optString("source_key")==key}){
+ require(key in scope){
   "仅可复查本批事件或已提供的档案证据"
  }
 }
@@ -91,9 +93,11 @@ class AgentRuntime(val node:MeshNode){
  val at=System.currentTimeMillis()
  val entries=runCatching{node.knowledge.plan(records,archiveBatch.getJSONArray("sources"),at,archiveBatch.optJSONArray("profile_evidence"))}
   .getOrElse{throw IllegalArgumentException("归档提交格式："+it.message)}
- val sources=archiveBatch.getJSONArray("sources")
- val allowed=(0 until sources.length()).map{sources.getJSONObject(it).getString("source_key")}.toSet()
- val relationEntries=runCatching{JSONArray((0 until relationships.length()).map{node.store.eventDb.relations.plan(relationships.getJSONObject(it),"archive",allowed,at)})}
+ val allowed=archiveEventScope(archiveBatch).orEmpty().toSet()
+ val relationEntries=runCatching{JSONArray((0 until relationships.length()).map{index->
+  runCatching{node.store.eventDb.relations.plan(relationships.getJSONObject(index),"archive",allowed,at)}
+   .getOrElse{throw IllegalArgumentException("relationships[$index] "+it.message)}
+ })}
   .getOrElse{throw IllegalArgumentException("归档提交格式："+it.message)}
  val plan=JSONObject(archiveBatch.toString()).put("entries",entries).put("relationEntries",relationEntries) .put("organized",organized).put("duplicates",duplicates).put("at",Instant.ofEpochMilli(at).toString()).apply{remove("object_job");remove("object_review");remove("profile_evidence")}
  saveArchiveState("runtime/archive-commit",plan)

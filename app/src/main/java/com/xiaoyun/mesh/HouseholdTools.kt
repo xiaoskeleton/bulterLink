@@ -20,7 +20,7 @@ class HouseholdTools(val node:MeshNode){
   return JSONObject(b.toString()).put("entities",clean)
  }
  fun queryEvents(b:JSONObject,archiveKeys:List<String>?=null):JSONObject{
- val args=entityFilters(JSONObject(b.toString()));if(archiveKeys==null&&args.optString("from").isBlank())args.put("from",Instant.now().minusSeconds(86400).toString());val local=node.store.eventDb.query(args,archiveKeys).put("queried_node",node.id);if(archiveKeys!=null)return local.put("scope","仅本批可引用事件");if(b.optBoolean("local_only"))return local
+ val args=entityFilters(JSONObject(b.toString()));if(archiveKeys==null&&args.optString("from").isBlank())args.put("from",Instant.now().minusSeconds(86400).toString());val local=node.store.eventDb.query(args,archiveKeys).put("queried_node",node.id);if(archiveKeys!=null)return local.put("scope","仅本批事件和本轮入选的历史观察");if(b.optBoolean("local_only"))return local
  val records=HashMap<String,JSONObject>();val sources=JSONArray().put(JSONObject().put("node",node.id).put("ok",true).put("index_ready",local.optBoolean("index_ready")).put("has_more",local.optBoolean("has_more")));val own=local.getJSONArray("records");for(i in 0 until own.length()){val e=own.getJSONObject(i);records[e.getString("event_id")]=e}
  val peers=node.peers.values.filter{it.optBoolean("trusted")&&System.currentTimeMillis()-it.optLong("seenAt")<8000}.take(8)
  val jobs=peers.map{p->node.pool.submit<JSONObject>{try{node.http(p.getString("url")+"/command",JSONObject().put("operation","events.query").put("data",JSONObject(args.toString()).put("local_only",true)),node.key()).put("queried_peer",p.getString("id"))}catch(e:Exception){JSONObject().put("queried_peer",p.optString("id")).put("error",e.message)}}}
