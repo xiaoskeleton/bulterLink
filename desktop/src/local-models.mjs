@@ -108,12 +108,12 @@ export class LocalModels{
   const entries=await Promise.all(this.catalog.map(async entry=>{
    const reason=await this.availability(entry),job=this.jobs.get(entry.id),installed=this.installed(entry);
    const released=this.released.has(entry.id);
-   const active=!released&&(entry.engine?this.workers.get(entry.id)?.ready===true:
+   const active=installed&&!released&&(entry.engine?this.workers.get(entry.id)?.ready===true:
     entry.stage==='vad'?this.mediaInputs().some(media=>media.vad?.ready===true):
     entry.stage==='asr'?this.n.models.asrReady===true:this.n.models.speakerReady===true);
    const status=active?'运行中':reason?'不可用':installed?'已安装':'可安装';
    return {id:entry.id,label:entry.label,stage:entry.stage,description:entry.description,source:entry.source,
-    requirements:entry.requirements,installed,active,status,reason,released,job:job?.state,error:job?.error};
+    requirements:entry.requirements,installed,active,status,reason,released,job:job?.state,phase:job?.phase,error:job?.error};
   }));
   return {platform:'desktop',entries};
  }
@@ -158,13 +158,22 @@ export class LocalModels{
      this.catalogPath,entry.id,this.builtinRoot,this.runtime],{cwd:this.n.root,env,windowsHide:true,stdio:['ignore','ignore','pipe']});
     job.child=child;
     let tail='';
-    child.stderr.on('data',data=>{tail=(tail+data).slice(-1200);});
+    const lines=createInterface({input:child.stderr});
+    lines.on('line',line=>{
+     if(line.startsWith('BUTLERMESH_INSTALL_STAGE ')){
+      job.phase=line.slice('BUTLERMESH_INSTALL_STAGE '.length);
+      return;
+     }
+     const detail=line.replace(/https?:\/\/\S+/g,'[下载地址]').trim();
+     if(/^(?:ERROR:|[\w.]+Error:|curl:)/.test(detail))tail=detail.slice(0,750);
+    });
     child.on('error',reject);
-    child.on('exit',code=>{job.child=null;code===0?resolve():reject(Error('安装失败（'+code+'）'+(tail.trim()?'：'+tail.trim().split(/\r?\n/).at(-1).replace(/https?:\/\/\S+/g,'[下载地址]'):'')));});
+    child.on('close',code=>{job.child=null;code===0?resolve():reject(Error((job.phase||'安装')+'失败'+(tail?'：'+tail:'（退出码 '+code+'）')));});
    });
   }
   if(!this.n.running)throw Error('管家已停止');
   const wasReleased=this.released.has(entry.id);
+  job.phase='加载模型';
   if(wasReleased)this.allow(entry.id,true);
   try{
    if(entry.engine)await this.ensureWorker(entry);

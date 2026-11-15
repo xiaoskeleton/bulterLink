@@ -4,6 +4,7 @@ import base64
 from contextlib import redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import struct
 import sys
@@ -26,7 +27,7 @@ def load(engine, weights):
             raw = base64.b64decode(pcm, validate=True)
             if not raw or len(raw) % 2 or len(raw) > 16000 * 2 * 60:
                 raise ValueError("Expected at most 60 seconds of 16 kHz mono PCM16")
-            with tempfile.TemporaryDirectory() as tmp:
+            with tempfile.TemporaryDirectory(dir=weights.parent) as tmp:
                 filename = str(Path(tmp) / "clip.wav")
                 with wave.open(filename, "wb") as wav:
                     wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
@@ -60,9 +61,11 @@ def load(engine, weights):
 
 
 if __name__ == "__main__":
+    weights = Path(sys.argv[2]).resolve()
+    os.environ.setdefault("HF_HOME", str(weights.parent / "hf-cache"))
     output = sys.stdout
     with redirect_stdout(sys.stderr):
-        handle = load(sys.argv[1], Path(sys.argv[2]))
+        handle = load(sys.argv[1], weights)
         print(json.dumps({"ready": True}), file=output, flush=True)
         for line in sys.stdin:
             request = json.loads(line)

@@ -11,6 +11,14 @@ from urllib.request import urlopen
 import venv
 
 
+def install_step(label, command):
+    print(f"BUTLERMESH_INSTALL_STAGE {label}", file=sys.stderr, flush=True)
+    try:
+        subprocess.run(command, check=True)
+    except subprocess.CalledProcessError:
+        raise SystemExit(1)
+
+
 def download(spec, root):
     target = root / spec["path"]
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -66,20 +74,22 @@ def install_cuda(spec, runtime):
     python = environment / "Scripts/python.exe"
     if not python.is_file():
         venv.EnvBuilder(with_pip=True).create(environment)
-    pip = [str(python), "-m", "pip", "install", "--disable-pip-version-check"]
-    subprocess.run(pip + ["torch==2.8.0", "torchaudio==2.8.0", "--index-url",
-                          "https://download.pytorch.org/whl/cu128"], check=True)
+    pip = [str(python), "-m", "pip", "install", "--disable-pip-version-check", "--progress-bar", "off",
+           "--index-url", "https://pypi.org/simple", "--timeout", "60"]
+    install_step("更新 Python 安装器", pip + ["pip==25.3"])
+    install_step("安装 CUDA 运行时", pip + ["torch==2.8.0+cu128", "torchaudio==2.8.0+cu128",
+                                          "--extra-index-url", "https://download.pytorch.org/whl/cu128"])
     dependency = (
         "moss-transcribe-diarize @ https://github.com/OpenMOSS/MOSS-Transcribe-Diarize/archive/79c675f0670cc2f824bcbcdd98263704f40f1f7e.zip"
         if spec["engine"] == "moss" else "faster-qwen3-tts==0.3.0"
     )
-    subprocess.run(pip + [dependency, "huggingface_hub", "soundfile"], check=True)
-    subprocess.run([str(python), "-c",
+    install_step("安装模型依赖", pip + [dependency, "huggingface_hub", "soundfile"])
+    install_step("下载模型权重", [str(python), "-c",
                     "import sys, torch; from huggingface_hub import snapshot_download; "
                     "assert torch.cuda.is_available() and torch.cuda.is_bf16_supported(), 'CUDA BF16 unavailable'; "
                     "snapshot_download(sys.argv[1], revision=sys.argv[2], local_dir=sys.argv[3], "
                     "ignore_patterns=['*.md', 'examples/*', '*.wav'])",
-                    spec["repo"], spec["revision"], str(runtime / "weights")], check=True)
+                    spec["repo"], spec["revision"], str(runtime / "weights")])
     ready = runtime / "installed.json"
     partial = ready.with_suffix(".part")
     partial.write_text(json.dumps({"revision": spec["revision"]}), encoding="utf-8")
@@ -93,8 +103,10 @@ def main():
         raise ValueError("Model is unavailable on desktop")
     runtime = Path(runtime_parent).resolve() / model_id
     runtime.mkdir(parents=True, exist_ok=True)
-    os.environ.update(HF_HOME=str(runtime / "hf-cache"), PIP_CACHE_DIR=str(runtime / "pip-cache"),
-                      TMP=str(runtime), TEMP=str(runtime), HF_HUB_DISABLE_TELEMETRY="1")
+    # Share downloaded wheels between models while keeping their package environments separate.
+    os.environ.setdefault("PIP_CACHE_DIR", str(runtime.parent / "pip-cache"))
+    os.environ.update(HF_HOME=str(runtime / "hf-cache"), TMP=str(runtime), TEMP=str(runtime),
+                      HF_HUB_DISABLE_TELEMETRY="1")
     if "engine" in spec:
         install_cuda(spec, runtime)
     else:

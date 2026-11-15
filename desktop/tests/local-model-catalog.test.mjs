@@ -49,3 +49,17 @@ test('peer TTS calls honor the specified local worker even when the host prefers
  const output=await HomeNode.prototype.resource.call(node,'tts',{text:'测试',_route_spec:route},'phone');
  assert.equal(output.model,route.model);
 });
+
+test('a running desktop ASR does not change the status of an unsupported local model',async()=>{
+ const rows=JSON.parse(readFileSync(new URL('../../app/src/main/assets/local-models.json',import.meta.url)));
+ const catalog=Object.assign(Object.create(LocalModels.prototype),{
+  catalog:rows.filter(row=>['sensevoice-builtin','paraformer-zh-int8'].includes(row.id)),
+  jobs:new Map(),released:new Set(),n:{models:{asrReady:true}}
+ });
+ catalog.installed=row=>row.id==='sensevoice-builtin';
+ catalog.availability=async row=>row.requirements.desktop?'':'仅支持 Android 端侧运行';
+ const {entries}=await catalog.list();
+ assert.deepEqual(entries.map(row=>[row.id,row.status]),[
+  ['sensevoice-builtin','运行中'],['paraformer-zh-int8','不可用']
+ ]);
+});

@@ -131,7 +131,7 @@ async function localModelResources(section,s,packs){
      const card=el('article',undefined,'model-resource-card local-model-card');
      card.dataset.modelId=row.id;card.dataset.modelStatus=row.status;
      if(row.node)card.dataset.modelNode=row.node;
-     const head=el('div',undefined,'model-resource-title'),badge=el('span',row.job==='安装中'?'正在准备':row.status,'model-resource-state');
+     const head=el('div',undefined,'model-resource-title'),badge=el('span',row.job==='安装中'?(row.phase||'正在准备'):row.status,'model-resource-state');
      head.append(el('h3',row.label),badge);
      card.append(head,el('p',row.description||'','muted'),el('small',localModelRequirement(row,platform),'local-model-requirement'));
      if(row.reason||row.error||row.released)card.append(el('small',row.error||row.reason||'已释放资源','local-model-reason'));
