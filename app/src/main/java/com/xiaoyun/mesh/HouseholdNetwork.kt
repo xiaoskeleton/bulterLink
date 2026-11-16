@@ -17,7 +17,7 @@ internal class HouseholdNetwork(context: Context, private val changed: () -> Uni
     private val prefs = context.getSharedPreferences("private", Context.MODE_PRIVATE)
     private val kernel by lazy {
         fun asset(name: String) = context.assets.open("core/$name").bufferedReader().use { it.readText() }
-        MeshKernel(asset("mesh-rules.js"), asset("video-clip-gate.js"))
+        MeshKernel(asset("mesh-rules.js"), asset("video-clip-gate.js"), asset("household-assist.js"))
     }
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) = changed()

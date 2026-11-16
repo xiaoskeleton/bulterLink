@@ -11,8 +11,9 @@ final class MeshKernel {
     private final Function invoke;
     private final Function createGate;
     private final Function pushFrame;
+    private final Function invokeAssist;
 
-    MeshKernel(String meshSource, String videoSource) {
+    MeshKernel(String meshSource, String videoSource, String assistSource) {
         Context context = enter();
         try {
             scope = context.initSafeStandardObjects();
@@ -21,6 +22,9 @@ final class MeshKernel {
                 "(function (rule, args) { return JSON.stringify(MeshRules[rule].apply(null, JSON.parse(args))); })",
                 "mesh-kernel-adapter", 1, null);
             context.evaluateString(scope, videoSource, "core/video-clip-gate.js", 1, null);
+            context.evaluateString(scope, assistSource, "core/household-assist.js", 1, null);
+            invokeAssist = function(context,
+                "(function (rule, args) { return JSON.stringify(HouseholdAssist[rule].apply(null, JSON.parse(args))); })");
             createGate = function(context, "(function () { return new VideoClipGate(); })");
             pushFrame = function(context,
                 "(function (gate, args) { return JSON.stringify(gate.push.apply(gate, JSON.parse(args))); })");
@@ -33,6 +37,15 @@ final class MeshKernel {
         Context context = enter();
         try {
             return Context.toString(invoke.call(context, scope, scope, new Object[]{rule, jsonArgs}));
+        } finally {
+            Context.exit();
+        }
+    }
+
+    synchronized String assist(String rule, String jsonArgs) {
+        Context context = enter();
+        try {
+            return Context.toString(invokeAssist.call(context, scope, scope, new Object[]{rule, jsonArgs}));
         } finally {
             Context.exit();
         }

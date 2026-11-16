@@ -4,7 +4,7 @@ object VideoAnalysis{
  fun isUnchangedObservation(analysis:JSONObject?):Boolean{
   if(analysis?.optBoolean("no_change")!=true)return false
   if((analysis.optJSONArray("stillness_review")?.length()?:0)>0)return false
-  if(listOf("changes","event_operations","risks","baseline_updates").any{(analysis.optJSONArray(it)?.length()?:0)>0})return false
+  if(listOf("changes","event_operations","risks","baseline_updates","household_signals","control_gestures").any{(analysis.optJSONArray(it)?.length()?:0)>0})return false
   val matches=analysis.optJSONArray("rule_matches")
   if((0 until (matches?.length()?:0)).any{i->matches?.opt(i)!=null&&matches.optJSONObject(i)?.optBoolean("matches",true)!=false})return false
   val sightings=analysis.optJSONArray("sightings")
@@ -43,7 +43,7 @@ object VideoAnalysis{
    val stable=if(alias==null)value else known.getOrNull(alias.groupValues[1].toInt()-1).orEmpty()
    row.put("member_id",stable.takeIf{it.isNotBlank()&&(it in known||it in continuityIds)}.orEmpty())
   }
-  for(field in listOf("changes","sightings","activities","rule_matches","event_operations")){
+  for(field in listOf("changes","sightings","activities","rule_matches","event_operations","household_signals","control_gestures")){
    val rows=analysis.optJSONArray(field)?:continue
    for(i in 0 until rows.length()){
     val row=rows.optJSONObject(i)?:continue
@@ -111,7 +111,7 @@ object VideoAnalysis{
     else->error("无结构化结果")
    }
   }catch(_:Exception){throw IllegalArgumentException("视频模型返回了不完整或无效的 JSON")}
-  val arrays=listOf("changes","event_operations","activities","sightings","risks","rule_matches","baseline_updates","visible_objects","stillness_resolved")
+  val arrays=listOf("changes","event_operations","activities","sightings","risks","rule_matches","baseline_updates","visible_objects","stillness_resolved","household_signals","control_gestures")
   val objects=listOf("scene_comparison","deep_analysis","lens_obstruction","related_view_request","screen_region","possible_incident","stillness_watch")
   for(key in arrays)if(a.isNull(key))a.remove(key)
   val invalid=arrays.filter{a.has(it)&&a.optJSONArray(it)==null}

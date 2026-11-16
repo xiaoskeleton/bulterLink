@@ -358,7 +358,21 @@ async function showObjectDetails(s,item,description,refresh){
   },'primary');
   section.append(label,toolbar(save));save.disabled=true;panel.append(section,archive);
   return Promise.all([
-   api('life.object.profile',{id:item.id}).then(data=>{editor.value=data.body||'';editor.disabled=false;save.disabled=false}),
+   api('life.object.profile',{id:item.id}).then(data=>{
+    editor.value=data.body||'';editor.disabled=false;save.disabled=false;
+    const origin=el('section',undefined,'object-edit-section');
+    origin.append(el('h3','物品来源'));
+    if(data.observed_origin){
+     const evidence=data.observed_origin;
+     origin.append(el('p',[evidence.member_name?evidence.member_name+'带入家中':'拍到物品被带入家中',monitorDate(evidence.at_ms),evidence.room].filter(Boolean).join(' · ')));
+     appendEventLifecycleLink(origin,{kind:'object_interaction',object_name:item.name,input_device:evidence.camera,
+      at:new Date(evidence.at_ms).toISOString(),text:'带入家中',evidence:{event_key:evidence.event_key}});
+    }else origin.append(el('p','暂无入场证据','muted'));
+    const provenance=field(origin,'住户补充的来源',data.provenance||'');
+    provenance.maxLength=400;
+    origin.append(btn('保存来源',async()=>{const result=await api('life.object.edit',{id:item.id,provenance:provenance.value});provenance.value=result.provenance||'';notify('来源已保存')},'primary'));
+    section.after(origin);
+   }),
    showEntityRecords(archive,'object',item.id,item.name,'profile')
   ]);
  });

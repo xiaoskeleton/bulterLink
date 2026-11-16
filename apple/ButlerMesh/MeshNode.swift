@@ -592,6 +592,9 @@ final class MeshNode {
         let target: URL?
         if operation == "agent" {
             target = candidates.first { $0.1.resources["agent"] as? Bool == true }?.0
+        } else if operation.hasPrefix("assist.") {
+            target = candidates.first { $0.1.resources["household_assist_host"] as? String == "desktop" }?.0
+                ?? candidates.first { $0.1.resources["household_assist_host"] as? String == "android" }?.0
         } else {
             target = candidates.first { $0.1.resources["platform"] as? String != "ios" }?.0
         }

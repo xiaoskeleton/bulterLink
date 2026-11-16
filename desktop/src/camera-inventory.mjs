@@ -31,6 +31,7 @@ export async function cameraInventory(node,camera,frame,{historical=false}={}){
  const analysis=resolveVideoMemberReferences(parseAnalysis(normalized),sent?.member_reference_ids);
  if(analysis.invalid_frame===true)throw Error('当前画面为加载、离线或报错界面，等待有效画面');
  if(!Array.isArray(analysis.sightings))throw Error('物品盘点未返回 sightings 数组');
+ for(const row of analysis.sightings)delete row.motion;
  if(!historical){
   await verifyVideoPeople(node,analysis,[frame],at,sent?.member_reference_ids||[]);
   await observeNewMembers(node,analysis,[frame],camera,at);

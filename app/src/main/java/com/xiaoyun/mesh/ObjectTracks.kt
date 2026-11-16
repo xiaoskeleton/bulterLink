@@ -59,6 +59,13 @@ internal class ObjectTracks(private val node:MeshNode) {
     if(previous.optString("camera")!=camera)event.put("previous_room",previous.optString("room"))
    }
    node.route("put",JSONObject().put("key",prefix+track+"/"+id).put("value",event))
+   if(motion.optBoolean("entry_from_outside")&&evidence.optLong("from_ms",at)<at){
+    val originKey="scene/object-origins/$track"
+    val previousOrigin=node.store.get(originKey)?.optJSONObject("value")
+    val args=JSONArray().put(motion).put(event).put(previousOrigin?:JSONObject.NULL)
+    val origin=node.meshKernel.assist("objectEntry",args.toString())
+    if(origin!="null")node.route("put",JSONObject().put("key",originKey).put("value",JSONObject(origin)))
+   }
   }
   return links
  }

@@ -13,6 +13,7 @@ export function briefPreviousAnalysis(analysis){
   sightings:select(analysis.sightings,['name','kind','member_id','position'],8)};
 }
 export function isUnchangedObservation(analysis){
+ if(analysis?.household_signals?.length||analysis?.control_gestures?.length)return false;
  return analysis?.no_change===true&&
   !['changes','event_operations','risks','baseline_updates'].some(key=>analysis[key]?.length)&&
   !analysis.rule_matches?.some(match=>match&&match.matches!==false)&&
@@ -65,7 +66,7 @@ export function resolveVideoMemberReferences(analysis,ids=[],continuityIds=[]){
   const stable=alias?ids[Number(alias[1])-1]:value;
   if(Object.hasOwn(row,'member_id'))row.member_id=allowed.has(stable)?stable:'';
  };
- for(const field of ['changes','sightings','activities','rule_matches','event_operations'])
+ for(const field of ['changes','sightings','activities','rule_matches','event_operations','household_signals','control_gestures'])
   for(const row of Array.isArray(analysis[field])?analysis[field]:[]){
    resolve(row);
    resolve(row?.motion);
@@ -84,7 +85,7 @@ export function parseAnalysis(text){
   a=JSON.parse(fenced.length===1?fenced[0][1]:raw);
   if(Array.isArray(a)&&a.length===1&&!isEventOperation(a[0]))a=a[0];
  }catch{throw Error('视频模型返回了不完整或无效的 JSON');}
- const arrays=['changes','event_operations','activities','sightings','risks','rule_matches','baseline_updates','visible_objects','stillness_resolved'];
+ const arrays=['changes','event_operations','activities','sightings','risks','rule_matches','baseline_updates','visible_objects','stillness_resolved','household_signals','control_gestures'];
  const objects=['scene_comparison','deep_analysis','lens_obstruction','related_view_request','screen_region','possible_incident','stillness_watch'];
  const isObject=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
  if(Array.isArray(a)&&a.length&&a.every(isEventOperation))a={event_operations:a};

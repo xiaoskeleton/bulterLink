@@ -32,7 +32,7 @@ class VoiceDialogue(val node:MeshNode,val inputId:String=node.id,val isListening
   group.open(conversation,now,seconds);node.publish(JSONObject().put("type","listening").put("until",until))
  }
  @Synchronized private fun closeWindow(){group.close();promptUntil=0;node.publish(JSONObject().put("type","listening").put("until",0))}
- @Synchronized fun add(result:JSONObject,file:String,start:Long,silence:Boolean){
+ @Synchronized fun add(result:JSONObject,file:String,start:Long,silence:Boolean,rawPcm:ByteArray?=null){
   val groups=result.optJSONArray("speakers");val rows=if(groups==null||groups.length()==0)JSONArray().put(JSONObject().put("text",result.optString("text")).put("speaker",JSONObject().put("name","未知用户")).put("start",0).put("end",result.optDouble("audio_seconds")))else groups
   if(node.echo.isReplay(start,start+(result.optDouble("audio_seconds",10.0)*1000).toLong())){pending.clear();node.record("reference_playback_transcript",JSONObject().put("test",true).put("text",result.optString("text")).put("source_audio",file).put("start_ms",start));return}
   val enrollmentGuards=node.store.prefix("runtime/voice-enrollment/");val enrolling=enrollmentGuards.keys().asSequence().any{val v=enrollmentGuards.optJSONObject(it);v!=null&&((v.optBoolean("active")&&v.optLong("expires_at")>System.currentTimeMillis())||(v.optLong("started_ms")>0&&start<=v.optLong("ended_ms")&&start+(result.optDouble("audio_seconds",10.0)*1000).toLong()>=v.optLong("started_ms")))};if(enrolling){pending.clear();fragments.clear();return}
@@ -40,15 +40,25 @@ class VoiceDialogue(val node:MeshNode,val inputId:String=node.id,val isListening
   for(i in 0 until rows.length()){
    val row=rows.getJSONObject(i);val text=row.optString("text").trim();val raw=row.optString("raw_text");if(!EventDatabase.hasTranscriptText(text))continue
    val began=start+(row.optDouble("start",0.0)*1000).toLong();val ended=start+(row.optDouble("end",result.optDouble("audio_seconds",10.0))*1000).toLong()
-   val speaker=row.optJSONObject("speaker")?:JSONObject().put("name","未知用户");node.speakers.acceptReference(identity(speaker),row.optJSONObject("voice_reference"))
+   var speaker=row.optJSONObject("speaker")?:JSONObject().put("name","未知用户");node.speakers.acceptReference(identity(speaker),row.optJSONObject("voice_reference"))
    val voice=node.speakers.sessionVector(identity(speaker))
    if(node.echo.matches(text,began,ended)||(raw.isNotEmpty()&&node.echo.matches(raw,began,ended))){node.record("transcript_filtered_echo",JSONObject().put("text",text).put("speaker",speaker).put("source_audio",file).put("input_device",inputId).put("start_ms",began).put("end_ms",ended).put("reason","播报文本匹配"));continue}
    val tailMs=if(ended-began<=900&&!text.contains(node.wakeKeyword())&&speaker.optString("member_id").isBlank())900L else 0L
    val playing=node.playbackReferences(inputId,group.session,began-tailMs,ended);if(playing.isNotEmpty()){val threshold=node.store.get("config/voice")?.optJSONObject("value")?.optDouble("continuationSimilarity",.55)?:.55;if(playing.any{!it.local&&it.session!=group.session}||row.optBoolean("overlap")||!group.isInitiator(speaker,voice,threshold)){node.record("transcript_filtered_playback",JSONObject().put("text",text).put("speaker",speaker).put("input_device",inputId).put("source_audio",file).put("start_ms",began).put("end_ms",ended).put("reason","播报期间仅对话发起人可打断"));continue};val request=active;if(request!=null&&request.session==group.session&&node.playbackReferences(inputId,request.session,System.currentTimeMillis(),System.currentTimeMillis()+1).any{it.local||it.session==request.session}){request.interrupted=true;node.speechTasks.interruptConversation(request.session);node.record("voice_playback_interrupted",JSONObject().put("conversation_id",request.session).put("input_device",inputId).put("speaker",speaker))}}
+   val fused=if(!enrolling&&!testing&&!result.optBoolean("archive_only")&&!row.optBoolean("overlap")&&playing.isEmpty())
+    node.householdAssist.speech(inputId,began,ended,text,speaker,row,rawPcm,start) else null
+   fused?.optJSONObject("speaker")?.let{speaker=it}
+   if(fused?.optBoolean("handled")==true){
+    val reply=fused.optString("reply")
+    if(reply.isNotBlank())node.route("speak",JSONObject().put("text",reply).put("_input_device",inputId))
+    continue
+   }
+   val grounding=fused?.optJSONObject("grounded")
+   val commandText=if(grounding==null)text else text+"（手势确认目标："+grounding.optString("name")+"；设备 ID "+grounding.optString("target_id")+"）"
    node.record(if(testing)"voice_test_segment"else"transcript",JSONObject().put("test",testing).put("archive_only",result.optBoolean("archive_only")).put("text",text).put("raw_text",raw.ifBlank{null}).put("speaker",speaker).put("local_speaker",row.optString("local_speaker")).put("overlap",row.optBoolean("overlap")).put("input_device",inputId).put("source_audio",file).put("processing_ms",result.optLong("processing_ms")).put("asr_model",result.optString("asr_model")).put("trace_call_id",result.optString("trace_call_id").ifBlank{null}).put("start_ms",began).put("end_ms",ended))
    if(result.optBoolean("archive_only"))continue;
    if(testing){node.publish(JSONObject().put("type","caption").put("speaker",SpeakerMatch.displayName(speaker)).put("text",text).put("duration_ms",6500));continue}
-   fragments.add(ConversationVoices.Fragment(text,JSONObject(speaker.toString()),began,ended,file,voice,row.optBoolean("overlap")))
+   fragments.add(ConversationVoices.Fragment(commandText,JSONObject(speaker.toString()),began,ended,file,voice,row.optBoolean("overlap")))
   }
   if(testing||result.optBoolean("archive_only")){pending.clear();fragments.clear();return};if(!silence)return
   val collected=fragments.toList();fragments.clear();val config=node.store.get("config/voice")?.optJSONObject("value")?:JSONObject();val batch=group.collect(collected,node.wakeKeyword(),active!=null||queue.isNotEmpty(),System.currentTimeMillis(),config.optInt("continuationSeconds",10),config.optDouble("continuationSimilarity",.55).coerceIn(.35,.95),promptUntil>System.currentTimeMillis())?:return

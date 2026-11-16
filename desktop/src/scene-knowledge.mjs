@@ -649,7 +649,7 @@ export class SceneKnowledge{
   const card=readCard?[...new Set(cards)].find(key=>this.node.store.value(key)?.name):undefined;
   return {id:card||(root.startsWith('track:')?root.slice(6):root),aliases:[...new Set([...aliases,...cards])]};
  }
- objectEdits(identity,index,fields=['name','body','color','feature','position']){
+ objectEdits(identity,index,fields=['name','body','color','feature','position','provenance']){
   const entries=identity.aliases.flatMap(id=>fields.flatMap(field=>{
    const key='scene/object-edits/'+hash(id)+'/'+field;
    return [key.replace('object-edits/','object-archive-edits/'),key].flatMap((key,i)=>{
@@ -660,7 +660,7 @@ export class SceneKnowledge{
   })).sort((a,b)=>a.resident-b.resident||a.clock.localeCompare(b.clock));
   return Object.fromEntries(entries.map(({field,text})=>[field,text]));
  }
- editObject({id,name,body}){
+ editObject({id,name,body,provenance}){
   const identity=this.objectIdentity(id);
   this.objectContext(identity.id);
   const updates=[];
@@ -671,6 +671,10 @@ export class SceneKnowledge{
   if(body!==undefined){
    if(typeof body!=='string'||body.trim().length>6000)throw Error('详细档案最多 6000 字');
    updates.push(['body',body.trim()]);
+  }
+  if(provenance!==undefined){
+   if(typeof provenance!=='string'||provenance.trim().length>400)throw Error('来源说明最多 400 字');
+   updates.push(['provenance',provenance.trim()]);
   }
   for(const [field,text] of updates)this.node.store.put('scene/object-edits/'+hash(identity.id)+'/'+field,{text});
   return {saved:true,...this.objectEdits(identity)};
@@ -971,11 +975,15 @@ export class SceneKnowledge{
   return {profileIds};
  }
  objectProfile(id){
-  const identity=this.objectIdentity(id),{profileIds}=this.objectContext(identity.id);
+  const identity=this.objectIdentity(id),{profileIds,trackIds}=this.objectContext(identity.id);
   const edits=this.objectEdits(identity);
   const records=profileIds.flatMap(subject=>this.node.knowledge.read({kind:'object',id:subject,limit:24,origin:'archive'}).records);
   if(edits.body)records.unshift({title:'物品档案',body:edits.body,origin:'resident'});
-  return {body:edits.body||'',records:[...new Map(records.map(row=>[row.title+'\n'+row.body,row])).values()].slice(0,24)};
+  const origin=trackIds.map(track=>this.node.store.value('scene/object-origins/'+track)).filter(Boolean)
+   .sort((a,b)=>a.at_ms-b.at_ms)[0];
+  return {body:edits.body||'',provenance:edits.provenance||'',observed_origin:origin?{
+   ...origin,member_name:origin.member_id?this.node.store.value('people/'+origin.member_id+'/profile')?.name:undefined
+  }:undefined,records:[...new Map(records.map(row=>[row.title+'\n'+row.body,row])).values()].slice(0,24)};
  }
  references(name,cameras){
   const groups=this.objectMergeGroups(),deleted=this.deletedObjectRoots(groups);

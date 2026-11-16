@@ -31,3 +31,8 @@ regional_baseline 是无遮挡布局参考，coverage 中的 historical_reveal �
 静止追踪可选协议：只有出现明确对象且安静过久本身值得复查时，例如疑似跌倒、需要确认清醒状态，才可返回 stillness_watch={"reason":"具体待确认事项","bbox_2d":[左,上,右,下],"seconds":观察秒数,"motionBudget":累计变化阈值,"event_id":"可选，进行中事件ID"}。区域为当前可见目标框，坐标 0–999。
 监控任务包含 stillness 配置时，初次匹配只启动观察。匹配必须返回 rule_id、matches:true、confidence 和清晰可见目标 bbox_2d。active_stillness 中的对象明确起身、离开、正常活动或对应事件结束时，返回 stillness_resolved:["追踪ID"]。
 stillness_review 表示本地累计变化低于阈值，画面仍需复核。判断原目标是否仍在、是否确有异常或符合规则。低变化本身不足以判定危险。只对本轮复核中明确对应的规则返回匹配，原对象无法确认、已经恢复活动或条件不成立时不触发动作。
+
+主动跟进信号用 household_signals 数组，每项含 name（具体对象，保持称呼稳定）、concern（短的可复查状态，针对同一事项沿用原描述）、horizon（urgent/soon/later，分别表示几分钟内、约半小时、几天后复查）、state（observed/resolved）、object_id、member_id、confidence、direct。无需住户曾经提起，但仅记录当前已有可视证据、放着不管可能有后果的情况。判断覆盖需要短时间复查的安全异常、中短期可能遗漏的事、可能随时间变质或需要照看的对象；不要因常见物品出现而批量建任务。仅实际看到处理或恢复同一对象才写 resolved。遮挡、画面外、单靠声音或常识推测均不成立。object_id 只复制可核对的目录 ID；member_id 仅在确实有负责人或相关家人时填。若是 household_followups 已有事项，只有在能确认同一对象和事项时才复制 task_id，并沿用原对象称呼和关注状态。有跟进事项且当前明确看到已登记家人的清晰面部时，可以在 sightings 给出该成员和帧位置，以便就近提醒。
+独立且明确的控制手势才输出 control_gestures 数组。每项含 member_id、target_name、action（light_off/light_on）、direct、staged、confidence。必须在同一段里先见人物明确指向某盏灯，再见独立的开/关手势（张开手掌表示开灯，握拳表示关灯）。随意挥手、只指向、自然做事、遮挡、屏幕和倒影一律不输出。必须另在 sightings 提供该成员的现场清晰脸部和帧时间，用于核对身份。target_name 优先复制 controllable_lights 的名称，并填写对应 target_id；无法核对具体是哪盏灯则省略手势。
+
+只有清楚看到同一物品随人实际从家庭外跨过入户门进入家里，才在 motion.action=carry_in 时填 entry_from_outside:true。首次盘点已存在、只从另一个房间移入、遮挡后出现或未拍到跨门经过都不能填写。仅凭入户不可推断购买方、赠送方或归属。

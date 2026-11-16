@@ -847,7 +847,7 @@ internal class SceneKnowledge(private val node:MeshNode){
   val card=if(readCard)cards.firstOrNull{value(it).optString("name").isNotBlank()}else null
   return (card?:root.removePrefix("track:")) to (refs.map{it.removePrefix("track:")}+cards).distinct()
  }
- fun objectEdits(identity:Pair<String,List<String>>,index:JSONObject?=null,fields:List<String> = listOf("name","body","color","feature","position")):Map<String,String>{
+ fun objectEdits(identity:Pair<String,List<String>>,index:JSONObject?=null,fields:List<String> = listOf("name","body","color","feature","position","provenance")):Map<String,String>{
   return identity.second.flatMap{id->fields.flatMap{field->
    val suffix=hash(id)+"/"+field
    listOf("scene/object-archive-edits/","scene/object-edits/").mapIndexedNotNull{origin,prefix->
@@ -872,6 +872,11 @@ internal class SceneKnowledge(private val node:MeshNode){
    val body=args.opt("body") as? String
    require(body!=null&&body.trim().length<=6000){"详细档案最多 6000 字"}
    updates["body"]=body.trim()
+  }
+  if(args.has("provenance")){
+   val text=args.opt("provenance") as? String
+   require(text!=null&&text.trim().length<=400){"来源说明最多 400 字"}
+   updates["provenance"]=text.trim()
   }
   for((field,text) in updates)put("scene/object-edits/"+hash(identity.first)+"/"+field,JSONObject().put("text",text))
   return JSONObject(objectEdits(identity)).put("saved",true)
@@ -1252,12 +1257,19 @@ internal class SceneKnowledge(private val node:MeshNode){
  fun objectProfile(id:String):JSONObject{
   val identity=objectIdentity(id)
   val detail=objectContext(identity.first)
-  val body=objectEdits(identity)["body"].orEmpty()
+  val edits=objectEdits(identity)
+  val body=edits["body"].orEmpty()
   val records=detail.profileIds.flatMap{subject->
    rows(node.knowledge.read(JSONObject().put("kind","object").put("id",subject).put("limit",24).put("origin","archive")).optJSONArray("records"),24)
   }
   val resident=if(body.isBlank())emptyList() else listOf(JSONObject().put("title","物品档案").put("body",body).put("origin","resident"))
-  return JSONObject().put("body",body).put("records",JSONArray((resident+records).distinctBy{it.optString("title") to it.optString("body")}.take(24)))
+  val origin=detail.tracks.mapNotNull { node.store.get("scene/object-origins/$it")?.optJSONObject("value") }
+   .minByOrNull { it.optLong("at_ms") }
+  origin?.let {
+   val member=it.optString("member_id")
+   if(member.isNotBlank())it.put("member_name",value("people/$member/profile").optString("name"))
+  }
+  return JSONObject().put("body",body).put("provenance",edits["provenance"].orEmpty()).put("observed_origin",origin).put("records",JSONArray((resident+records).distinctBy{it.optString("title") to it.optString("body")}.take(24)))
  }
  fun referenceList(name:String,includeImages:Boolean):JSONObject{
   require(normalized(name).isNotBlank()){"请输入物体名称"}

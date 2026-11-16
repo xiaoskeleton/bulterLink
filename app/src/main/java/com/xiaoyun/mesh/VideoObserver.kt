@@ -61,9 +61,12 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
     val analysis=VideoAnalysis.resolveMemberReferences(VideoAnalysis.parse(normalized),audit.optJSONArray("member_reference_ids"))
     require(!analysis.optBoolean("invalid_frame")){"当前画面为加载、离线或报错界面，等待有效画面"}
     require(analysis.optJSONArray("sightings")!=null){"物品盘点未返回 sightings 数组"}
+    analysis.optJSONArray("sightings")?.let{for(i in 0 until it.length())it.optJSONObject(i)?.remove("motion")}
     node.observedMembers.verifyPeople(analysis,listOf(frame),frame.time,audit.optJSONArray("member_reference_ids"))
     node.observedMembers.observe(analysis,listOf(frame),camera,frame.time)
-    val event=node.record("camera_inventory",JSONObject().put("camera",camera).put("room_id",room).put("at",Instant.ofEpochMilli(frame.time)).put("analysis",analysis))
+    val inventory=JSONObject().put("camera",camera).put("room_id",room).put("at",Instant.ofEpochMilli(frame.time)).put("analysis",analysis)
+    val event=node.record("camera_inventory",inventory)
+    if(event.isNotBlank())node.householdAssist.observe(inventory,event)
     val evidence=JSONObject().put("event_key",event).put("source_device_id",camera).put("owner_node_id",node.id).put("from_ms",frame.time).put("to_ms",frame.time)
     val saved=scene.archive(camera,analysis,listOf(frame),evidence,objects.anchors,objects.hints,inventory=true)
     val state=JSONObject().put("room_id",room).put("at",frame.time).put("saved",saved).put("version",inventoryVersion)
@@ -204,6 +207,8 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
   if(personAnchors.isNotEmpty())context.put("confirmed_person_tracks",JSONArray(personAnchors.map{anchor->JSONObject().put("member_id",anchor.memberId).put("at",Instant.ofEpochMilli(anchor.at).toString()).put("bbox_2d",JSONArray(anchor.box)).put("name",node.store.get("people/${anchor.memberId}/profile")?.optJSONObject("value")?.optString("name"))}))
   val objectAnalysis=node.timeline.sceneKnowledge.objectAnalysis(feed.sourceId,selected.first().time,selected.first().jpeg,compact)
   context.put("first_frame_objects",objectAnalysis.hints)
+  node.householdAssist.context(feed.sourceId).takeIf{it.length()>0}?.let{context.put("household_followups",it)}
+  node.householdAssist.lightContext(feed.sourceId).takeIf{it.length()>0}?.let{context.put("controllable_lights",it)}
   if(clip.reason in listOf("activity_settled","stable_change_since_review"))context.put("activity_settled_check",true)
   clip.stillness?.let{context.put("stillness_review",it)}
   stillness.context().takeIf{it.length()>0}?.let{context.put("active_stillness",it)}
@@ -230,6 +235,7 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
    val lifecycle=eventLifecycle.apply(parsed,clip,feed.sourceId,eventKey,ongoingEvents,objectAnalysis.hints)
    exerciseGate.analyzed(parsed,clip.end,lifecycle.lowUpdatesOnly,lifecycle.highPriority)
    node.timeline.observe(event,eventKey)
+   node.householdAssist.observe(event,eventKey)
    val evidence=JSONObject().put("event_key",eventKey).put("source_device_id",feed.sourceId).put("owner_node_id",node.id).put("from_ms",clip.start).put("to_ms",clip.end)
    node.timeline.sceneKnowledge.recordRegions(feed.sourceId,parsed,evidence)
    node.pool.submit{runCatching{node.timeline.sceneKnowledge.archive(feed.sourceId,parsed,clip.frames,evidence,objectAnalysis.anchors,objectAnalysis.hints)}

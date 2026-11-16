@@ -1,10 +1,11 @@
+import householdAssist from '../../app/src/main/assets/core/household-assist.js';
 import {createHash} from 'node:crypto';
 import {objectLabel} from './object-identity.mjs';
 
 const prefix = 'scene/object-events/';
 const actions = new Set(['pickup','carry_out','carry_in','put_down','drink','use','move']);
 const carrying = new Set(['pickup','carry_in','drink','use']);
-const normalize = value => String(value || '').normalize('NFKC').toLowerCase().replace(/[^p{L}p{N}]/gu,'');
+const normalize = value => String(value || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
 const string = (value, limit=120) => typeof value==='string' ? value.trim().slice(0,limit) : '';
 const hash = value => createHash('sha256').update(value).digest('hex').slice(0,24);
 
@@ -48,6 +49,9 @@ export class ObjectTracks {
    const event={id,track_id,name,camera,room,room_id:evidence.room_id,position,action,member_id,at_ms:at,
     event_key:evidence.event_key,previous_event_key:previous?.event_key,previous_room:previous?.camera!==camera?previous?.room:undefined};
    this.store.put(prefix+track_id+'/'+id,event);
+   const originKey='scene/object-origins/'+track_id;
+   const origin=evidence.from_ms<at?householdAssist.objectEntry(motion,event,this.store.value?.(originKey)):null;
+   if(origin)this.store.put(originKey,origin);
   }
   return links;
  }
