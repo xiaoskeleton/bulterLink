@@ -86,6 +86,37 @@ test('an external camera produces an observation while its original recording is
 });
 
 
+test('an authenticated iPhone enters the shared analysis pipeline with its own camera identity',async()=>{
+ const node=new HomeNode({project:path.resolve('.'),root:fs.mkdtempSync(path.resolve('desktop/data/tests/ios-vision-')),secret:'synthetic-phone-test-secret-123456789'});
+ const sender='iphone-test',start=Date.now()-3500,end=start+2000;
+ const jpeg=Buffer.from([255,216,255,217]).toString('base64');
+ const clip={start_ms:start,end_ms:end,frames:[start,end].map(time_ms=>({time_ms,jpeg,score:.1}))};
+ node.running=true;
+ try{
+  node.store.configure('video',{enabled:true});
+  node.store.configure('pipeline',{stages:{vision:[{model:'qwen3.8-omni-flash',inputs:['image','video']}]}});
+  node.mesh.peers.set('http://127.0.0.1:18800',{id:sender,seenAt:Date.now(),trusted:true,resources:{platform:'ios'}});
+  node.models.describe=async(frames,prompt,{video,onMedia})=>{
+   assert.equal(video,null);
+   assert.equal(frames.length,2);
+   onMedia({type:'frames',audio_present:false});
+   return JSON.stringify({caption:'iPhone 采集画面',changes:[],risks:[],rule_matches:[]});
+  };
+  await assert.rejects(node.resource('capture.ios.clip',clip,sender),/在线认证/);
+  node.mesh.members.add(sender);
+  await assert.rejects(node.resource('capture.ios.clip',{...clip,frames:[...clip.frames].reverse()},sender),/画面帧无效/);
+  assert.deepEqual(await node.resource('capture.ios.clip',clip,sender),{accepted:true});
+  assert.deepEqual(await node.resource('capture.ios.clip',clip,sender),{accepted:false});
+  await node.iosCapture.get(sender).job;
+  const observation=node.store.value('observations/latest/'+sender);
+  assert.equal(observation.source_device_id,sender);
+  assert.equal(observation.analysis.caption,'iPhone 采集画面');
+ }finally{
+  node.running=false;
+  await node.close();
+ }
+});
+
 test('desk activity survives quiet breaks and daily greetings expire per member',()=>{
  const gate=new OngoingExerciseGate();
  const desk={activity_transition:'continuing',changes:[{subject:'甲',member_id:'one',change:'抬起右手触碰眼镜边缘'}],activities:[{subject:'甲',member_id:'one',type:'other',status:'active',confidence:.95}]};

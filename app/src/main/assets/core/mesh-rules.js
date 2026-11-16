@@ -5,6 +5,20 @@
       return Math.floor(size / 2) + 1;
     },
 
+    captureClipProblem(start, end, frames, now) {
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start ||
+          end - start > 15000 || end < now - 45000 || end > now + 5000 ||
+          !Array.isArray(frames) || frames.length < 1 || frames.length > 6) return 'clip';
+      var latest = start - 1;
+      for (var index = 0; index < frames.length; index++) {
+        var frame = frames[index];
+        if (!frame || !Number.isSafeInteger(frame.time) || frame.time <= latest || frame.time > end ||
+            !Number.isSafeInteger(frame.size) || frame.size < 4 || frame.size > 550000) return 'frame';
+        latest = frame.time;
+      }
+      return '';
+    },
+
     syncRequest(id, members, outgoing, receivedCursor) {
       return {
         id,

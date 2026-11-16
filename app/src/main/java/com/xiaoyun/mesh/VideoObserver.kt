@@ -174,6 +174,18 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
   lastSettledReview=end
   return VideoClipGate.Clip(frames,frames.first().time,end,"activity_settled")
  }
+ @Synchronized fun processingRemote()=busy
+ @Synchronized fun receiveRemote(clip:VideoClipGate.Clip):Boolean{
+  if(!node.running||busy||queue.isNotEmpty()||node.store.get("config/model_runtime")?.optJSONObject("value")?.optBoolean("paused")==true)return false
+  val global=node.store.get("config/video")?.optJSONObject("value")?:JSONObject()
+  val enabled=global.optJSONObject("cameras")?.optJSONObject(feed.sourceId)?.optBoolean("enabled",global.optBoolean("enabled"))?:global.optBoolean("enabled")
+  val focuses=activeAttention(System.currentTimeMillis())
+  if(!enabled&&focuses.isEmpty())return false
+  val audio=JSONObject().put("audio_present",false).put("reason","not_attached")
+  queue.add(Job(clip,focuses,audio,null))
+  drain()
+  return true
+ }
  @Synchronized private fun drain(){if(busy||queue.isEmpty()||!node.running)return;val job=queue.removeFirst();busy=true;node.pool.submit{try{analyze(job.clip,job.focuses,job.audio,job.video)}catch(e:Exception){exerciseGate.analyzed(null,job.clip.end);node.record("video_error",JSONObject().put("camera",feed.sourceId).put("error",e.message))}finally{synchronized(this){busy=false;drain()}}}}
  private fun analyze(clip:VideoClipGate.Clip,focuses:List<JSONObject>,capturedAudio:JSONObject,capturedVideo:java.util.concurrent.Future<JSONObject>?){
   val selected=VideoKeyframes.select(clip.frames);if(selected.isEmpty())return

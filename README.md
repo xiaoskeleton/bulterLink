@@ -84,11 +84,19 @@ enrollment request, or paste an invitation. The existing household approves a
 request from **设备 → 家庭终端**. The household key stays in the iPhone Keychain
 and replicated operations stay in a local SQLite database.
 
-The current iPhone target supports enrollment, bidirectional synchronization,
-household votes, room settings and commands through online capability hosts.
-The camera, microphone, local speech models and background surveillance have
-yet to be integrated on iPhone. Foreground participation uses the existing
-household membership and quorum rules.
+Enable the camera and microphone in **设备 → 家庭终端** and grant iOS capture
+permissions. With capture active, keep the app in the foreground. Capture
+prevents automatic screen locking and stops when the app goes into the
+background. An iPhone camera provides previews, local recordings and keyframes
+for the same family video analysis used by updated Windows, Mac and Android
+nodes with a configured vision route. Other family terminals can access
+recordings while the iPhone is online.
+
+Use the local model panel to install SenseVoice, ERes2NetV2 with Pyannote, and
+Silero VAD for local transcription, speaker matching and speech detection.
+Downloads are verified against the shared model catalog. An online household
+ASR host can transcribe when the iPhone ASR model is unavailable. The simulator
+can run the shared UI and network protocols. Camera capture requires an iPhone.
 
 ### Mac window video input
 

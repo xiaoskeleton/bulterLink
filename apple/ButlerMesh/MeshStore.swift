@@ -58,13 +58,13 @@ final class MeshStore {
     }
 
     @discardableResult
-    func put(_ key: String, _ value: Fields, node: String) throws -> Fields {
+    func put(_ key: String, _ value: Fields, node: String, deleted: Bool = false) throws -> Fields {
         let id = UUID().uuidString.lowercased()
         let latest = try query("SELECT clock FROM kv ORDER BY clock DESC LIMIT 1") { statement in
             sqlite3_step(statement) == SQLITE_ROW ? Int64(string(statement, 0).prefix(16)) ?? 0 : 0
         }
         let clock = String(format: "%016lld", max(now(), latest + 1)) + ":" + node + ":" + id
-        let op: Fields = ["id": id, "node": node, "key": key, "clock": clock, "value": value, "deleted": false]
+        let op: Fields = ["id": id, "node": node, "key": key, "clock": clock, "value": value, "deleted": deleted]
         try merge([op])
         return op
     }

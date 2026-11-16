@@ -1,0 +1,38 @@
+import rules from '../../app/src/main/assets/core/mesh-rules.js';
+import {Media} from './media.mjs';
+
+export async function receiveIOSClip(node, payload, sender) {
+ const peer=node.mesh.live().find(peer=>peer.id===sender);
+ if(!node.mesh.members.has(sender)||peer?.resources?.platform!=='ios')throw Error('画面分析需要在线认证的 iPhone 终端');
+ const {start_ms:start,end_ms:end,frames:rows}=payload;
+ const now=Date.now();
+ const metadata=Array.isArray(rows)&&rows.length<=6?rows.map(frame=>({
+  time:frame?.time_ms,size:typeof frame?.jpeg==='string'?frame.jpeg.length:0
+ })):null;
+ const problem=rules.captureClipProblem(start,end,metadata,now);
+ if(problem)throw Error(problem==='clip'?'画面片段无效':'画面帧无效');
+ const frames=rows.map(({time_ms:time,jpeg,score})=>{
+  if(!jpeg.startsWith('/9j/'))throw Error('画面帧无效');
+  return {time,jpeg,score:Number.isFinite(score)?Math.max(0,Math.min(score,1)):0};
+ });
+ const config=node.store.value('config/video',{});
+ const enabled=config.cameras?.[sender]?.enabled??config.enabled;
+ const attention=Object.values(node.store.prefix('config/attention/')).filter(row=>
+  row.enabled!==false&&row.expiresAt>now&&(!row.camera||row.camera===sender));
+ if((!enabled&&!attention.length)||node.store.value('config/model_runtime',{}).paused)return {accepted:false};
+ node.iosCapture??=new Map();
+ for(const [id,entry] of node.iosCapture)if(!entry.job&&entry.end<now-300000)node.iosCapture.delete(id);
+ let entry=node.iosCapture.get(sender);
+ if(!entry){
+  if(node.iosCapture.size>=12)throw Error('画面分析来源过多');
+  entry={media:new Media(node,sender),end:0};
+  node.iosCapture.set(sender,entry);
+ }
+ if(entry.job||end<=entry.end)return {accepted:false};
+ entry.end=end;
+ entry.job=entry.media.analyze(attention,{frames,start,end,reason:'ios_foreground',remoteKeyframes:true},
+  {meta:{audio_present:false,reason:'not_attached'}})
+  .catch(error=>{if(node.running)node.record('video_error',{camera:sender,error:error.message})})
+  .finally(()=>{entry.job=null});
+ return {accepted:true};
+}

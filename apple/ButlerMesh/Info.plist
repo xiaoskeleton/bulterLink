@@ -9,6 +9,8 @@
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundleVersion</key><string>1</string>
+    <key>NSCameraUsageDescription</key><string>在前台开启后，将这台 iPhone 用作家庭摄像头。</string>
+    <key>NSMicrophoneUsageDescription</key><string>在前台识别家庭语音、录入声纹，并为录像提供可选音轨。</string>
     <key>NSLocalNetworkUsageDescription</key><string>发现家庭终端、同步家庭资料并使用家庭设备。</string>
     <key>NSBonjourServices</key><array><string>_xiaoyun._tcp</string></array>
     <key>NSAppTransportSecurity</key>

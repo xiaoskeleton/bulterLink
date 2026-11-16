@@ -22,7 +22,7 @@ function providerAuthorizations(){const d=modal('云模型授权'),catalog=house
 
 const modelStageNames={task:'任务处理',fast:'任务处理',deep:'任务处理',archive:'资料归纳',compression:'上下文压缩',vision:'视觉分析',asr:'语音转写',speaker:'声纹识别',tts:'语音合成'};
 async function modelResourcesPage(main,s){
- const [packs,configured]=await Promise.all([api('models.list'),api('model.gateways.list')]);if(s.resources?.models_paused||s.data?.['config/model_runtime']?.paused)main.append(el('p','模型调用已暂停：费用排查期间不会发起新的模型请求。','model-paused-notice'));
+ const [packs,configured]=await Promise.all([api('models.list'),s.resources?.platform==='ios'?api('model.gateways.list').catch(()=>({gateways:[]})):api('model.gateways.list')]);if(s.resources?.models_paused||s.data?.['config/model_runtime']?.paused)main.append(el('p','模型调用已暂停：费用排查期间不会发起新的模型请求。','model-paused-notice'));
  const heading=el('div',undefined,'model-resource-heading');heading.append(el('div',undefined,'model-resource-intro'),toolbar(btn('云模型授权',providerAuthorizations),btn('添加模型接入',()=>modelGatewayEditor(),'primary')));heading.firstChild.append(el('h2','模型资源'),el('p','统一管理云模型、自定义网关和家庭端侧模型。','muted'));main.append(heading);
  if(s.resources?.agent_gateway)heading.lastChild.append(btn('Agent 网关',agentGatewayDialog));
  const catalog=householdModelCatalog(s),groups=new Map();for(const m of catalog.filter(m=>m.kind==='cloud'&&m.vendor!=='local')){const key=m.vendor+':'+m.model+':'+m.url;if(!groups.has(key))groups.set(key,{...m,sources:[]});groups.get(key).sources.push(m)}
@@ -49,6 +49,7 @@ const collapsedModelGroups=new Set();
 const localModelStages={asr:'语音转写',speaker:'声纹识别与多人分段',vad:'语音活动检测',tts:'语音合成',model:'文字理解',vision:'视觉理解'};
 function localModelRequirement(row,platform){
  if(row.node)return row.origin;
+ if(platform==='ios')return row.download_bytes?Math.round(row.download_bytes/1048576)+' MiB 模型文件':'';
  const requirement=row.requirements?.[platform]||row.requirements?.desktop;
  if(!requirement)return '已接入运行环境';
  return [platform==='android'&&!row.requirements.android?'仅限 PC':requirement.arm64?'ARM64':'',
@@ -81,7 +82,7 @@ function desktopLocalModelDialog(mode,reload){
 }
 async function localModelResources(section,s,packs){
  let timer,previous='';
- const platform=document.querySelector('meta[name="desktop-csrf"]')?'desktop':'android';
+ const platform=s.resources?.platform==='ios'?'ios':document.querySelector('meta[name="desktop-csrf"]')?'desktop':'android';
  const desktop=platform==='desktop';
  const title=el('div',undefined,'local-model-summary');
  title.append(el('h3','本机模型'));
@@ -140,7 +141,7 @@ async function localModelResources(section,s,packs){
       const source=el('a','模型来源');source.href=row.source;source.target='_blank';source.rel='noopener noreferrer';
       bar.append(source);
      }
-     const routable=['asr','tts'].includes(row.stage);
+     const routable=platform!=='ios'&&['asr','tts'].includes(row.stage);
      if(!row.external&&row.status!=='不可用'&&row.job!=='安装中'&&(!row.active||routable)){
       const action=row.active?'设为首选':row.installed?'加载模型':'一键安装';
       bar.append(btn(action,async()=>{

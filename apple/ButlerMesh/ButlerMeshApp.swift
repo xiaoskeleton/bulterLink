@@ -1,3 +1,4 @@
+import AVKit
 import SwiftUI
 import WebKit
 
@@ -73,6 +74,11 @@ private struct HouseholdWeb: UIViewRepresentable {
         node.networkChanged = { [weak view] in
             view?.evaluateJavaScript("window.homeEvent?.({type:'network_environment'})", completionHandler: nil)
         }
+        node.notifyUI = { [weak view] event in
+            guard let data = try? encoded(event) else { return }
+            let json = String(decoding: data, as: UTF8.self)
+            view?.callAsyncJavaScript("window.homeEvent?.(JSON.parse(event))", arguments: ["event":json], in: nil, in: .page, completionHandler: nil)
+        }
         view.loadFileURL(assets.appendingPathComponent("index.html"), allowingReadAccessTo: assets)
         return view
     }
@@ -83,6 +89,7 @@ private struct HouseholdWeb: UIViewRepresentable {
         view.configuration.userContentController.removeScriptMessageHandler(forName: "butler", contentWorld: .page)
         coordinator.node.changed = nil
         coordinator.node.networkChanged = nil
+        coordinator.node.notifyUI = nil
     }
 
     private static let bridge = """
@@ -127,10 +134,34 @@ private struct HouseholdWeb: UIViewRepresentable {
             }
             Task {
                 let result: Fields
-                do { result = try await node.command(op, object(Data(body.utf8))) }
+                do {
+                    let data = try object(Data(body.utf8))
+                    if op == "recordings.open" {
+                        guard node.running else { throw MeshError("家庭服务没有运行") }
+                        let url = try await node.playableRecording(data)
+                        try play(url, offset: (data["offset_seconds"] as? NSNumber)?.doubleValue ?? 0,
+                                 from: message.webView)
+                        result = ["native_playback": true]
+                    } else {
+                        result = try await node.command(op, data)
+                    }
+                }
                 catch { result = ["error": error.localizedDescription] }
                 do { replyHandler(String(decoding: try encoded(result), as: UTF8.self), nil) }
                 catch { replyHandler(nil, "无法编码终端响应") }
+            }
+        }
+
+        private func play(_ url: URL, offset: Double, from view: WKWebView?) throws {
+            guard var presenter = view?.window?.rootViewController else { throw MeshError("请在前台播放录像") }
+            while let child = presenter.presentedViewController { presenter = child }
+            let controller = AVPlayerViewController()
+            let player = AVPlayer(url: url)
+            controller.player = player
+            presenter.present(controller, animated: true) {
+                if offset.isFinite && offset > 0 {
+                    player.seek(to: CMTime(seconds: offset, preferredTimescale: 600)) { _ in player.play() }
+                } else { player.play() }
             }
         }
 

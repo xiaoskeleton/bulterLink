@@ -108,7 +108,7 @@ async function renderTerminalRecordings(panel,id){
    ' · '+((row.ended_ms-row.started_ms)/1000).toFixed(0)+' 秒',async()=>{
    const request=++playback;
    const result=await api('recordings.open',{device:row.owner_node_id||id,file:row.file});
-   if(!panel.isConnected||request!==playback)return;
+   if(result.native_playback||!panel.isConnected||request!==playback)return;
    preview.querySelector('video')?.pause();
    const player=el('video');player.controls=true;player.autoplay=!panel.hidden;player.playsInline=true;
    player.src=result.url;preview.replaceChildren(recordingCaptionPlayer(player,row.device||id,row.started_ms));

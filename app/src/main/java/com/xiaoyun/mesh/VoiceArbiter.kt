@@ -38,7 +38,7 @@ class VoiceArbiter(val node:MeshNode){
   node.store.db.execSQL("INSERT OR REPLACE INTO voice_claims(fingerprint,owner,request_id,started,seen,normalized,input_device) VALUES(?,?,?,?,?,?,?)",arrayOf(hash,owner,request,started,now,normalized,input));node.store.db.execSQL("DELETE FROM voice_claims WHERE seen<?",arrayOf(now-120000));return JSONObject().put("granted",true)
  }
  fun claim(text:String,started:Long,input:String="",quality:Int=0):Boolean{
-  val peers=node.peers.values.filter{it.optBoolean("trusted")&&System.currentTimeMillis()-it.optLong("seenAt")<8000}.distinctBy{it.optString("id")};if(peers.isEmpty()&&node.voiceDialogues().size==1)return true
+  val peers=node.peers.values.filter{it.optBoolean("trusted")&&System.currentTimeMillis()-it.optLong("seenAt")<8000&&it.optJSONObject("resources")?.optBoolean("voice_claim_vote",true)!=false}.distinctBy{it.optString("id")};if(peers.isEmpty()&&node.voiceDialogues().size==1)return true
   val keyword=node.wakeKeyword();val normalized=VoiceSimilarity.normalize(text,keyword).ifBlank{"__wake__"}
   val hash=java.security.MessageDigest.getInstance("SHA-256").digest(normalized.toByteArray()).joinToString(""){"%02x".format(it)};val ids=(listOf(node.id)+peers.map{it.optString("id")}).sorted()
   val b=JSONObject().put("purpose","voice").put("fingerprint",hash).put("normalized",normalized.take(512)).put("owner",node.id).put("request_id",java.util.UUID.randomUUID().toString()).put("started_ms",started).put("input_device",input)

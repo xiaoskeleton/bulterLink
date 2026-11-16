@@ -153,7 +153,7 @@ export class Domain {
    return{source_device_id:source,segments:rows,federated:true,sources,bytes:rows.reduce((n,r)=>n+r.bytes,0),storage_gb:this.s.value('config/video',{}).storageGB??10,retention_days:this.s.value('config/video',{}).retentionDays??7};
   }
   if(!b.owner_node_id&&this.n.inputs.source(target))target=this.n.transfers.target(target)||this.n.inputs.ownerId(target);
-  if(target!==this.n.id){if(op==='recordings.open'){this.mesh.peer(target);if(!/^[A-Za-z0-9_.-]+\.(mp4|webm)$/.test(b.file))throw Error('录像文件名无效');return{url:'/ui/remote-recording?'+new URLSearchParams({device:target,file:b.file})}}return this.mesh.command(target,op,{...b,device:target})}
+  if(target!==this.n.id){if(op==='recordings.open'){this.mesh.peer(target);if(!/^[A-Za-z0-9_.-]+\.(mp4|webm|mov)$/.test(b.file))throw Error('录像文件名无效');return{url:'/ui/remote-recording?'+new URLSearchParams({device:target,file:b.file})}}return this.mesh.command(target,op,{...b,device:target})}
   return this.n.media.route(op,b)
  }
 

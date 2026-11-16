@@ -1,4 +1,6 @@
+import AVFoundation
 import CryptoKit
+import UIKit
 import Foundation
 import Network
 
@@ -15,6 +17,8 @@ final class MeshNode {
     private let id: String
     private let store: MeshStore
     private let rules: SharedMeshRules
+    private let media: IOSMediaNode
+    private let directory: URL
     private let network = MeshNetwork()
     private let port: UInt16
     private let persistSecret: (String) throws -> Void
@@ -39,6 +43,8 @@ final class MeshNode {
     private var requested = false
     var changed: (() -> Void)?
     var networkChanged: (() -> Void)?
+    var notifyUI: ((Fields) -> Void)?
+    private var mediaRestore: Task<Void, Never>?
 
     private var networkBlocked: Bool {
         family != nil && !removed(id) && (networkStatus["phase"] as? String) != "ready"
@@ -47,6 +53,8 @@ final class MeshNode {
     init(assets: URL, directory: URL, port: UInt16 = 18880, secret: String? = MeshKeychain.read(),
          persistSecret: @escaping (String) throws -> Void = MeshKeychain.save) throws {
         self.port = port
+        self.directory = directory
+        media = try IOSMediaNode(assets: assets, directory: directory)
         self.persistSecret = persistSecret
         store = try MeshStore(directory: directory)
         rules = try SharedMeshRules(assets: assets)
@@ -58,6 +66,13 @@ final class MeshNode {
         members = Set(known).union([id])
         network.onPeer = { [weak self] url in self?.addPeer(url) }
         network.onFailure = { [weak self] error in self?.error = error; self?.changed?() }
+        media.changed = { [weak self] in self?.changed?() }
+        media.gateConfig = { [weak self] in self?.videoConfig() ?? [:] }
+        media.onSpeech = { [weak self] pieces, pcm, at in await self?.processSpeech(pieces, pcm: pcm, start: at) }
+        media.onClip = { [weak self] frames, from, to in await self?.sendClip(frames, from: from, to: to) ?? false }
+        media.saveVoice = { [weak self] member, embedding, pcm, at in try self?.saveVoice(member, embedding, pcm: pcm, at: at) }
+        media.onRecording = { [weak self] segment in self?.indexRecording(segment) }
+
     }
 
     func start() throws {
@@ -155,6 +170,15 @@ final class MeshNode {
             return await self.serve(path, authorization: auth, data: data)
         }
         running = true
+        media.models.activateInstalled()
+        mediaRestore?.cancel()
+        mediaRestore = Task { [weak self] in
+            guard let self, self.running, !Task.isCancelled else { return }
+            if let saved = try? self.store.metadata("capture"),
+               saved["audio"] as? Bool == true || saved["video"] as? Bool == true {
+                try? await self.media.apply(video: saved["video"] as? Bool == true, audio: saved["audio"] as? Bool == true)
+            } else { await self.media.restore() }
+        }
         if let value = ProcessInfo.processInfo.environment["BUTLERMESH_PEER"], let url = MeshNetwork.lanURL(value) {
             addPeer(url)
         }
@@ -188,6 +212,9 @@ final class MeshNode {
     private func stopMesh() {
         guard running else { return }
         generation += 1
+        mediaRestore?.cancel()
+        mediaRestore = nil
+        media.stop(preserve: true)
         loop?.cancel()
         loop = nil
         network.stop()
@@ -318,7 +345,9 @@ final class MeshNode {
                 case "/command":
                     guard let op = body["operation"] as? String else { throw MeshError("缺少操作") }
                     result = try await incoming(op, data: body["data"] as? Fields ?? [:], sender: sender)
-                case "/resource": throw MeshError("该终端未声明此资源")
+                case "/resource":
+                    guard members.contains(sender), let capability = body["capability"] as? String else { throw MeshError("需要已入网的家庭终端") }
+                    result = try await mediaResource(capability, body["payload"] as? Fields ?? [:])
                 default: throw MeshError("接口不存在")
                 }
             } catch {
@@ -339,6 +368,11 @@ final class MeshNode {
             return ["removed": true]
         case "mesh.devices": return ["devices": terminals()]
         case "rooms.list": return try rooms()
+        case "terminal.capture", "member.enroll.voice", "member.enroll.media", "recordings.list",
+             "recordings.protect", "member.assets.get", "member.assets.thumbnail", "camera.preview", "camera.snapshot", "schedule.deliver", "speak", "speech.status", "speech.cancel", "speech.cue":
+            guard members.contains(sender) else { throw MeshError("需要已入网的家庭终端") }
+            if let device = data["device"] as? String, device != id { throw MeshError("不是本机操作") }
+            return try await command(operation, data)
         default: throw MeshError("该操作请从本机界面或能力终端调用")
         }
     }
@@ -459,14 +493,25 @@ final class MeshNode {
     }
 
     private func resources() -> Fields {
-        ["node_id": id, "platform": "ios", "name": name, "service_running": running,
-         "capacity": ["score": 0], "agent": false, "camera": false, "microphone_active": false,
-         "capture_supported": false]
+        let own: Fields = ["node_id": id, "platform": "ios", "name": name, "service_running": running,
+                           "capacity": ["score": 0], "agent": false, "room_id": roomID(), "voice_claim_vote": false,
+                           "video_enabled": videoConfig()["enabled"] ?? false]
+        return own.merging(media.resources) { _, new in new }
+    }
+
+    private func roomID() -> String {
+        (try? store.value("room-assignments/" + id)?["room_id"] as? String) ?? ""
+    }
+
+    private func videoConfig() -> Fields {
+        let config = (try? store.value("config/video")) ?? [:]
+        let override = (config["cameras"] as? [String: Fields])?[id] ?? [:]
+        return config.merging(override) { _, new in new }
     }
 
     private func terminals() -> [Fields] {
         var terminals: [Fields] = [["id": id, "name": name, "self": true, "online": running,
-                                   "trusted": true, "resources": resources()]]
+                                   "trusted": true, "room_id": roomID(), "resources": resources()]]
         let online = Dictionary(uniqueKeysWithValues: live.map { ($0.1.id, $0.1) })
         for member in members.sorted() where member != id && !removed(member) {
             let peer = online[member]
@@ -490,6 +535,7 @@ final class MeshNode {
         }
         let resource = resources()
         return ["id": id, "name": name, "running": running, "data": data, "resources": resource,
+                "microphone": resource["microphone_active"] ?? false, "room_id": roomID(),
                 "peers": live.map { url, peer in ["id": peer.id, "name": peer.resources["name"] ?? peer.id,
                                                   "url": url.absoluteString, "resources": peer.resources,
                                                   "trusted": true, "seenAt": peer.seen] },
@@ -555,11 +601,61 @@ final class MeshNode {
             try store.put("room-assignments/" + target, ["room_id": room, "automatic": false], node: id)
             changed?()
             return ["saved": true]
-        case "terminal.capture" where data["device"] as? String == id:
-            guard data["audio"] as? Bool != true, data["video"] as? Bool != true else {
-                throw MeshError("此版本暂未接入 iPhone 音视频采集")
+        case "terminal.capture" where targetsSelf(data):
+            guard running else { throw MeshError("请先启动家庭终端") }
+            let previous = media.desired
+            let audio = data["audio"] as? Bool ?? previous["audio"] as? Bool ?? false
+            let video = data["video"] as? Bool ?? previous["video"] as? Bool ?? false
+            try await media.apply(video: video, audio: audio)
+            guard running, media.desired["video"] as? Bool == video, media.desired["audio"] as? Bool == audio else {
+                throw MeshError("采集设置已被更新，请重试")
             }
-            return ["requested": true, "device": id, "desired": ["audio": false, "video": false]]
+            try store.save("capture", ["audio": audio, "video": video])
+            return ["requested": true, "device": id, "desired": media.desired, "foreground": true]
+        case "microphone.start", "microphone.stop":
+            return try await command("terminal.capture", ["device": id, "audio": operation == "microphone.start"])
+        case "camera.preview", "camera.snapshot":
+            let source = data["device"] as? String ?? data["camera"] as? String ?? id
+            if source == id { return try media.preview(source: id) }
+            if let peer = live.first(where: { $0.1.id == source }) { return try await call(peer.0,"/resource",["capability":"preview","payload":[:]]) }
+            return try await forward(operation, data)
+        case "models.list": return ["packs":[]]
+        case "models.local.list": return media.models.index()
+        case "models.local.install", "models.local.activate":
+            return try media.models.request(id: data["id"] as? String ?? "", install: operation == "models.local.install")
+        case "models.local.release": return try media.models.release(id: data["id"] as? String ?? "")
+        case "member.enroll.voice" where targetsSelf(data):
+            try requireMember(data["memberId"] as? String ?? "")
+            return try await media.enroll(data)
+        case "member.enroll.media" where targetsSelf(data):
+            return try await saveMemberMedia(data)
+        case "member.assets.get", "member.assets.thumbnail":
+            if ownsMemberAsset(data) || data["localOnly"] as? Bool == true { return try memberAsset(data) }
+            return try await forward(operation, data)
+        case "member.assets.play":
+            let asset = try await command("member.assets.get", data)
+            guard let source = asset["data"] as? String, let bytes = Data(base64Encoded: source) else {
+                throw MeshError("没有可播放的成员录音")
+            }
+            return try media.playVoice(bytes)
+        case "member.assets.stop": return media.stopVoice()
+        case "speak": return try media.speak(data["text"] as? String ?? "")
+        case "speech.status": return media.speechStatus(data["job_id"] as? String ?? "")
+        case "speech.cancel": return media.cancelSpeech(data["job_id"] as? String)
+        case "speech.cue": return try media.cue()
+        case "schedule.deliver": return try deliverReminder(data)
+        case "recordings.list" where targetsSelf(data): return try recordingList(data)
+        case "recordings.open" where targetsSelf(data):
+            _ = try recordingURL(data["file"] as? String ?? "")
+            return ["native_playback": true]
+        case "recordings.protect" where targetsSelf(data):
+            let file = data["file"] as? String ?? ""
+            _ = try recordingURL(file)
+            let key = "recordings/index/" + id + "/" + file
+            guard var item = try store.value(key) else { throw MeshError("录像不存在") }
+            item["protected"] = data["protected"] as? Bool == true
+            _ = try store.put(key, item, node: id)
+            return ["saved": true]
         case "devices" where live.isEmpty:
             return ["devices": terminals().map { row in
                 ["id": row["id"] ?? "", "name": row["name"] ?? "", "source": "mesh-terminal",
@@ -586,12 +682,445 @@ final class MeshNode {
         }
     }
 
+    private func targetsSelf(_ body: Fields) -> Bool {
+        (body["device"] as? String ?? id) == id
+    }
+
+    private func requireMember(_ member: String) throws {
+        guard validID(member), try store.value("people/" + member + "/profile") != nil else { throw MeshError("找不到家庭成员") }
+    }
+
+    private var samplesDirectory: URL { directory.appendingPathComponent("member-media", isDirectory: true) }
+
+    private func saveVoice(_ member: String, _ embedding: [Float], pcm: Data, at: Int64) throws {
+        try requireMember(member)
+        let sample = UUID().uuidString.lowercased()
+        try FileManager.default.createDirectory(at: samplesDirectory, withIntermediateDirectories: true)
+        try wave(pcm).write(to: samplesDirectory.appendingPathComponent(sample + ".wav"), options: .atomic)
+        try store.put("people/" + member + "/voice-samples/" + sample,
+                      ["sample_id": sample, "model": "eres2netv2-common", "embedding": embedding,
+                       "input_device_id": id, "recorded_at": timestamp(at), "duration_ms": pcm.count / 32,
+                       "audio_file": sample + ".wav", "audio_owner_id": id], node: id)
+        changed?()
+    }
+
+    private func saveMemberMedia(_ data: Fields) async throws -> Fields {
+        let member = data["memberId"] as? String ?? ""
+        try requireMember(member)
+        let video = data["video"] as? Bool == true
+        let capturedAt: String
+        let bytes: Data
+        if video {
+            let clip = try await media.recordMemberClip()
+            defer { try? FileManager.default.removeItem(at: clip.file) }
+            guard running else { throw MeshError("家庭终端已停止") }
+            bytes = try Data(contentsOf: clip.file)
+            capturedAt = timestamp(clip.start)
+        } else {
+            let frame = try media.preview(source: id)
+            guard let source = frame["jpeg"] as? String, let image = Data(base64Encoded: source) else {
+                throw MeshError("未取得拍摄画面")
+            }
+            bytes = image
+            capturedAt = frame["captured_at"] as? String ?? timestamp(now())
+        }
+        guard !bytes.isEmpty, bytes.count <= 600_000 else { throw MeshError("影像过大，请重录") }
+        let asset = UUID().uuidString.lowercased()
+        let type = video ? "video/mp4" : "image/jpeg"
+        let file = asset + (video ? ".mp4" : ".jpg")
+        try FileManager.default.createDirectory(at: samplesDirectory, withIntermediateDirectories: true)
+        try bytes.write(to: samplesDirectory.appendingPathComponent(file), options: .atomic)
+        let metadata: Fields = ["id":asset,"member_id":member,"type":type,"file":file,
+                                "asset_owner_id":id,"input_device_id":id,"captured_at":capturedAt]
+        let stem = "people/" + member + "/"
+        try store.put(stem + "media/" + asset, metadata, node: id)
+        try store.put(stem + (video ? "video" : "appearance"), metadata.merging(["media_id":asset]){_,new in new}, node:id)
+        changed?()
+        return ["saved":true,"id":asset,"input_device_id":id,"captured_at":capturedAt]
+    }
+
+    private func ownsMemberAsset(_ input: Fields) -> Bool {
+        (try? storedMemberAsset(input)) != nil
+    }
+
+    private func storedMemberAsset(_ input: Fields) throws -> (URL, String) {
+        let member = input["memberId"] as? String ?? "", asset = input["id"] as? String ?? ""
+        try requireMember(member)
+        guard validID(asset) else { throw MeshError("资料编号无效") }
+        let voice = input["kind"] as? String == "voice"
+        let key = "people/" + member + (voice ? "/voice-samples/" : "/media/") + asset
+        guard let metadata = try store.value(key),
+              metadata[voice ? "audio_owner_id" : "asset_owner_id"] as? String == id else { throw MeshError("资料不属于此 iPhone") }
+        let type = voice ? "audio/wav" : metadata["type"] as? String ?? "image/jpeg"
+        let suffix = voice ? ".wav" : type == "video/mp4" ? ".mp4" : ".jpg"
+        let file = samplesDirectory.appendingPathComponent(asset + suffix)
+        guard FileManager.default.fileExists(atPath: file.path) else { throw MeshError("资料尚不可用") }
+        return (file,type)
+    }
+
+    private func memberAsset(_ input: Fields) throws -> Fields {
+        let (url,type) = try storedMemberAsset(input)
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        guard data.count <= 2_000_000 else { throw MeshError("文件过大") }
+        return ["data":data.base64EncodedString(),"type":type,"bytes":data.count]
+    }
+
+    private func localPcm(_ body: Fields) throws -> Data {
+        guard let encoded = body["pcm"] as? String, encoded.count <= 600000,
+              let pcm = Data(base64Encoded: encoded), pcm.count >= 1600, pcm.count <= 448000, pcm.count % 2 == 0 else {
+            throw MeshError("需要有效的 16kHz 单声道 PCM")
+        }
+        return pcm
+    }
+
+    private func speaker(_ vector: [Float]) -> Fields {
+        guard !vector.isEmpty else { return ["name":"未知用户"] }
+        let configuration = (try? store.value("config/voice")) ?? [:]
+        let requested = configuration["speakerMatchThreshold"] as? Double ?? 0.6
+        let threshold = (0.5...0.9).contains(requested) ? requested : 0.6
+        let profiles = (try? store.prefix("people/", limit: 2400)) ?? [:]
+        func cosine(_ a: [Float], _ b: [Double]) -> Double {
+            guard a.count == b.count else { return -1 }
+            var dot = 0.0, ax = 0.0, bx = 0.0
+            for i in a.indices {
+                let u = Double(a[i]), v = b[i]
+                dot += u*v
+                ax += u*u
+                bx += v*v
+            }
+            return ax > 0 && bx > 0 ? dot / sqrt(ax * bx) : -1
+        }
+        var candidates: [(id: String, name: String, score: Double)] = []
+        for (key, raw) in profiles where key.hasSuffix("/profile") {
+            guard let person = raw as? Fields, person["kind"] as? String == "person",
+                  !["observed","merged","removed"].contains(person["status"] as? String ?? ""),
+                  let member = key.split(separator: "/").dropFirst().first.map(String.init) else { continue }
+            let path = "people/" + member
+            let values = ((try? store.prefix(path + "/voice-samples/", limit: 64)) ?? [:]).values.compactMap { $0 as? Fields }
+            let legacy = (try? store.value(path + "/voiceprints")?["samples"] as? [Fields]) ?? []
+            let result = (values+legacy).reduce(-1.0) { best, sample in
+                guard sample["enabled"] as? Bool != false,
+                      sample["model"] as? String == "eres2netv2-common" || sample["model"] == nil,
+                      let embedding = (sample["embedding"] as? [NSNumber])?.map(\.doubleValue) else { return best }
+                return max(best,cosine(vector,embedding))
+            }
+            if result > -1 { candidates.append((member,person["name"] as? String ?? member,result)) }
+        }
+        candidates.sort { $0.score > $1.score }
+        if let first = candidates.first, first.score >= threshold,
+           candidates.count < 2 || first.score-candidates[1].score >= 0.05 {
+            return ["name":first.name,"member_id":first.id,"similarity":first.score,"threshold":threshold,"model":"eres2netv2-common"]
+        }
+        return ["name":"未知用户","threshold":threshold,"model":"eres2netv2-common"]
+    }
+
+    private func speechRows(_ pieces: [SpeechPiece]) -> [Fields] {
+        pieces.map { p in
+            let identification = p.overlap ? ["name":"未知用户"] : speaker(p.embedding)
+            var row: Fields = ["text":p.text,"speaker":identification,"start":p.offset,"end":p.end,"overlap":p.overlap]
+            if !p.embedding.isEmpty { row["voice_reference"] = ["model":"eres2netv2-common","embedding":p.embedding] }
+            return row
+        }
+    }
+
+    private func mediaResource(_ kind: String, _ data: Fields) async throws -> Fields {
+        switch kind {
+        case "preview", "frame", "camera": return try media.preview(source:id)
+        case "household.video.frames":
+            return try await frameResult(data)
+        case "life.detail.frame":
+            let at = milliseconds(data["at_ms"]) ?? now()
+            guard let frame = try await singleFrame(at) else { throw MeshError("没有该时间的可读录像") }
+            return frame
+        case "recordings.chunk":
+            let file = try recordingURL(data["file"] as? String ?? "")
+            guard let size = try file.resourceValues(forKeys:[.fileSizeKey]).fileSize,
+                  let offset = data["offset"] as? Int, offset >= 0, offset <= size else { throw MeshError("录像范围无效") }
+            let reader = try FileHandle(forReadingFrom:file)
+            defer { try? reader.close() }
+            try reader.seek(toOffset:UInt64(offset))
+            let bytes = try reader.read(upToCount:min(160000,size-offset)) ?? Data()
+            return ["offset":offset,"total":size,"data":bytes.base64EncodedString()]
+        case "asr":
+            guard media.models.active.contains(.asr) else { throw MeshError("iPhone 转写模型未加载") }
+            let pcm = try localPcm(data)
+            let rows = speechRows(await media.models.decode(pcm))
+            return ["speakers":rows,"text":rows.compactMap{$0["text"] as? String}.joined(),"asr_model":"sensevoice-builtin"]
+        default: throw MeshError("该 iPhone 未声明此资源")
+        }
+    }
+
+    private func rawFrameResult(_ frame: CaptureFrame) -> Fields {
+        ["jpeg":frame.jpeg.base64EncodedString(),"captured_at":timestamp(frame.time),"time_ms":frame.time,
+         "source_device_id":id,"owner_node_id":id]
+    }
+
+    private func singleFrame(_ at: Int64) async throws -> Fields? {
+        let row = (try recordingList(["from":at-1,"to":at+1])["segments"] as? [Fields])?.first
+        if let row, let file = row["file"] as? String, let from = milliseconds(row["started_ms"]),
+           let url = try? recordingURL(file) {
+            let generator = AVAssetImageGenerator(asset:AVURLAsset(url:url))
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width:1280,height:1280)
+            generator.requestedTimeToleranceBefore = .zero
+            generator.requestedTimeToleranceAfter = CMTime(seconds:0.3,preferredTimescale:600)
+            if let captured = try? await generator.image(at:CMTime(seconds:Double(max(at-from,0))/1000,preferredTimescale:600)),
+               let jpeg = UIImage(cgImage:captured.image).jpegData(compressionQuality:0.72) {
+                return rawFrameResult(.init(jpeg:jpeg,time:at,difference:0)).merging(["original_detail":true]){_,new in new}
+            }
+        }
+        return media.frames(from:at-600,to:at+600,limit:1).first.map(rawFrameResult)
+    }
+
+    private func frameResult(_ data: Fields) async throws -> Fields {
+        let end = milliseconds(data["to"]) ?? now(), start = milliseconds(data["from"]) ?? end-4000
+        let count = min(8,max(1,(data["max_frames"] as? Int) ?? 4))
+        guard end >= start, end-start <= 86_400_000 else { throw MeshError("录像时间范围无效") }
+        let current = media.frames(from:start,to:end,limit:count)
+        if !current.isEmpty { return ["frames":current.map(rawFrameResult),"source_device_id":id] }
+        var images: [Fields] = []
+        for index in 0..<count {
+            let at = start + (end-start) * Int64(index+1) / Int64(count+1)
+            if let frame = try await singleFrame(at) { images.append(frame) }
+        }
+        return ["frames":images,"source_device_id":id]
+    }
+
+    private var speechSession: (id: String, member: String, until: Int64)?
+    private var speechBusy = false
+
+    private func processSpeech(_ locallyDecoded: [SpeechPiece], pcm: Data, start: Int64) async {
+        guard running else { return }
+        var rows = speechRows(locallyDecoded)
+        if rows.isEmpty, !media.models.active.contains(.asr),
+           let peer = live.first(where: {$0.1.resources["asr"] as? Bool == true}),
+           let result = try? await call(peer.0,"/resource",["capability":"asr","payload":["pcm":pcm.base64EncodedString(),"_continuous_asr":true]],timeout:12) {
+            rows = result["speakers"] as? [Fields] ?? []
+            if rows.isEmpty, let text = result["text"] as? String, !text.isEmpty {
+                rows = [["text":text]]
+            }
+        }
+        let tuning = (try? store.value("config/voice")) ?? [:]
+        let keyword = tuning["wakeKeyword"] as? String ?? tuning["assistantName"] as? String ?? "小云"
+        for row in rows.prefix(10) {
+            guard running, let text=row["text"] as? String, !text.isEmpty,
+                  text.range(of:#"[\p{L}\p{N}]"#,options:.regularExpression) != nil else { continue }
+            var person = row["speaker"] as? Fields ?? ["name":"未知用户"]
+            let from = start+Int64(((row["start"] as? NSNumber)?.doubleValue ?? 0)*1000)
+            let to = start+Int64(((row["end"] as? NSNumber)?.doubleValue ?? Double(pcm.count)/32000)*1000)
+            guard to>from, now()-to<45_000 else { continue }
+            let amount = from-start
+            let limit = min(Int64(pcm.count), (to-start)*32)
+            var voiceText = text
+            if row["overlap"] as? Bool != true, let peer = assistHost() {
+                var payload: Fields = ["source":id,"start":from,"end":to,"text":text,"audio":person]
+                payload["voice"] = row["voice_reference"]
+                let frames = media.frames(from:from-100,to:to+100,limit:6)
+                let offset = max(0,amount*32)
+                if frames.count>=3 && limit-offset>=24000 && limit<=pcm.count {
+                    payload["pcm"] = pcm.subdata(in:Int(offset)..<Int(limit)).base64EncodedString()
+                    payload["frames"] = frames.map { ["time":$0.time,"jpeg":$0.jpeg.base64EncodedString()] }
+                }
+                if let response = try? await call(peer,"/resource",["capability":"assist.speech","payload":payload],timeout:15) {
+                    if let identity=response["speaker"] as? Fields { person=identity }
+                    if response["handled"] as? Bool == true {
+                        if let reply=response["reply"] as? String { _ = try? media.speak(reply) }
+                        continue
+                    }
+                    if let ground=response["grounded"] as? Fields, let device=ground["name"] as? String,
+                       let target=ground["target_id"] as? String {
+                        voiceText += "（手势确认目标：" + device + "；设备 ID " + target + "）"
+                    }
+                }
+            }
+            try? writeEvent("transcript",["text":text,"speaker":person,"input_device":id,"start_ms":from,"end_ms":to,
+                                          "overlap":row["overlap"] as? Bool ?? false])
+            if row["overlap"] as? Bool == true || speechBusy || keyword.isEmpty { continue }
+            let wake = text.trimmingCharacters(in:.whitespacesAndNewlines).hasPrefix(keyword)
+            let member = person["member_id"] as? String ?? ""
+            let continuation = !member.isEmpty && speechSession?.member==member && (speechSession?.until ?? 0)>now()
+            guard wake || continuation else { continue }
+            guard await claimVoice(text, keyword:keyword, at:from, quality:(member.isEmpty ? 0 : 2) + (wake ? 2 : 0)), running else { continue }
+            let session = continuation ? speechSession!.id : UUID().uuidString.lowercased()
+            speechBusy = true
+            defer { speechBusy = false }
+            do {
+                let result = try await forward("agent",["text":voiceText,"speaker":person,"inputDevice":id,
+                                                       "conversation_id":session,"continuation":continuation])
+                if result["ignored"] as? Bool != true {
+                    if let reply=result["reply"] as? String, !reply.isEmpty { _ = try media.speak(reply) }
+                    speechSession = (session,member,now()+15000)
+                }
+            } catch {
+                if running { _ = try? media.speak("暂时没有可用的家庭助手，请检查在线节点。") }
+            }
+        }
+    }
+
+    private func claimVoice(_ text: String, keyword: String, at: Int64, quality: Int) async -> Bool {
+        let voters = live.filter { $0.1.resources["voice_claim_vote"] as? Bool != false }
+        guard let coordinator = voters.min(by: { $0.1.id < $1.1.id }) else { return false }
+        let value = text.precomposedStringWithCompatibilityMapping.lowercased()
+            .replacingOccurrences(of: keyword.lowercased(), with: "")
+            .replacingOccurrences(of: #"[\p{P}\p{Z}\s]"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"帮我|麻烦|请|给我|一下|吧$"#, with: "", options: .regularExpression)
+        let normalized = value.isEmpty ? "__wake__" : String(value.prefix(2000))
+        let fingerprint = SHA256.hash(data:Data(normalized.utf8)).map { String(format:"%02x",$0) }.joined()
+        let ballot: Fields = ["purpose":"voice.offer","fingerprint":fingerprint,"owner":id,
+                              "normalized":String(normalized.prefix(512)),"request_id":UUID().uuidString,
+                              "input_device":id,"started_ms":at,"quality":quality]
+        let result = try? await call(coordinator.0, "/lease", ballot, timeout:3)
+        return result?["granted"] as? Bool == true
+    }
+
+    private func writeEvent(_ kind: String, _ fields: Fields) throws {
+        let date = timestamp(now())
+        let row = fields.merging(["kind":kind,"timestamp":date,"at":date,"node":id]) { old,_ in old }
+        try store.put("events/" + date + "/" + UUID().uuidString.lowercased(), row, node:id)
+    }
+
+    private func assistHost() -> URL? {
+        live.first { $0.1.resources["household_assist_host"] as? String == "desktop" }?.0
+            ?? live.first { $0.1.resources["household_assist_host"] as? String == "android" }?.0
+    }
+
+    private func sendClip(_ frames: [CaptureFrame], from: Int64, to: Int64) async -> Bool {
+        guard running, let peer = live.first(where: {
+            $0.1.resources["ios_capture_analysis"] as? Bool == true && $0.1.resources["vision"] as? Bool == true
+        }) else { return false }
+        let payload: Fields = ["start_ms":from,"end_ms":to,"frames":frames.map{
+            ["time_ms":$0.time,"jpeg":$0.jpeg.base64EncodedString(),"score":$0.difference]
+        }]
+        do {
+            let reply = try await call(peer.0, "/resource", ["capability":"capture.ios.clip","payload":payload], timeout:6)
+            return reply["accepted"] as? Bool == true
+        } catch {
+            if running { try? writeEvent("ios_video_error",["error":error.localizedDescription,"camera":id]) }
+            return false
+        }
+    }
+
+    private func wave(_ pcm: Data) -> Data {
+        var result = Data("RIFF".utf8)
+        func append<T: FixedWidthInteger>(_ value: T) {
+            var little = value.littleEndian
+            withUnsafeBytes(of: &little) { result.append(contentsOf: $0) }
+        }
+        append(UInt32(pcm.count + 36))
+        result.append(Data("WAVEfmt ".utf8))
+        append(UInt32(16)); append(UInt16(1)); append(UInt16(1))
+        append(UInt32(16000)); append(UInt32(32000)); append(UInt16(2)); append(UInt16(16))
+        result.append(Data("data".utf8)); append(UInt32(pcm.count)); result.append(pcm)
+        return result
+    }
+
+    private func recordingKey(_ file: String) -> String { "recordings/index/" + id + "/" + file }
+
+    func recordingURL(_ file: String) throws -> URL {
+        guard file.range(of: #"^[0-9]{13}-[0-9A-Fa-f]{8}\.mov$"#, options: .regularExpression) != nil,
+              try store.value(recordingKey(file)) != nil else { throw MeshError("找不到此 iPhone 录像") }
+        let url = media.recordings.appendingPathComponent(file)
+        guard FileManager.default.fileExists(atPath: url.path) else { throw MeshError("录像原件已清理") }
+        return url
+    }
+
+    func playableRecording(_ data: Fields) async throws -> URL {
+        let device = data["device"] as? String ?? id
+        let file = data["file"] as? String ?? ""
+        if device == id || device.isEmpty { return try recordingURL(file) }
+        guard file.range(of: #"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,149}\.(mp4|mov|webm)$"#, options: .regularExpression) != nil,
+              let peer = live.first(where: { $0.1.id == device })?.0 else { throw MeshError("录像来源离线或文件名无效") }
+        let fm = FileManager.default
+        let cache = try fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            .appendingPathComponent("MeshPlayback", isDirectory: true)
+        try fm.createDirectory(at: cache, withIntermediateDirectories: true)
+        for old in (try? fm.contentsOfDirectory(at: cache, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
+            let date = (try? old.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            if Date().timeIntervalSince(date) > 86400 { try? fm.removeItem(at: old) }
+        }
+        let local = cache.appendingPathComponent(UUID().uuidString + "." + URL(fileURLWithPath: file).pathExtension)
+        guard fm.createFile(atPath: local.path, contents: nil) else { throw MeshError("无法缓存家庭录像") }
+        var ready = false
+        defer { if !ready { try? fm.removeItem(at: local) } }
+        let output = try FileHandle(forWritingTo: local)
+        defer { try? output.close() }
+        var offset = 0
+        var total: Int?
+        repeat {
+            try Task.checkCancellation()
+            let chunk = try await call(peer, "/resource", ["capability":"recordings.chunk",
+                                                          "payload":["file":file,"offset":offset]])
+            guard let size = (chunk["total"] ?? chunk["bytes"]) as? Int, size > 0, size <= 200_000_000,
+                  total == nil || size == total, let code = chunk["data"] as? String,
+                  let bytes = Data(base64Encoded: code), !bytes.isEmpty, bytes.count <= min(262144, size-offset),
+                  (chunk["offset"] as? Int ?? offset) == offset else { throw MeshError("录像分块无效") }
+            total = size
+            try output.write(contentsOf: bytes)
+            offset += bytes.count
+        } while offset < (total ?? 0)
+        ready = true
+        return local
+    }
+
+    private func indexRecording(_ segment: CaptureSegment) {
+        guard let size = (try? segment.file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size > 0 else { return }
+        let file = segment.file.lastPathComponent
+        _ = try? store.put(recordingKey(file), ["file":file,"device":id,"started_ms":segment.start,"ended_ms":segment.end,
+                                          "bytes":size,"complete":true,"owner_node_id":id], node:id)
+        cleanupRecordings()
+        changed?()
+    }
+
+    private func cleanupRecordings() {
+        let rows = ((try? store.prefix("recordings/index/" + id + "/", limit: 20000)) ?? [:]).values.compactMap { $0 as? Fields }
+            .sorted { (milliseconds($0["started_ms"]) ?? 0) < (milliseconds($1["started_ms"]) ?? 0) }
+        let maxBytes = min(100, max(1, (videoConfig()["storageGB"] as? NSNumber)?.doubleValue ?? 10)) * 1_000_000_000
+        let minAge = now() - Int64(min(30, max(1, (videoConfig()["retentionDays"] as? NSNumber)?.intValue ?? 7))) * 86_400_000
+        var bytes = rows.reduce(0) { $0 + (($1["bytes"] as? NSNumber)?.doubleValue ?? 0) }
+        for row in rows where row["protected"] as? Bool != true {
+            guard (milliseconds(row["ended_ms"]) ?? 0) < minAge || bytes > maxBytes,
+                  let file = row["file"] as? String, let url = try? recordingURL(file) else { continue }
+            do {
+                try FileManager.default.removeItem(at: url)
+                _ = try store.put(recordingKey(file), [:], node: id, deleted: true)
+                bytes -= (row["bytes"] as? NSNumber)?.doubleValue ?? 0
+            } catch { continue }
+        }
+    }
+
+    private func recordingList(_ data: Fields) throws -> Fields {
+        let from = milliseconds(data["from_ms"] ?? data["from"]) ?? 0, to = milliseconds(data["to_ms"] ?? data["to"]) ?? Int64.max
+        let rows = try store.prefix("recordings/index/" + id + "/", limit: 10000).values.compactMap { $0 as? Fields }
+            .filter { (milliseconds($0["ended_ms"]) ?? 0) > from && (milliseconds($0["started_ms"]) ?? 0) < to }
+            .sorted { (milliseconds($0["started_ms"]) ?? 0) > (milliseconds($1["started_ms"]) ?? 0) }
+        if let camera = data["camera"] as? String, camera != id { return ["segments":[],"bytes":0] }
+        let offset = min(rows.count, max(0, data["offset"] as? Int ?? 0))
+        return ["source_device_id":id,"segments":Array(rows.dropFirst(offset).prefix(min(max((data["limit"] as? Int) ?? 200,1),1000))),
+                "bytes":rows.reduce(0) { $0 + (($1["bytes"] as? NSNumber)?.int64Value ?? 0) },
+                "storage_gb":videoConfig()["storageGB"] ?? 10,"retention_days":videoConfig()["retentionDays"] ?? 7]
+    }
+
+    private func deliverReminder(_ data: Fields) throws -> Fields {
+        guard running, let token = data["delivery_id"] as? String, !token.isEmpty, token.count <= 160,
+              let message = data["message"] as? String, !message.isEmpty, message.count <= 700 else { throw MeshError("提醒参数无效") }
+        let key = "schedule-delivery/" + token
+        if let previous = try store.value(key) { return previous.merging(["deduplicated":true]) { _,new in new } }
+        let queued = try media.speak(message)
+        let receipt = queued.merging(["at":now(),"target":id]) { _,new in new }
+        try store.put(key,receipt,node:id)
+        notifyUI?(["type":"reminder","id":data["id"] ?? "", "kind":data["kind"] ?? "", "text":message])
+        return receipt
+    }
+
     private func forward(_ operation: String, _ data: Fields) async throws -> Fields {
         guard running, !removed(id) else { throw MeshError("家庭节点已停止") }
         let candidates = live
         let target: URL?
         if operation == "agent" {
             target = candidates.first { $0.1.resources["agent"] as? Bool == true }?.0
+        } else if let device = data["device"] as? String, device != id,
+                  ["terminal.capture","member.enroll.voice","member.enroll.media","recordings.list","recordings.protect"].contains(operation) {
+            target = candidates.first { $0.1.id == device }?.0
         } else if operation.hasPrefix("assist.") {
             target = candidates.first { $0.1.resources["household_assist_host"] as? String == "desktop" }?.0
                 ?? candidates.first { $0.1.resources["household_assist_host"] as? String == "android" }?.0
