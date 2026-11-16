@@ -5,6 +5,12 @@
       return Math.floor(size / 2) + 1;
     },
 
+    agentStageAllowed(stages, selected) {
+      if (!Array.isArray(stages)) return false;
+      return stages.indexOf(selected) !== -1 || (selected === 'task' &&
+        (stages.indexOf('fast') !== -1 || stages.indexOf('deep') !== -1));
+    },
+
     captureClipProblem(start, end, frames, now) {
       if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start ||
           end - start > 15000 || end < now - 45000 || end > now + 5000 ||

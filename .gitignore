@@ -25,6 +25,8 @@
 !/desktop/tests/
 /desktop/tests/*
 !/desktop/tests/*.test.mjs
+!/desktop/tests/media-fixtures.mjs
+!/desktop/tests/setup.mjs
 # Household-specific reproduction fixtures stay local.
 /desktop/tests/archive-economy-180.test.mjs
 /desktop/tests/household-timeline-209.test.mjs

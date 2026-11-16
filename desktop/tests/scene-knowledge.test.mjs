@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {fixtureJpeg} from './media-fixtures.mjs';
 import {SceneKnowledge} from '../src/scene-knowledge.mjs';
 
 function fixture(){
@@ -113,7 +113,7 @@ test('mapping reviews obscured regions using recent same-pose evidence and prese
 
 test('object crops keep original provenance and replace only a clearer angle',async()=>{
  const scene=fixture();
- const jpeg=readFileSync('test-results/emulator-camera.jpg').toString('base64');
+ const jpeg=fixtureJpeg();
  const archive=(at,camera,angle,quality,offset=500,anchors=[])=>scene.archive(camera,{sightings:[
   {kind:'object',name:'遥控器',position:'书桌左侧',visible:true,confidence:.96,view_angle:angle,crop_quality:quality,bbox_2d:[200,200,450,450],frame_offset_ms:offset}
  ]},[{time_ms:at-500,jpeg}],{...evidence(at,'events/'+at),source_device_id:camera},anchors);
@@ -132,7 +132,7 @@ test('object crops keep original provenance and replace only a clearer angle',as
 
 test('one confirmed first-frame item keeps its identity despite a new label from the model',async()=>{
  const scene=fixture();
- const jpeg=readFileSync('test-results/emulator-camera.jpg').toString('base64');
+ const jpeg=fixtureJpeg();
  const bounds=[200,200,450,450];
  const row={kind:'object',name:'鼠标',room_position:'书桌左侧',visible:true,confidence:.97,view_angle:'front',
   crop_quality:.9,bbox_2d:bounds,frame_offset_ms:500,identity:'new',identity_evidence:'桌面上发现鼠标'};
@@ -150,7 +150,7 @@ test('one confirmed first-frame item keeps its identity despite a new label from
 test('new objects require a physical location and compare neighboring camera catalogs before insertion',async()=>{
  const scene=fixture();
  scene.node.domain={roomId:()=> 'study',room:()=> '书房'};
- const jpeg=readFileSync('test-results/emulator-camera.jpg').toString('base64');
+ const jpeg=fixtureJpeg();
  const sight=(name,position,bbox_2d)=>({kind:'object',name,room_position:position,visible:true,confidence:.97,view_angle:'front',
   crop_quality:.9,bbox_2d,frame_offset_ms:500});
  const archive=(camera,at,...sightings)=>scene.archive(camera,{sightings},[{time_ms:at-500,jpeg}],evidence(at,'events/'+at));
@@ -199,7 +199,7 @@ test('object room filters use the latest merged sighting before pagination',()=>
 test('a baseline inventory can archive more than six confirmed objects in one image',async()=>{
  const scene=fixture();
  const at=3000;
- const jpeg=readFileSync('test-results/emulator-camera.jpg').toString('base64');
+ const jpeg=fixtureJpeg();
  const names=['沙发','茶几','台灯','遥控器','杯子','书本','纸巾盒','门垫'];
  const sightings=names.map((name,index)=>{
   const left=(index%4)*230,top=Math.floor(index/4)*360;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {fixtureJpeg} from './media-fixtures.mjs';
 import {createKeyframeSheet,selectKeyframes} from '../src/keyframes.mjs';
 import {visionRequest} from '../src/model-policy.mjs';
 import {VideoClipGate} from '../src/video-gate.mjs';
@@ -31,9 +31,10 @@ test('selection keeps the frame before motion and a brief peak between regular s
 });
 
 test('the real JPEG sheet is used only in picture dispatch and audio and references remain separate',async()=>{
- const jpeg=readFileSync('test-results/emulator-camera.jpg').toString('base64');
+ const jpeg=fixtureJpeg();
  const frames=[0,400,900,1700].map(offset_ms=>({jpeg,offset_ms}));
  const sheet=await createKeyframeSheet(process.cwd(),frames);
+ assert.ok(sheet,'Keyframe sheets need desktop/.venv with Pillow installed');
  assert.equal(Buffer.from(sheet,'base64').subarray(0,2).toString('hex'),'ffd8');
  const media={kind:'video_clip',prompt:'关键帧',frames,sheet,video:{data:'fixture'},audio:{wav:'fixture'},
   references:[{type:'image_url',image_url:{url:'data:image/jpeg;base64,reference'}}]};

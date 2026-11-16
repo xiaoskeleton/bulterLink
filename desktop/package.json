@@ -1,1 +1,1 @@
-{"name":"xiaoyun-mesh-desktop","private":true,"version":"0.1.0","type":"module","engines":{"node":">=24"},"scripts":{"start":"node src/server.mjs","test":"node --test tests/*.test.mjs"}}
+{"name":"xiaoyun-mesh-desktop","private":true,"version":"0.1.0","type":"module","engines":{"node":">=24"},"scripts":{"start":"node src/server.mjs","test":"cd .. && node --import ./desktop/tests/setup.mjs --test desktop/tests/*.test.mjs"}}

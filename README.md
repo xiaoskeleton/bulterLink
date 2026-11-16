@@ -21,7 +21,7 @@ ButlerMesh connects Android terminals and a Windows desktop node. It combines sm
 
 ## Development
 
-The desktop node uses Node.js 24+ and SQLite. Run `npm test` from `desktop` for the tracked desktop tests. Media and local speech features use a Python environment at `desktop/.venv` with the packages required by the worker being used, including `imageio-ffmpeg`, Pillow, NumPy, OpenCV, and sherpa-onnx.
+The desktop node uses Node.js 24+ and SQLite. Run `npm --prefix desktop test` from the repository root for the tracked desktop tests. Media tests generate images and audio/video clips with FFmpeg. Install FFmpeg or set `BUTLERMESH_FFMPEG` to its executable. The keyframe sheet test also uses Pillow in `desktop/.venv`. APK publication tests use synthetic bytes and exercise deployment after verification. Media and local speech features use a Python environment at `desktop/.venv` with the packages required by the worker being used, including `imageio-ffmpeg`, Pillow, NumPy, OpenCV, and sherpa-onnx.
 
 The Android build uses JDK 17, Gradle 8.9, and Android SDK 34. Configure the SDK locally and supply the AAR and JAR dependencies named in `app/build.gradle`. Native model libraries, model weights, and release signing configuration are provisioned separately. `build.ps1` uses the original Windows development environment paths. Use your own toolchain paths or invoke Gradle directly from a configured environment.
 

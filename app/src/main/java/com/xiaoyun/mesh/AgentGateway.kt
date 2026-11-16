@@ -205,7 +205,7 @@ class AgentGateway(private val node:MeshNode) {
   val selected=body.optString("_route_stage").ifBlank{stage}
   val stages=worker?.optJSONArray("stages")?:JSONArray()
   require(route.optString("node")==node.id&&route.optString("model")==id&&online(id)&&
-   (0 until stages.length()).any{stages.optString(it)==selected}){"Agent 离线或未授权用于此节点"}
+   node.meshKernel.call("agentStageAllowed",JSONArray().put(stages).put(selected).toString())=="true"){"Agent 离线或未授权用于此节点"}
   val request=JSONObject(body.getJSONObject("request").toString())
   val messages=request.getJSONArray("messages")
   require(!body.optBoolean("_requires_image")&&(0 until messages.length()).none{i->

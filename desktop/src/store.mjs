@@ -11,7 +11,7 @@ import {Usage} from './usage.mjs';
 import {EventDatabase} from './event-database.mjs';
 import {ReadCache} from './cache.mjs';
 export const clone=x=>structuredClone(x);
-export function safePath(root,name){if(typeof name!=='string'||!name||name.includes('\0')||name.includes('\\')||name.split('/').some(x=>!x||x==='.'||x==='..')||path.isAbsolute(name))throw Error('文件路径无效');const result=path.resolve(root,...name.split('/'));if(!result.startsWith(path.resolve(root)+path.sep))throw Error('文件路径越界');return result}
+export function safePath(root,name){if(typeof name!=='string'||!name||name.includes('\0')||name.includes('\\')||name.split('/').some(x=>!x||x==='.'||x==='..')||path.isAbsolute(name)||/^[A-Za-z]:/.test(name))throw Error('文件路径无效');const result=path.resolve(root,...name.split('/'));if(!result.startsWith(path.resolve(root)+path.sep))throw Error('文件路径越界');return result}
 function flatten(obj,prefix=[],out=new Map()){for(const[k,v]of Object.entries(obj)){if(['__proto__','constructor','prototype'].includes(k))throw Error('配置字段无效');if(v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length)flatten(v,[...prefix,k],out);else out.set(JSON.stringify([...prefix,k]),v)}return out}
 const ERROR_EVENT_SQL="(json_extract(json,'$.value.kind') GLOB '*_error*' OR json_extract(json,'$.value.kind') GLOB '*_failed' OR json_extract(json,'$.value.status') IN ('error','failed') OR (json_type(json,'$.value.error')='text' AND json_extract(json,'$.value.error')<>''))";
 export class Store {

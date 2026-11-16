@@ -10,7 +10,7 @@ test('profile tools find people, page targeted titles and read one bounded body'
  const store={put:(k,v)=>rows.set(k,v),value:k=>rows.get(k),statement:()=>({iterate:(start,end)=>
   [...rows].filter(([k])=>k>=start&&k<end).map(([k,value])=>({k,json:JSON.stringify({value})}))}),prefix:p=>Object.fromEntries([...rows].filter(([k])=>
   p==='people/%/profile'?/^people\/[^/]+\/profile$/.test(k):k.startsWith(p)))};
- const knowledge=new HouseholdRecords({store});
+ const knowledge=new HouseholdRecords({store,timeline:{sceneKnowledge:{}}});
  knowledge.confirm({kind:'person',id:'one',title:'爱好',body:'打球'.repeat(1100),quote:'我爱打球'});
  knowledge.confirm({kind:'person',id:'one',title:'作息',body:'六点起床',quote:'我六点起'});
  const directory=await knowledge.lookup({kind:'person',query:'成员',limit:1});

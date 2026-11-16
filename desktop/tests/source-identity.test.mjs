@@ -26,14 +26,14 @@ test('Two cameras in the same room have separate durable history, survive a proc
  try{
   n.store.put('rooms/study',{id:'study',name:'书房'});
   for(const id of ['camera-a','camera-b']){n.store.put('room-assignments/'+id,{room_id:'study'});n.store.put('terminal-labels/'+id,{device_id:id,name:id==='camera-a'?'mate30':'暗影精灵'})}
-  n.store.fileWrite('家庭认识/住户确认的感知纠错.md','住户确认的纠错样本');
+  n.knowledge.confirm({title:'感知纠错',body:'住户确认的纠错样本',quote:'这次看错了',source:'perception'});
   n.store.fileWrite('memory/perception-corrections.md','归档未确认的推测');
   install(n);await observe(n,'camera-a');await observe(n,'camera-b');
-  assert.equal(requests[0].previous,null);assert.equal(requests[1].previous,null);assert.equal(requests[0].room,requests[1].room);
+  assert.equal(requests[0].previous,undefined);assert.equal(requests[1].previous,undefined);assert.equal(requests[0].room,requests[1].room);
   assert.equal(requests[0].corrections,'住户确认的纠错样本');
   await n.close();n=await create(root);install(n);await observe(n,'camera-a');
-  assert.equal(requests[2].previous.camera,'camera-a');assert.equal(requests[2].previous.analysis.caption,'观察 camera-a');assert(requests[2].elapsed_seconds>=0);
-  n.store.put('observations/latest/camera-a',{camera:'camera-b',at:new Date().toISOString(),analysis:{summary:'不能混入的另一台摄像头'}});await observe(n,'camera-a');assert.equal(requests[3].previous,null);
+  assert.equal(requests[2].camera,'camera-a');assert.equal(requests[2].previous.analysis.caption,'观察 camera-a');assert(requests[2].elapsed_seconds>=0);
+  n.store.put('observations/latest/camera-a',{camera:'camera-b',at:new Date().toISOString(),analysis:{summary:'不能混入的另一台摄像头'}});await observe(n,'camera-a');assert.equal(requests[3].previous,undefined);
   const before=n.id;await n.command('terminal.rename',{name:'暗影精灵'});assert.equal(n.id,before);assert.equal(n.state().name,'暗影精灵');assert.equal(n.resources().name,'暗影精灵');
  }finally{await n.close()}
 });

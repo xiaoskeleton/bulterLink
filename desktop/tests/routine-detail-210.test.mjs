@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import os from 'node:os';
+import fs from 'node:fs';
+import {fixtureVideo} from './media-fixtures.mjs';
 import {screenMask} from '../src/screen-mask.mjs';
 import {visualScore} from '../src/visual-gate.mjs';
 import {videoFrame} from '../src/video-tools.mjs';
@@ -31,8 +34,10 @@ function jpegSize(bytes){
  }
  throw Error('JPEG has no SOF');
 }
-test('detail crop uses source recording dimensions and does not upscale the source',async()=>{
- const file=path.resolve('test-results/pc-analysis-audio-check-201.mp4');
+test('detail crop uses source recording dimensions and does not upscale the source',async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'detail-crop-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const file=fixtureVideo(path.join(root,'detail.mp4'));
  const frame=await videoFrame(process.cwd(),file,.7,[.25,.25,.25,.25]);
  assert.deepEqual(jpegSize(Buffer.from(frame,'base64')),{width:160,height:120});
  assert.throws(()=>videoFrame(process.cwd(),file,.7,[.9,.9,.2,.2]),/无效/);
@@ -128,24 +133,26 @@ test('detail review resolves the recording owner, passes only the requested imag
  let sourceRequest;
  const n={
   id:'viewer',
-  store:{op:k=>k===eventKey?{node:'owner',value:{kind:'video_observation',camera:'camera',started_ms:at-4000,ended_ms:at}}:null},
+  domain:{route:async()=>null},
+  store:{value:(key,fallback)=>fallback,op:k=>k===eventKey?{node:'owner',value:{kind:'video_observation',camera:'camera',started_ms:at-4000,ended_ms:at}}:null},
   mesh:{resource:async(id,cap,b)=>{assert.equal(id,'owner');assert.equal(cap,'life.detail.frame');sourceRequest=b;return{jpeg:'crop',at_ms:b.at_ms,source_device_id:'camera'}}},
-  models:{run:async(stage,b)=>{
+  models:{memberReferences:{build:async()=>({references:[]})},run:async(stage,b)=>{
    assert.equal(stage,'vision');
    assert.equal(b._media.kind,'images');
    assert.deepEqual(b._media.frames.map(f=>f.jpeg),['crop']);
-   const content=sourceRequest.region?'在这张图里看不清钥匙':'{"review":"可能是黑色小物体","region":[0.1,0.2,0.3,0.4]}';
+   const content=sourceRequest.region?'在这张图里看不清钥匙':'{"review":"可能是黑色小物体","bbox_2d":[125,225,375,575]}';
    return {choices:[{message:{content}}]};
   }}
  };
  const t=new HouseholdTimeline(n);
+ n.timeline=t;
  const region=[.1,.2,.3,.4];
  await assert.rejects(t.detail({event_key:eventKey,at_ms:at+1}),/不在事件范围/);
  const result=await t.reviewDetail({event_key:eventKey,question:'这是钥匙吗',region});
  assert.deepEqual(sourceRequest,{source_device_id:'camera',at_ms:at-2000,region});
  assert.match(result.review,/看不清/);
  const full=await t.reviewDetail({event_key:eventKey,question:'定位黑色小物体'});
- assert.deepEqual(full.suggested_region,region);
+ assert.deepEqual(full.suggested_region,[.1,.2,.3,.4]);
  assert.equal(full.at_ms,result.at_ms);
  const {detailReviewResult}=await import('../src/video-analysis.mjs');
  assert.deepEqual(detailReviewResult('{"review":"不确定","region":[0.8,0.2,0.4,0.3]}',true),{review:'不确定'});
@@ -212,10 +219,11 @@ test('last-seen indexing rejects actual bad labels and historical context exclud
  assert.equal(Object.hasOwn(previous,'risks'),false);
 });
 
-test('MP4 audio reporting excludes decoder preroll hidden by the edit list',async()=>{
- const fs=await import('node:fs');
+test('MP4 audio reporting excludes decoder preroll hidden by the edit list',async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'audio-edit-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
  const {mp4Streams}=await import('../src/mp4-streams.mjs');
- const media=mp4Streams(fs.readFileSync('test-results/encoded-result-175.mp4'));
+ const media=mp4Streams(fs.readFileSync(fixtureVideo(path.join(root,'preroll.mp4'),{seconds:3})));
  assert.equal(media.video_present,true);
  assert.equal(media.audio_present,true);
  assert.equal(media.audio_duration_ms,3000);
@@ -234,16 +242,15 @@ test('review skips media with mismatched provenance and returns the authenticate
 });
 
 test('original clip crosses continuous files with sound and rejects a known gap',async()=>{
- const fs=await import('node:fs');
  const {exportVideoWindow}=await import('../src/video-window.mjs');
- const root=fs.mkdtempSync(path.join(process.cwd(),'continuity-test-'));
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'continuity-test-'));
  const now=Date.now()-10000;
  try{
   fs.mkdirSync(path.join(root,'recordings'));fs.mkdirSync(path.join(root,'tmp'));
   const rows=[];
   for(let i=0;i<2;i++){
    const file='part-'+i+'.mp4';
-   fs.copyFileSync('test-results/segments-212/'+file,path.join(root,'recordings',file));
+   fixtureVideo(path.join(root,'recordings',file),{seconds:1.2});
    rows.push({file,started_ms:now+i*1200,ended_ms:now+(i+1)*1200});
   }
   const n={id:'node',root,project:process.cwd(),store:{value:()=>({}),recordingQuery:()=>rows}};

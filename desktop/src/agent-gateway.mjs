@@ -2,6 +2,7 @@ import {createHash, randomBytes, randomUUID, timingSafeEqual} from 'node:crypto'
 import {readFileSync} from 'node:fs';
 import {cloudAgentProtocol,lanAgentProtocol} from './cloud-agent.mjs';
 import {estimateModelTokens} from './model-limits.mjs';
+import meshRules from '../../app/src/main/assets/core/mesh-rules.js';
 
 const stages = ['fast', 'deep', 'archive', 'compression'];
 const tokenHash = token => createHash('sha256').update(token).digest();
@@ -213,7 +214,7 @@ export class AgentGateway {
   const worker = this.list().find(worker => worker.id === route.model && worker.id === route.id);
   const request = body._agentTools && body.request?.tool_choice !== 'none' ? {...body.request, tools:body._agentTools} : body.request;
   if (kind !== 'model' || route.node !== this.node.id || !worker?.online ||
-      !worker.stages.includes(selectedStage)) throw Error('Agent 离线或未授权用于此节点');
+      !meshRules.agentStageAllowed(worker.stages,selectedStage)) throw Error('Agent 离线或未授权用于此节点');
   if (request?.tools?.length && typeof body._agentTool !== 'function')
    throw Error('此来源需要通过完整 Agent 任务入口调用');
   if (body._requires_image || !request?.messages || request.messages.some(message =>
