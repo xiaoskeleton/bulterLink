@@ -347,7 +347,7 @@ async function showObjectDetails(s,item,description,refresh){
  const dialog=modal(item.name),{addTab,activate}=detailTabs(dialog);
  dialog.classList.add('object-editor-dialog');
  const overview=addTab('overview','基本信息',()=>{});
- addTab('profile','详细档案',panel=>{
+ addTab('profile','详细档案',tabs=>wikiProfileTabs(tabs,{kind:'object',id:item.id},panel=>{
   const section=el('section',undefined,'object-edit-section'),archive=el('section');
   const editor=el('textarea');editor.rows=5;editor.maxLength=6000;
   editor.placeholder='写下用途、归属或需要记住的信息';editor.disabled=true;
@@ -373,9 +373,9 @@ async function showObjectDetails(s,item,description,refresh){
     origin.append(btn('保存来源',async()=>{const result=await api('life.object.edit',{id:item.id,provenance:provenance.value});provenance.value=result.provenance||'';notify('来源已保存')},'primary'));
     section.after(origin);
    }),
-   showEntityRecords(archive,'object',item.id,item.name,'profile')
+   showEntityRecords(archive,'object',item.id,item.name,'profile',[],false)
   ]);
- });
+ }));
  addTab('relations','关联关系',panel=>entityRelationPanel(panel,{kind:'object',id:item.id,name:item.name}));
  const detail=item.id?api('life.object.detail',{id:item.id}):Promise.resolve({images:[],events:[]});
  addTab('events','相关事件',async panel=>{

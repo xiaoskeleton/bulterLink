@@ -93,7 +93,7 @@ export class WikiGit{
   if(!old.exists||old.text!==b.text){this.writeWorking(old.path,b.text);this.commit('Update '+old.path)}
   return {path:old.path,clock:this.tree(this.ref(work)).get(old.path),committed:true,local_commit:this.ref(work),queued_for_merge:this.ref(work)!==this.ref(main)};
  }
- commitPages(updates,indexes){
+ commitPages(updates,indexes,removed=[]){
   this.init();
   const head=this.ref(work), current=this.tree(head), files=new Map(current);
   const pages=new Map();
@@ -109,13 +109,14 @@ export class WikiGit{
    const merged=rules.mergeIndex(doc.text,text);
    if(!doc.truncated&&merged!==doc.text)pages.set(name,merged);
   }
-  if(pages.size){
+  for(const name of removed)files.delete(name);
+  if(pages.size||removed.length){
    for(const [name,text] of pages)files.set(name,this.out(['hash-object','-w','--stdin'],{input:text}));
    const tree=this.writeTree(files);
    const next=this.out(['commit-tree',tree,'-p',head,'-m','Maintain household Wiki']);
    this.checkout(next);
   }
-  return {committed:true,local_commit:this.ref(work),files:updates.map(update=>update.path)};
+  return {committed:true,local_commit:this.ref(work),files:updates.map(update=>update.path),removed};
  }
  referenceFiles(token){
   if(!this.hasContent())return [];

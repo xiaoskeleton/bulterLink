@@ -137,3 +137,22 @@ test('authenticated mesh Git peers can pull and expose the same Wiki revisions',
  assert.equal((await check(follower,'cat',file)).text,(await check(leader,'cat',file)).text);
  assert.equal(follower.wikiGit.heads().work,leader.wikiGit.heads().work);
 });
+
+test('empty Wiki directories get an index and recursive removal checks the listed revision',async t=>{
+ const node=make(t),subject={kind:'person',id:'fixture-structure'};
+ node.store.put('people/fixture-structure/profile',{name:'目录测试',kind:'person'});
+ const {root,revision}=await node.command('wiki.index',{subject});
+ const folder=root+'/运动记录';
+ await invoke(node,'maintain',['mkdir',folder,revision],subject);
+ const listing=await invoke(node,'check',['ls',root],subject);
+ assert.ok(listing.files.includes(folder+'/'));
+ assert.ok((await check(node,'cat',folder+'/index.md')).exists);
+ const file=folder+'/散步.md';
+ await write(node,file,'短记录','',subject);
+ await assert.rejects(invoke(node,'maintain',['remove',folder+'/',listing.revision],subject),/已更新/);
+ const latest=await invoke(node,'check',['ls',root],subject);
+ await invoke(node,'maintain',['remove',folder+'/',latest.revision],subject);
+ assert.equal((await check(node,'cat',file)).exists,false);
+ assert.ok(!(await invoke(node,'check',['ls',root],subject)).files.includes(folder+'/'));
+ assert.ok(!(await check(node,'cat',root+'/index.md')).text.includes('运动记录'));
+});

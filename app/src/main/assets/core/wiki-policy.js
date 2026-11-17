@@ -177,13 +177,34 @@
     }else throw Error('维护命令支持 write、note 或 summarize');
     return {path:path,expected_clock:expected,text:page(text)};
   }
+  function structure(argv, root, names, revision) {
+    var args=parse(argv), command=args[0], target=args[1]||'';
+    requireThat(args.length===3 && args[2]===revision,'Wiki 目录已更新，请重新打开后再操作');
+    requireThat(target.startsWith(root+'/'),'只能维护当前 Wiki 下的文件和目录');
+    var folder=target.endsWith('/'), dir=folder?target.slice(0,-1):target;
+    if (command==='mkdir'||folder) validatePath(dir+'/目录说明.md');
+    else validatePath(target);
+    if (command==='mkdir') {
+      requireThat(!folder&&!names.some(function(path){return path.startsWith(dir+'/');}),'目录已存在');
+      return {added:dir+'/index.md',removed:[]};
+    }
+    requireThat(command==='remove','目录维护命令无效');
+    var removed=names.filter(function(path){return folder?path.startsWith(target):path===target;});
+    requireThat(removed.length>0,'文件或目录已经不存在');
+    return {removed:removed};
+  }
   function indexUpdates(names, subjects) {
-    var documents=names.filter(function (path) { return managed(path) && !path.endsWith('/index.md'); });
+    var documents=names.filter(function (path) { return managed(path) || path==='家庭/index.md' || /^个体(?:\/(人员|物品))?\/index\.md$/.test(path); });
     var children=Object.create(null), result={};
     documents.sort().forEach(function(path){
       var parts=path.split('/');
+      if(parts[parts.length-1]==='index.md'){
+        parts.pop();
+        var key=parts.join('/');
+        if(!children[key])children[key]=[];
+      }
       for(var i=0;i<parts.length;i++){
-        var dir=parts.slice(0,i).join('/'), item=parts[i]+(i<parts.length-1?'/index.md':'');
+        var dir=parts.slice(0,i).join('/'), item=parts[i]+(i<parts.length-1||path.endsWith('/index.md')?'/index.md':'');
         if(!children[dir])children[dir]=[];
         var folded=item.toLowerCase();
         requireThat(!children[dir].some(function(old){return old!==item&&old.toLowerCase()===folded;}),
@@ -208,7 +229,7 @@
     return old.trimEnd() + '\n\n' + generated.slice(generated.indexOf(open));
   }
   var rules={scopes:scopes,managed:managed,validatePath:validatePath,subjectRoot:subjectRoot,page:page,token:token,
-    parse:parse,readRequest:readRequest,search:search,readResult:readResult,edit:edit,eventProof:eventProof,evidencePreview:evidencePreview,indexUpdates:indexUpdates,mergeIndex:mergeIndex,link:link,references:references,updateRefs:updateRefs,open:open,close:close};
+    parse:parse,readRequest:readRequest,search:search,readResult:readResult,edit:edit,eventProof:eventProof,evidencePreview:evidencePreview,indexUpdates:indexUpdates,structure:structure,mergeIndex:mergeIndex,link:link,references:references,updateRefs:updateRefs,open:open,close:close};
   if(typeof module==='object'&&module.exports) module.exports=rules;
   else globalThis.WikiPolicy=rules;
 }());

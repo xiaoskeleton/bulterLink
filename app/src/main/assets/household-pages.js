@@ -391,8 +391,10 @@ async function profileCategories(){
  profileCategories.data??=api('records.categories').catch(error=>{delete profileCategories.data;throw error});
  return profileCategories.data;
 }
-async function showEntityRecords(parent,kind,id,name,view='all',aliases=[]){
- if(view!=='events'&&['household','person','object'].includes(kind))wikiDetailSection(parent,{kind,...(id?{id}:{})});
+async function showEntityRecords(parent,kind,id,name,view='all',aliases=[],includeWiki=true){
+ if(includeWiki&&view!=='events'&&['household','person','object'].includes(kind)){
+  return wikiProfileTabs(parent,{kind,...(id?{id}:{})},panel=>showEntityRecords(panel,kind,id,name,view,aliases,false));
+ }
  const panel=el('section',undefined,'entity-records');parent.append(panel);
  panel.append(el('p','正在读取…','muted'));
  try{

@@ -62,9 +62,9 @@ internal class HouseholdWiki(private val node: MeshNode) {
             require(operation != "wiki.maintain") { "请等待支持 Wiki 的家庭主设备上线" }
         }
         val subject = body.optJSONObject("subject")
-        if (operation == "wiki.index") return index(subject)
+        if (operation == "wiki.index") return synchronized(git){index(subject)}
         val argv = body.getJSONArray("argv")
-        if (operation == "wiki.check") return check(argv, subject)
+        if (operation == "wiki.check") return synchronized(git){check(argv, subject)}
         return node.leases.withLease("wiki-git-write") {
             require(node.cluster.isLeader()) { "家庭主设备已切换" }
             maintain(argv, subject)
@@ -77,7 +77,7 @@ internal class HouseholdWiki(private val node: MeshNode) {
         val root = subject?.let { scope(it, paths) } ?: ""
         if (subject == null && paths.isEmpty()) return JSONObject()
         val search = objectRule("search", JSONObject().put("command", "ls").put("path", root).put("query", ""), JSONArray(paths))
-        if (subject != null) return search.put("root", root)
+        if (subject != null) return search.put("root", root).put("revision",git.revision())
         val array = search.getJSONArray("files")
         val names = (0 until array.length()).map(array::getString).filter { it != "index.md" }
         return JSONObject().put("root", "/wiki").put("entries", JSONArray(names.take(12)))
@@ -105,7 +105,7 @@ internal class HouseholdWiki(private val node: MeshNode) {
         val path = request.optString("path").ifEmpty { root }
         require(root.isEmpty() || path == root || path.startsWith("$root/")) { "只能查看当前详情对应的 Wiki" }
         request.put("path", path)
-        if (request.getString("command") in listOf("ls", "find")) return objectRule("search", request, JSONArray(names))
+        if (request.getString("command") in listOf("ls", "find")) return objectRule("search", request, JSONArray(names)).put("revision",git.revision())
         val doc = if (path in names) read(path) else JSONObject().put("path", path).put("text", "").put("exists", false).put("clock", "")
         return objectRule("readResult", request, doc)
     }
@@ -148,9 +148,11 @@ internal class HouseholdWiki(private val node: MeshNode) {
             .put("subject", target)
     }
 
-    @Synchronized fun commit(updates: JSONArray): JSONObject {
+    fun commit(updates: JSONArray): JSONObject = synchronized(git) { commitPages(updates) }
+
+    private fun commitPages(updates: JSONArray, change: JSONObject? = null): JSONObject {
         require(git.enabled()) { "家庭 Wiki 已停用" }
-        require(updates.length() in 1..8)
+        require(updates.length() in 1..8 || updates.length()==0 && change!=null)
         val names = files()
         val subjects = JSONObject()
         for (kind in scopes.keys) {
@@ -175,12 +177,30 @@ internal class HouseholdWiki(private val node: MeshNode) {
                 subjects.put(root, JSONObject().put("kind", kind).put("id", id).put("name", entity(kind, id)))
             }
         }
-        val indexes = objectRule("indexUpdates", JSONArray((names + rows(updates).map { it.getString("path") }).distinct()), subjects)
-        return git.commitPages(updates, indexes)
+        val target = change?.getJSONObject("subject")
+        val root = change?.getString("root")
+        if(root!=null&&target!=null&&target.getString("kind")!="household"){
+            val kind=target.getString("kind")
+            val id=target.getString("id")
+            subjects.put(root,JSONObject().put("kind",kind).put("id",id).put("name",entity(kind,id)))
+        }
+        val removedRows = change?.getJSONArray("removed") ?: JSONArray()
+        val removed = (0 until removedRows.length()).map(removedRows::getString)
+        val added = change?.optString("added")?.takeIf { it.isNotEmpty() }
+        val paths=(names + rows(updates).map { it.getString("path") } + listOfNotNull(added)).distinct().filterNot { it in removed }
+        return git.commitPages(updates, objectRule("indexUpdates", JSONArray(paths), subjects),removed)
     }
 
     private fun maintain(argv: JSONArray, subject: JSONObject?): JSONObject {
         rule("parse", argv)
+        if(argv.optString(0) in listOf("mkdir","remove"))return synchronized(git){
+            require(git.enabled()) { "家庭 Wiki 已停用" }
+            val names=files()
+            val target=subject?:JSONObject().put("kind","household")
+            val root=scope(target,names)
+            val change=objectRule("structure",argv,root,JSONArray(names),git.revision()).put("root",root).put("subject",target)
+            commitPages(JSONArray(),change)
+        }
         if (argv.optString(0) != "refresh-links") return commit(JSONArray().put(prepare(argv, subject)))
         require(git.enabled()) { "家庭 Wiki 已停用" }
         val kind = argv.getString(1)

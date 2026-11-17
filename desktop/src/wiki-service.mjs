@@ -27,10 +27,11 @@ export class WikiService {
   if(kind!=='household'&&!name)throw Error('找不到 Wiki 所属实体');
   return rules.subjectRoot(kind,id,name,this.subjectIndexes(files,kind));
  }
+ revision(){return this.git.initialized?this.git.heads().work:''}
  index(subject){
   if(!this.git.enabled())return {};
   const files=this.files();
-  if(subject){const root=this.scope(subject,files);return {root,...rules.search({command:'ls',path:root,query:''},files)}}
+  if(subject){const root=this.scope(subject,files);return {root,revision:this.revision(),...rules.search({command:'ls',path:root,query:''},files)}}
   if(!files.length)return {};
   const {files:entries,has_more}=rules.search({command:'ls',path:'',query:''},files);
   return {root:'/wiki',entries:entries.filter(name=>name!=='index.md').slice(0,12),has_more:has_more||entries.length>13};
@@ -52,7 +53,7 @@ export class WikiService {
   const request=rules.readRequest(argv);
   if(root&&!request.path)request.path=root;
   if(root&&request.path!==root&&!request.path.startsWith(root+'/'))throw Error('只能查看当前详情对应的 Wiki');
-  if(['ls','find'].includes(request.command))return rules.search(request,files);
+  if(['ls','find'].includes(request.command))return {...rules.search(request,files),revision:this.revision()};
   const doc=files.includes(request.path)?this.git.read(request.path):{path:request.path,text:'',exists:false,clock:''};
   return rules.readResult(request,doc);
  }
@@ -90,9 +91,9 @@ export class WikiService {
   const old=previous?{text:previous.text,clock:previous.expected_clock}:files.includes(path)?this.git.read(path):{text:'',clock:''};
   return {...rules.edit(args,old,entries.map(row=>row.proof),entries.map(row=>row.links),!!allowed),subject:scope};
  }
- commit(updates){
+ commit(updates,change){
   this.assertEnabled();
-  if(!updates.length)return {files:[]};
+  if(!updates.length&&!change)return {files:[]};
   if(updates.length>8)throw Error('每次最多维护八页 Wiki');
   const files=this.files(),subjects={};
   for(const kind of ['person','object'])for(const [file,text] of Object.entries(this.subjectIndexes(files,kind))){
@@ -109,11 +110,21 @@ export class WikiService {
     subjects[root]={kind,id,name:this.entity(kind,id)};
    }
   }
-  const names=[...new Set([...files,...updates.map(update=>update.path)])];
-  return this.git.commitPages(updates,rules.indexUpdates(names,subjects));
+  if(change&&change.subject.kind!=='household'){
+   const {kind,id}=change.subject;
+   subjects[change.root]={kind,id,name:this.entity(kind,id)};
+  }
+  const removed=change?.removed??[];
+  const names=[...new Set([...files,...updates.map(update=>update.path),...(change?.added?[change.added]:[])])].filter(path=>!removed.includes(path));
+  return this.git.commitPages(updates,rules.indexUpdates(names,subjects),removed);
  }
  maintain(argv,subject){
   rules.parse(argv);
+  if(['mkdir','remove'].includes(argv[0])){
+   this.assertEnabled();
+   const names=this.files(),target=subject??{kind:'household'},root=this.scope(target,names);
+   return this.commit([],{...rules.structure(argv,root,names,this.revision()),root,subject:target});
+  }
   if(argv[0]==='refresh-links'){
    this.assertEnabled();
    const [,kind,id]=argv,token=rules.token(kind,id),name=this.entity(kind,id),files=this.files();

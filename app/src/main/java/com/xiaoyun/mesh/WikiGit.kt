@@ -127,7 +127,7 @@ internal class WikiGit(private val node:MeshNode) {
   if(!old.optBoolean("exists")||text!=old.optString("text")){writeWorking(old.getString("path"),text);commitWorking("Update "+old.getString("path"))}
   return JSONObject().put("path",old.getString("path")).put("clock",tree(ref(work))[old.getString("path")]).put("committed",true).put("local_commit",ref(work)).put("queued_for_merge",ref(work)!=ref(main))
  }
- @Synchronized fun commitPages(updates:JSONArray,indexes:JSONObject):JSONObject{
+ @Synchronized fun commitPages(updates:JSONArray,indexes:JSONObject,removed:List<String> = emptyList()):JSONObject{
   init()
   val head=ref(work)
   val files=tree(head).toMutableMap()
@@ -150,7 +150,8 @@ internal class WikiGit(private val node:MeshNode) {
    val merged=org.json.JSONTokener(node.meshKernel.wiki("mergeIndex",JSONArray().put(old).put(indexes.getString(name)).toString())).nextValue() as String
    if(!doc.optBoolean("truncated")&&old!=merged)pages[name]=merged
   }
-  if(pages.isNotEmpty()){
+  for(name in removed)files.remove(name)
+  if(pages.isNotEmpty()||removed.isNotEmpty()){
    val tree=repo.newObjectInserter().use{insert->
     for((name,text)in pages)files[name]=insert.insert(Constants.OBJ_BLOB,text.toByteArray()).name()
     val cache=DirCache.newInCore()
@@ -163,8 +164,9 @@ internal class WikiGit(private val node:MeshNode) {
    }
    checkout(commit(tree,listOf(head),"Maintain household Wiki"))
   }
-  return JSONObject().put("committed",true).put("local_commit",ref(work)).put("files",names)
+  return JSONObject().put("committed",true).put("local_commit",ref(work)).put("files",names).put("removed",JSONArray(removed))
  }
+ @Synchronized fun revision()=if(git==null)"" else ref(work)
  private fun heads()=JSONObject().put("work",ref(work)).put("main",ref(main))
  @Synchronized fun bundle(b:JSONObject):JSONObject{
   init();val heads=heads();val response=JSONObject().put("heads",heads)
