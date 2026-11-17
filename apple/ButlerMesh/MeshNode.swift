@@ -533,6 +533,9 @@ final class MeshNode {
         for prefix in ["terminal-labels/", "devices/", "room-assignments/", "rooms/"] {
             data.merge(try store.prefix(prefix, limit: 300)) { _, new in new }
         }
+        for suffix in ["/profile", "/appearance"] {
+            data.merge(try store.prefix("people/", limit: 200, suffix: suffix)) { _, new in new }
+        }
         let resource = resources()
         return ["id": id, "name": name, "running": running, "data": data, "resources": resource,
                 "microphone": resource["microphone_active"] ?? false, "room_id": roomID(),
@@ -1116,7 +1119,12 @@ final class MeshNode {
         guard running, !removed(id) else { throw MeshError("家庭节点已停止") }
         let candidates = live
         let target: URL?
-        if operation == "agent" {
+        if ["wiki.index", "wiki.check", "wiki.maintain"].contains(operation) {
+            target = candidates.filter { ($0.1.resources["wiki_api"] as? Int) == 1 }
+                .sorted { ($0.1.resources["capacity"] as? Fields)?["score"] as? Double ?? 0 >
+                          ($1.1.resources["capacity"] as? Fields)?["score"] as? Double ?? 0 }.first?.0
+            if target == nil { throw MeshError("家庭 Wiki 需要在线的电脑或 Android 节点") }
+        } else if operation == "agent" {
             target = candidates.first { $0.1.resources["agent"] as? Bool == true }?.0
         } else if let device = data["device"] as? String, device != id,
                   ["terminal.capture","member.enroll.voice","member.enroll.media","recordings.list","recordings.protect"].contains(operation) {

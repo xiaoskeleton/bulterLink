@@ -2,16 +2,20 @@ import {spawnSync} from 'node:child_process';
 import {existsSync,mkdirSync,readFileSync,writeFileSync,unlinkSync} from 'node:fs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
+import rules from '../../app/src/main/assets/core/wiki-policy.js';
 
 const work='refs/heads/mesh-work', main='refs/heads/household';
-const oid=/^[a-f0-9]{40}$/, maxBundle=1024*1024;
+const oid=/^[a-f0-9]{40}$/, maxBundle=4*1024*1024;
+export class WikiPageChanged extends Error {}
 const identity={GIT_AUTHOR_NAME:'Xiaoyun Wiki',GIT_AUTHOR_EMAIL:'wiki@xiaoyun.local',GIT_COMMITTER_NAME:'Xiaoyun Wiki',GIT_COMMITTER_EMAIL:'wiki@xiaoyun.local'};
 function validName(name){
  return typeof name==='string'&&name.endsWith('.md')&&Buffer.byteLength(name)<720&&name.split('/').every(s=>s&&s!=='.'&&s!=='..'&&!s.startsWith('.')&&!/[\\:\x00-\x1f<>|"*?]/.test(s))&&!/^(raw|archive-input)\//.test(name);
 }
 export class WikiGit{
  constructor(node){this.n=node;this.root=path.join(node.root,'wiki-git');this.busy=false;this.conflicts=[];this.index=null;}
- enabled(){return this.n.store.value('config/wiki',{}).gitEnabled===true}
+ enabled(){return this.n.store.value('config/wiki',{}).gitEnabled!==false}
+ legacyEnabled(){return this.n.store.value('config/wiki',{}).gitEnabled===true}
+ hasContent(){return existsSync(path.join(this.root,'.git'))||this.n.store.fileList('',false,{limit:1,legacy:true}).files.length>0}
  command(args,{input,allowFailure=false,fixed=false}={}){
   const time=fixed?{GIT_AUTHOR_DATE:'2000-01-01T00:00:00Z',GIT_COMMITTER_DATE:'2000-01-01T00:00:00Z'}:{};
   const env={...process.env,...identity,...time,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'NUL',GIT_TERMINAL_PROMPT:'0'};
@@ -22,7 +26,6 @@ export class WikiGit{
  }
  out(args,opts){return this.command(args,opts).stdout.toString('utf8').trim()}
  ref(name){if(/^refs\/[A-Za-z0-9_/-]+$/.test(name)){const file=path.join(this.root,'.git',name);if(existsSync(file)){const r=readFileSync(file,'utf8').trim();if(oid.test(r))return r}}const r=this.out(['rev-parse','--verify',name],{allowFailure:true});return oid.test(r)?r:''}
- legacyRead(name){return this.n.store.fileRead(name,{legacy:true})}
  init(){
   if(this.initialized)return;
   mkdirSync(this.root,{recursive:true});
@@ -36,9 +39,9 @@ export class WikiGit{
   const marker=path.join(this.root,'.git','xiaoyun-migrated');
   if(!existsSync(marker)){
    const paths=this.n.store.fileList('',false,{limit:5000,legacy:true}).files;
-   if(paths.some(name=>!validName(name)))throw Error('旧 Wiki 含未支持的路径，已保留旧仓库');
-   const staged=[];for(const name of paths){
-    const doc=this.legacyRead(name);if(!doc.exists||doc.truncated)throw Error('旧 Wiki 页面无法完整迁移：'+name);if(doc.exists){this.writeWorking(name,doc.text,false);staged.push(name)}
+   const staged=[];for(const name of paths.filter(validName)){
+    const text=this.n.store.value('wiki/'+name);
+    if(typeof text==='string'){this.writeWorking(name,text,false);staged.push(name)}
    }
    for(let i=0;i<staged.length;i+=40)this.command(['add','--',...staged.slice(i,i+40)]);
    this.commit('Import existing household Wiki',true);
@@ -84,10 +87,42 @@ export class WikiGit{
  }
  write(b){
   this.init();const old=this.read(b.path);
+  if(rules.managed(old.path))throw Error('请通过 Wiki 维护接口编辑补充资料');
   if(b.expected_clock!==undefined&&b.expected_clock!==old.clock)throw Error('资料已更新，不能覆盖新版本');
   if(typeof b.text!=='string'||b.text.length>60000)throw Error('Wiki 正文超过限制');
   if(!old.exists||old.text!==b.text){this.writeWorking(old.path,b.text);this.commit('Update '+old.path)}
   return {path:old.path,clock:this.tree(this.ref(work)).get(old.path),committed:true,local_commit:this.ref(work),queued_for_merge:this.ref(work)!==this.ref(main)};
+ }
+ commitPages(updates,indexes){
+  this.init();
+  const head=this.ref(work), current=this.tree(head), files=new Map(current);
+  const pages=new Map();
+  for(const update of updates){
+   if(!validName(update.path))throw Error('无效的 Wiki 文档路径');
+   const doc=this.read(update.path);
+   if(doc.text===update.text)continue;
+   if(doc.clock!==update.expected_clock||doc.truncated)throw new WikiPageChanged('页面已更新，请先重新查看：'+update.path);
+   pages.set(update.path,update.text);
+  }
+  for(const [name,text] of Object.entries(indexes)){
+   const doc=this.read(name);
+   const merged=rules.mergeIndex(doc.text,text);
+   if(!doc.truncated&&merged!==doc.text)pages.set(name,merged);
+  }
+  if(pages.size){
+   for(const [name,text] of pages)files.set(name,this.out(['hash-object','-w','--stdin'],{input:text}));
+   const tree=this.writeTree(files);
+   const next=this.out(['commit-tree',tree,'-p',head,'-m','Maintain household Wiki']);
+   this.checkout(next);
+  }
+  return {committed:true,local_commit:this.ref(work),files:updates.map(update=>update.path)};
+ }
+ referenceFiles(token){
+  if(!this.hasContent())return [];
+  this.init();
+  const result=this.command(['grep','-z','-l','-F','-e','('+token+')',this.ref(work),'--'],{allowFailure:true});
+  if(result.status!==0&&result.status!==1)throw Error('Wiki 引用查找失败');
+  return result.stdout.toString('utf8').split('\0').filter(Boolean).map(line=>line.slice(line.indexOf(':')+1));
  }
  heads(){return {work:this.ref(work),main:this.ref(main)}}
  bundle(b){
@@ -139,13 +174,17 @@ export class WikiGit{
  }
  async tick(){
   if(!this.enabled()||!this.n.running||this.busy)return;
+  const peers=this.n.mesh.live().filter(p=>p.resources?.wiki_git===1);
+  if(!this.hasContent()&&!peers.some(p=>p.resources?.wiki_git_status?.work||p.resources?.wiki_git_status?.heads?.work))return;
   this.busy=true;
   try{
-   this.init();const peers=this.n.mesh.live().filter(p=>p.resources?.wiki_git===1);
+   this.init();
    await Promise.allSettled(peers.map(async p=>{
     const refs=this.peerRefs(p.id);
-    this.ingest(p.id,await this.n.mesh.resource(p.id,'wiki.git.bundle',{work:this.ref(refs.work),main:this.ref(refs.main)},6000));
+    const bundle=await this.n.mesh.resource(p.id,'wiki.git.bundle',{work:this.ref(refs.work),main:this.ref(refs.main)},6000);
+    if(this.n.running)this.ingest(p.id,bundle);
    }));
+   if(!this.n.running)return;
    this.conflicts=[];
    const leader=this.n.mesh.leader;
    if(leader!==this.n.id){

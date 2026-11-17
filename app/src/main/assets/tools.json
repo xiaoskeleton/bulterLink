@@ -1017,13 +1017,13 @@
     "type": "function",
     "function": {
       "name": "finish_archive",
-      "description": "提交有依据的新结论、整理已合并物品，或确认本批无变化。",
+      "description": "提交有依据的新结论、已暂存的 Wiki、物品整理结果，或确认本批无变化。",
       "parameters": {
         "type": "object",
         "properties": {
           "no_changes": {
             "type": "boolean",
-            "description": "只有未提交任何资料、关系或物品整理结果时才必填 true；有有效内容时由系统判断是否有变化。"
+            "description": "没有资料、关系、Wiki 暂存或物品整理结果时填 true；有有效内容则填 false。"
           },
           "object_merges": {
             "type":"array","maxItems":5,
@@ -1523,6 +1523,48 @@
           "id"
         ],
         "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "wiki_check",
+      "description": "按需检查 Git Wiki。argv 为 [ls,目录]、[find,目录,名称关键词]、[cat,文件]、[grep,词,文件]、[stat,文件] 或 [refs,person/object/room/device,稳定ID]。根目录可用 /wiki。cat 返回正文和 clock。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "argv": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "argv"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "wiki_maintain",
+      "description": "归档暂存事实，完成后 finish_archive(no_changes=false)。argv 为 [note,文件,clock,JSON 字符串]。JSON 含 evidence 当前批次事件键、status observed/reported/confirmed_absent/unobserved，observed 带 fact；reported/confirmed_absent 带原话 quote；unobserved 带 reason out_of_frame/occluded/interrupted/unknown。个体页带 subject {kind: person 或 object,id}，references 可带最多四个 {kind,id}。新文件 clock 为空字符串。也可用 [summarize,文件,clock,JSON 字符串]，JSON 含 subject、heading、notes 数组，每条 note 同前。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "argv": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "argv"
+        ]
       }
     }
   },

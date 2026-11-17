@@ -114,3 +114,12 @@ recording for the launcher. The default stream is
 terminal to this Mac. The bridge starts capture when the local stream is
 opened and releases it when the last reader disconnects. Press Ctrl-C in the
 launcher to stop the bridge.
+
+## 家庭 Wiki
+
+在「人员 → 家庭档案」里展开家庭 Wiki，在人员或物品的「详细档案」里展开个体 Wiki。展开时加载目录，点击文件才读取正文。可以按名称搜索、新建带目录的文件和编辑正文。保存会比较文件版本，目录索引由系统随正文一起提交。
+
+- 家庭级补充放在 `家庭/`，人员和物品分别放在 `个体/人员/` 和 `个体/物品/`。一个家庭共用一套 Git 历史，由在线主设备协调写入。电脑和 Android 保存 Git 副本，iPhone 使用家庭内在线的 Wiki 节点。
+- 文件和目录用主题或季节、月份等有意义的名称。每页最多 4,000 字、60 行，每目录 24 个直接子项。每层 `index.md` 由系统维护。旧资料在家庭 Wiki 中可查，原文保留。
+- `wiki.check` 接受 `ls`、`find`、`cat`、`grep`、`stat`、`refs`。在 `wiki.maintain` 中用 `write` 和文件时钟编辑，用 `refresh-links` 加实体类型和 ID 更新显示名称。引用格式是 `[名称](entity:person/稳定ID)`，也支持 `object`、`device`、`room`。包含斜杠等字符的 ID 需要 URL 编码。个体详情页也提供更新引用名称的入口。
+- 处理 Agent 初始只看简短目录索引，按需查文件。归档 Agent 暂存有来源的短记录或小结，随 `finish_archive` 一起提交。直接观察、住户明确报告、住户明确确认未发生、未观测从而无法判断，分别记录。用证据链接指回事件，现有事件库和实体档案继续保留职责。

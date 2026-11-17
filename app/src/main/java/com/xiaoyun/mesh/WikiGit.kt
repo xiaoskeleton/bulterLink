@@ -19,6 +19,8 @@ import java.io.File
 import java.util.Date
 import java.util.TimeZone
 
+internal class WikiPageChanged(message:String):IllegalStateException(message)
+
 /** Git bundles run over the existing authenticated mesh transport. */
 internal class WikiGit(private val node:MeshNode) {
  private val root=File(node.app.filesDir,"wiki-git")
@@ -26,13 +28,16 @@ internal class WikiGit(private val node:MeshNode) {
  private val repo get()=checkNotNull(git).repository
  private val work="refs/heads/mesh-work"
  private val main="refs/heads/household"
- private val maxBundle=1024*1024
+ private val maxBundle=4*1024*1024
  private var index:Pair<String,Map<String,String>>?=null
  private var conflicts=JSONArray()
  @Volatile private var lastSync=0L
  @Volatile private var busy=false
  private val validOid=Regex("[a-f0-9]{40}")
- fun enabled()=node.store.get("config/wiki")?.optJSONObject("value")?.optBoolean("gitEnabled")==true
+ fun enabled()=node.store.get("config/wiki")?.optJSONObject("value")?.optBoolean("gitEnabled",true)!=false
+ fun legacyEnabled()=node.store.get("config/wiki")?.optJSONObject("value")?.optBoolean("gitEnabled")==true
+ fun hasContent()=File(root,".git").isDirectory||
+  node.wikiStorage.legacyList(JSONObject().put("limit",1)).getJSONArray("files").length()>0
  private fun validName(name:String)=name.endsWith(".md")&&name.toByteArray().size<720&&!name.startsWith("raw/")&&!name.startsWith("archive-input/")&&name.split('/').all{s->s.isNotEmpty()&&!s.startsWith('.')&&s.none{it in "\\:<>|\"*?"||it.code<32}}
  private fun ref(name:String)=repo.resolve(name)?.name().orEmpty()
  private fun update(name:String,value:String){
@@ -64,12 +69,9 @@ internal class WikiGit(private val node:MeshNode) {
     val names=node.wikiStorage.legacyList(JSONObject().put("limit",5000)).getJSONArray("files")
     for(i in 0 until names.length()){
      val path=names.getString(i)
-     require(validName(path)){"旧 Wiki 含未支持的路径，已保留旧仓库"}
-     run {
-      val doc=node.wikiStorage.legacyRead(JSONObject().put("path",path))
-      require(doc.optBoolean("exists")&&!doc.optBoolean("truncated")){"旧 Wiki 页面无法完整迁移：$path"}
-      writeWorking(path,doc.getString("text"))
-     }
+     if(!validName(path))continue
+     val text=node.store.get("wiki/"+path)?.opt("value") as? String ?: continue
+     writeWorking(path,text)
     }
     commitWorking("Import existing household Wiki",true)
     marker.writeText("1\n")
@@ -119,10 +121,49 @@ internal class WikiGit(private val node:MeshNode) {
  }
  @Synchronized fun write(b:JSONObject):JSONObject{
   val old=read(b)
+  require(node.meshKernel.wiki("managed",JSONArray().put(old.getString("path")).toString())!="true"){"请通过 Wiki 维护接口编辑补充资料"}
   if(b.has("expected_clock"))require(b.getString("expected_clock")==old.optString("clock")){"资料已更新，不能覆盖新版本"}
   val text=b.getString("text");require(text.length<=60000){"Wiki 正文超过限制"}
   if(!old.optBoolean("exists")||text!=old.optString("text")){writeWorking(old.getString("path"),text);commitWorking("Update "+old.getString("path"))}
   return JSONObject().put("path",old.getString("path")).put("clock",tree(ref(work))[old.getString("path")]).put("committed",true).put("local_commit",ref(work)).put("queued_for_merge",ref(work)!=ref(main))
+ }
+ @Synchronized fun commitPages(updates:JSONArray,indexes:JSONObject):JSONObject{
+  init()
+  val head=ref(work)
+  val files=tree(head).toMutableMap()
+  val pages=linkedMapOf<String,String>()
+  val names=JSONArray()
+  for(i in 0 until updates.length()){
+   val row=updates.getJSONObject(i)
+   val name=row.getString("path")
+   require(validName(name)){"无效的 Wiki 文档路径"}
+   names.put(name)
+   val text=row.getString("text")
+   val doc=read(JSONObject().put("path",name))
+   if(doc.getString("text")==text)continue
+   if(doc.getString("clock")!=row.getString("expected_clock")||doc.optBoolean("truncated"))throw WikiPageChanged("页面已更新，请先重新查看：$name")
+   pages[name]=text
+  }
+  for(name in indexes.keys()){
+   val doc=read(JSONObject().put("path",name))
+   val old=doc.getString("text")
+   val merged=org.json.JSONTokener(node.meshKernel.wiki("mergeIndex",JSONArray().put(old).put(indexes.getString(name)).toString())).nextValue() as String
+   if(!doc.optBoolean("truncated")&&old!=merged)pages[name]=merged
+  }
+  if(pages.isNotEmpty()){
+   val tree=repo.newObjectInserter().use{insert->
+    for((name,text)in pages)files[name]=insert.insert(Constants.OBJ_BLOB,text.toByteArray()).name()
+    val cache=DirCache.newInCore()
+    val builder=cache.builder()
+    for((name,hash)in files)builder.add(DirCacheEntry(name).apply{fileMode=FileMode.REGULAR_FILE;setObjectId(ObjectId.fromString(hash))})
+    builder.finish()
+    val id=cache.writeTree(insert)
+    insert.flush()
+    id
+   }
+   checkout(commit(tree,listOf(head),"Maintain household Wiki"))
+  }
+  return JSONObject().put("committed",true).put("local_commit",ref(work)).put("files",names)
  }
  private fun heads()=JSONObject().put("work",ref(work)).put("main",ref(main))
  @Synchronized fun bundle(b:JSONObject):JSONObject{
@@ -260,15 +301,20 @@ internal class WikiGit(private val node:MeshNode) {
   lastSync=now;busy=true
   node.pool.submit{
    try{
-    init()
     val peers=node.peers.values.filter{it.optBoolean("trusted")&&System.currentTimeMillis()-it.optLong("seenAt")<8000&&it.optJSONObject("resources")?.optInt("wiki_git")==1}.distinctBy{it.optString("id")}
+    if(!hasContent()&&peers.none {
+     val status=it.optJSONObject("resources")?.optJSONObject("wiki_git_status")
+     !status?.optString("work").isNullOrBlank()||!status?.optJSONObject("heads")?.optString("work").isNullOrBlank()
+    })return@submit
+    init()
     for(peer in peers)runCatching{
      val id=peer.getString("id")
      val have=synchronized(this){JSONObject().put("work",ref(peerRef(id,"work"))).put("main",ref(peerRef(id,"main")))}
      val response=node.http(peer.getString("url")+"/resource",JSONObject().put("capability","wiki.git.bundle").put("payload",have),node.key())
-     ingest(id,response)
+     if(node.running)ingest(id,response)
     }
     synchronized(this){
+     if(!node.running)return@synchronized
      conflicts=JSONArray()
      val leader=node.cluster.status().getString("leader")
      if(leader!=node.id){

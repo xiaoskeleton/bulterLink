@@ -86,6 +86,21 @@ export class Domain {
  case 'rooms.sync':{if(this.n.xiaomi.configured())return this.n.xiaomi.refreshRooms();const peer=this.mesh.live().find(p=>p.resources?.miio);if(!peer)throw Error('没有在线米家授权终端');return this.mesh.command(peer.id,op,b)}
  case 'config.read':return{key:b.key,value:this.s.value('config/'+b.key,{}),clock:this.s.op('config/'+b.key)?.clock||''};case 'configure':return this.s.configure(b.key,b.value,b);
  case 'put':{if(typeof b.key!=='string'||/^(?:private|secrets|vault)\//.test(b.key))throw Error('记录类型不可写');return b.key.startsWith('wiki/')?this.n.wikiWrites.submit({kind:'mutation',key:b.key,value:b.value,options:b,expected:this.s.op(b.key)?.clock||''}):this.s.put(b.key,b.value,b)}
+ case 'wiki.index':case 'wiki.check':case 'wiki.maintain':{
+  const leader=this.mesh.joined?this.mesh.leader:this.n.id;
+  if(leader!==this.n.id){
+   if(!b.local_only&&this.mesh.live().some(peer=>peer.id===leader&&peer.resources?.wiki_api===1))
+    return this.mesh.command(leader,op,{...b,local_only:true});
+   if(op==='wiki.maintain')throw Error('请等待支持 Wiki 的家庭主设备上线');
+  }
+  if(op==='wiki.index')return this.n.wiki.index(b.subject);
+  if(op==='wiki.check')return this.n.wiki.check(b.argv,b.subject);
+  const edit=()=>{
+   if(this.mesh.joined&&this.mesh.leader!==this.n.id)throw Error('家庭主设备已切换');
+   return this.n.wiki.maintain(b.argv,b.subject);
+  };
+  return this.mesh.joined?this.mesh.withLease('wiki-git-write',edit):edit();
+ }
  case 'wiki.git.command':if(!this.n.wikiGit.enabled())throw Error('Wiki Git 未启用');return this.n.wikiGit.inspect(b.argv);case 'wiki.git.resolve':if(!this.n.wikiGit.enabled())throw Error('Wiki Git 未启用');return this.n.wikiGit.resolve(b);case 'file.list':return this.s.fileList(b.prefix||'',!!b.include_raw,{limit:Math.min(5000,b.limit||1000),after:b.after||''});case 'file.read':return{...this.s.fileRead(b.path,b),source_node_id:this.n.id,syncing:this.mesh.live().some(p=>p.syncing)};case 'file.write':return this.n.wikiWrites.write(b);
  case 'member.observed.manage':validId(b.memberId);if(b.target)validId(b.target);return manageObservedMember(this.n,b.memberId,b);
  case 'member.create':{const id=b.memberId||randomUUID();validId(id);const name=b.name?.trim();if(!name||name.length>80)throw Error('请填写成员称呼');const old=this.s.value('people/'+id+'/profile');if(['merged','removed'].includes(old?.status))throw Error('档案已移除或合并');if(b.promote===true&&old?.status!=='observed')throw Error('请选择陌生档案');const member={...old,id,name,kind:old?.kind||b.kind||'person',details:b.details||'',...(b.promote===true?{status:'family'}:{})};this.s.put('people/'+id+'/profile',member);return{member}}

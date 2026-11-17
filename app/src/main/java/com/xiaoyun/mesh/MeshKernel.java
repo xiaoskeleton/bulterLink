@@ -12,8 +12,13 @@ final class MeshKernel {
     private final Function createGate;
     private final Function pushFrame;
     private final Function invokeAssist;
+    private final Function invokeWiki;
 
     MeshKernel(String meshSource, String videoSource, String assistSource) {
+        this(meshSource, videoSource, assistSource, "");
+    }
+
+    MeshKernel(String meshSource, String videoSource, String assistSource, String wikiSource) {
         Context context = enter();
         try {
             scope = context.initSafeStandardObjects();
@@ -25,6 +30,9 @@ final class MeshKernel {
             context.evaluateString(scope, assistSource, "core/household-assist.js", 1, null);
             invokeAssist = function(context,
                 "(function (rule, args) { return JSON.stringify(HouseholdAssist[rule].apply(null, JSON.parse(args))); })");
+            context.evaluateString(scope, wikiSource, "core/wiki-policy.js", 1, null);
+            invokeWiki = function(context,
+                "(function (rule, args) { return JSON.stringify(WikiPolicy[rule].apply(null, JSON.parse(args))); })");
             createGate = function(context, "(function () { return new VideoClipGate(); })");
             pushFrame = function(context,
                 "(function (gate, args) { return JSON.stringify(gate.push.apply(gate, JSON.parse(args))); })");
@@ -46,6 +54,15 @@ final class MeshKernel {
         Context context = enter();
         try {
             return Context.toString(invokeAssist.call(context, scope, scope, new Object[]{rule, jsonArgs}));
+        } finally {
+            Context.exit();
+        }
+    }
+
+    synchronized String wiki(String rule, String jsonArgs) {
+        Context context = enter();
+        try {
+            return Context.toString(invokeWiki.call(context, scope, scope, new Object[]{rule, jsonArgs}));
         } finally {
             Context.exit();
         }

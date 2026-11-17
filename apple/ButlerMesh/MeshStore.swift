@@ -99,9 +99,9 @@ final class MeshStore {
         return op["value"] as? Fields
     }
 
-    func prefix(_ prefix: String, limit: Int = 128) throws -> Fields {
-        try query("SELECT key,json FROM kv WHERE substr(key,1,?)=? ORDER BY clock DESC LIMIT ?",
-                  [String(prefix.count), prefix, String(limit)]) { statement in
+    func prefix(_ prefix: String, limit: Int = 128, suffix: String = "") throws -> Fields {
+        try query("SELECT key,json FROM kv WHERE substr(key,1,?)=? AND (?='' OR substr(key,-length(?))=?) ORDER BY clock DESC LIMIT ?",
+                  [String(prefix.count), prefix, suffix, suffix, suffix, String(limit)]) { statement in
             var result: Fields = [:]
             while sqlite3_step(statement) == SQLITE_ROW {
                 let row = try object(Data(string(statement, 1).utf8))

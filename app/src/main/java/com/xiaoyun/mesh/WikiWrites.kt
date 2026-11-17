@@ -67,7 +67,7 @@ class WikiWrites(val node:MeshNode){
   throw WikiDeferred(request.getString("id"),status().optString("reason").ifBlank{"Wiki仅由主设备提交"})
  }
  fun write(b:JSONObject):JSONObject{
-  if(node.wikiGit.enabled())return node.wikiGit.write(b)
+  if(node.wikiGit.legacyEnabled())return node.wikiGit.write(b)
   if(!enabled||held.get()!=null)return node.route("file.write.local",b)
   val key="wiki/"+node.wikiStorage.canonical(b.getString("path"));val expected=if(b.has("expected_clock"))b.getString("expected_clock")else node.store.get(key)?.optString("clock").orEmpty()
   return submit(JSONObject().put("kind","file").put("body",b).put("expected",expected))
@@ -79,7 +79,7 @@ class WikiWrites(val node:MeshNode){
    return try{val result=node.http(peer.getString("url")+"/command",JSONObject().put("operation","wiki.write.request").put("data",request),node.key());result.optJSONArray("_wiki_ops")?.let{node.merge(it)};result.remove("_wiki_ops");result}catch(_:Exception){pending(request,"等待主设备接收")}
   };return try{commit(request)}catch(e:Exception){if(Regex("多数|租约|主设备|组网").containsMatchIn(e.message.orEmpty()))pending(request,e.message.orEmpty())else throw e}
  }
- fun receive(b:JSONObject):JSONObject{require(!node.wikiGit.enabled()){"家庭 Wiki 已切换 Git，请更新终端后提交"};require(b.optString("source") in members()&&b.optString("kind") in listOf("file","mutation")&&(b.optString("kind")!="mutation"||b.optString("key").startsWith("wiki/")));return submit(b)}
+ fun receive(b:JSONObject):JSONObject{require(!node.wikiGit.legacyEnabled()){"家庭 Wiki 已切换 Git，请更新终端后提交"};require(b.optString("source") in members()&&b.optString("kind") in listOf("file","mutation")&&(b.optString("kind")!="mutation"||b.optString("key").startsWith("wiki/")));return submit(b)}
  @Synchronized private fun commit(request:JSONObject):JSONObject{
   val key="wiki-write-requests/"+request.getString("id");val latest=node.store.get(key)?.optJSONObject("value")?:request
   if(latest.optString("status")=="done")return latest.getJSONObject("receipt")
@@ -99,6 +99,6 @@ class WikiWrites(val node:MeshNode){
   node.leases.withLease("wiki-single-writer"){assertReady();require(node.cluster.isLeader());held.set(signature);leaseAt.set(now());try{work()}finally{held.remove();leaseAt.remove()}}
  }
  fun tick(){status();if(busy||!enabled||!ready()||!node.cluster.isLeader()||node.store.get("config/model_runtime")?.optJSONObject("value")?.optBoolean("paused")==true)return;busy=true
-  try{if(!node.prefs.getBoolean("wikiBootstrapped",false))maintenance{WikiBootstrap(node).install()};val rows=ArrayList<JSONObject>();node.store.db.rawQuery("SELECT kv.json FROM wiki_work_index i JOIN kv ON kv.k=i.k WHERE i.kind='write' AND i.status='pending' AND kv.deleted=0 ORDER BY i.clock LIMIT 4",null).use{while(it.moveToNext())rows.add(JSONObject(it.getString(0)).getJSONObject("value"))};for(r in rows)runCatching{if(node.wikiGit.enabled())put("wiki-write-requests/"+r.getString("id"),JSONObject(r.toString()).put("status","needs_review").put("error","旧版修改已保留，请从当前 Git 版本复核"))else commit(r)}}finally{busy=false}
+  try{if(!node.prefs.getBoolean("wikiBootstrapped",false))maintenance{WikiBootstrap(node).install()};val rows=ArrayList<JSONObject>();node.store.db.rawQuery("SELECT kv.json FROM wiki_work_index i JOIN kv ON kv.k=i.k WHERE i.kind='write' AND i.status='pending' AND kv.deleted=0 ORDER BY i.clock LIMIT 4",null).use{while(it.moveToNext())rows.add(JSONObject(it.getString(0)).getJSONObject("value"))};for(r in rows)runCatching{if(node.wikiGit.legacyEnabled())put("wiki-write-requests/"+r.getString("id"),JSONObject(r.toString()).put("status","needs_review").put("error","旧版修改已保留，请从当前 Git 版本复核"))else commit(r)}}finally{busy=false}
  }
 }
