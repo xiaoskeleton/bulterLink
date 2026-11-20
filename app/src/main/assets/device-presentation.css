@@ -15,7 +15,6 @@
 .home-device .device-power-control .device-power{flex-basis:auto}
 .standard-device-dialog .device-dialog-hero .device-power-control{align-self:flex-start;margin-inline-start:auto}
 .standard-device-dialog .device-dialog-hero .device-power{margin:0;padding:0;border-radius:18px}
-.device-power[data-power-unknown=true]:after{left:50%;transform:translateX(-50%);background:var(--muted)}
 .standard-device-dialog .device-control-grid>.device-action{justify-self:start}
 .device-select-control select{width:min(55%,320px);min-width:92px;margin:0}
 .standard-device-dialog>.terminal-detail-tab-panel{overflow-x:hidden;overflow-y:auto;min-width:0}

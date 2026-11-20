@@ -143,7 +143,8 @@ function deviceControlOption(control,value){
 function deviceControlReading(control){
  if(control.value===undefined||control.value===null)return '暂无读数';
  const text=deviceControlOption(control,control.value);
- if(control.field?.format==='bool')return control.value?'开启':'关闭';
+ if(control.field?.format==='bool')return control.value?'已开启':'已关闭';
+ if(control.kind==='reading'&&['on','off'].includes(control.value))return control.value==='on'?'已开启':'已关闭';
  return text+(control.unit?' '+control.unit:'');
 }
 async function runDeviceControl(device,control,value){
@@ -176,28 +177,21 @@ function devicePowerButton(device,power,perform){
  const button=btn('',async()=>{
   if(pending&&pending.until<=Date.now()){pendingDevicePower.delete(key);pending=undefined;paint()}
   const apply=(selected,value)=>perform?perform(button,()=>runDeviceControl(device,selected,value)):runDeviceControl(device,selected,value);
-  async function set(value){
-   const selected=power.group?.find(c=>c.key===(value?'turn-on':'turn-off'))||power.toggle;
-   await apply(selected);
-   confirmed=null;pending={value,until:Date.now()+120000};pendingDevicePower.set(key,pending);paint();
+  const value=!(confirmed??pending?.value??false);
+  if(power.kind==='switch'){await apply(power,value);confirmed=value}
+  else{
+   await apply(power.group?.find(c=>c.key===(value?'turn-on':'turn-off'))||power.toggle);
+   confirmed=null;pending={value,until:Date.now()+120000};pendingDevicePower.set(key,pending);
   }
-  if(power.kind==='switch'){await apply(power,!confirmed);confirmed=!confirmed;paint();return}
-  if(power.group&&(confirmed!==null||pending)){await set(!(confirmed??pending.value));return}
-  if(!power.group&&power.toggle){await apply(power.toggle);return}
-  const d=modal(label,{stack:true}),actions=toolbar();
-  for(const action of power.group)actions.append(btn(action.label,async()=>{await set(action.key==='turn-on');d.remove()}));
-  d.append(actions);
+  paint();
  },'device-power');
  function paint(){
-  const current=confirmed??pending?.value??null;
-  status.textContent=confirmed!==null?(confirmed?'开启':'关闭'):pending?(pending.value?'开机已请求':'关机已请求'):'状态未知';
+  const current=confirmed??pending?.value??false;
+  const assumed=confirmed===null&&!pending;
+  status.textContent=pending?(pending.value?'已请求开机':'已请求关机'):current?'已开启':'已关闭';
   button.setAttribute('aria-label',label);
-  button.title=label+' · '+status.textContent;
-  button.dataset.powerUnknown=String(current===null);
-  if(confirmed!==null){button.setAttribute('role','switch');button.setAttribute('aria-checked',String(confirmed))}
-  else{button.removeAttribute('role');button.removeAttribute('aria-checked')}
-  if(current!==null)button.setAttribute('aria-pressed',String(current));
-  else button.removeAttribute('aria-pressed');
+  button.title=assumed?'设备未上报电源状态，暂按关机处理':label+' · '+status.textContent;
+  button.setAttribute('role','switch');button.setAttribute('aria-checked',String(current));button.setAttribute('aria-pressed',String(current));
  }
  control.append(button,status);paint();return control;
 }
