@@ -6,14 +6,24 @@ function terminalCaptureState(s,t){
  return {audio:r.microphone_active===true||(t.self&&s.microphone===true),video:!!r.capture?.running||!!r.capture?.camera||!!r.recording,...r.capture_desired,...s.data?.['config/terminal_capture']?.nodes?.[t.id]};
 }
 function terminalGo(page){current=page;lastSnapshotSignature='';lastTouch=Date.now();document.querySelector('.drawer')?.remove();document.querySelector('main').scrollTop=0;return render(state?{snapshot:state}:{}).finally(scheduleRefresh)}
-function terminalIcon(kind){const paths={person:'M5 23v-3a8 8 0 0 1 16 0v3 M13 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10',pet:'M8 17c-2 2-2 5 1 6l4-1 4 1c3-1 3-4 1-6l-5-5z M4 7a2 3 0 1 0 0 6 2 3 0 0 0 0-6 M9 2a2 3 0 1 0 0 6 2 3 0 0 0 0-6 M17 2a2 3 0 1 0 0 6 2 3 0 0 0 0-6 M22 7a2 3 0 1 0 0 6 2 3 0 0 0 0-6',terminal:'M3 4h20v14H3z M9 23h8 M13 18v5',cloud:'M5 17h14a4 4 0 0 0 0-8 7 7 0 0 0-13-2 5 5 0 0 0-1 10Z',power:'M12 3v9 M6 5a9 9 0 1 0 12 0',home:'M3 11l9-8 9 8v10H3z M9 21v-8h6v8',room:'M3 13V9h4v4h10V9h4v12H3z M6 9V5h12v4 M3 17h18',book:'M12 5v16 M12 5C8 2 4 3 2 4v15c4-2 7-1 10 2 3-3 6-4 10-2V4c-4-2-7-1-10 1',bed:'M2 19V9h20v10 M5 9V5h14v4 M2 14h20',pin:'M12 22S4 13 4 8a8 8 0 1 1 16 0c0 5-8 14-8 14 M12 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6',camera:'M3 6h5l2-3h4l2 3h5v15H3z M12 9a4 4 0 1 0 0 8 4 4 0 0 0 0-8',temperature:'M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0 M12 8v10',humidity:'M12 2S4 11 4 15a8 8 0 0 0 16 0c0-4-8-13-8-13',mic:'M8 4a4 4 0 0 1 8 0v8a4 4 0 0 1-8 0V4 M5 10v2a7 7 0 0 0 14 0v-2 M12 19v4 M8 23h8',wifi:'M2 8a16 16 0 0 1 20 0 M5 12a11 11 0 0 1 14 0 M8 16a6 6 0 0 1 8 0 M12 21v-1',levels:'M3 18v-4 M8 21V6 M13 23V2 M18 19V8 M23 16v-4',expand:'M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6',play:'M9 5l12 8-12 8z',pause:'M9 5v16m8-16v16',connect:'M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-6 6 6 6 0 0 1-6-6zm6 9v6m0 0h6',settings:'M4 8h16 M8 4v8 M4 17h16 M16 13v8'};return '<svg viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+(paths[kind]||paths.settings)+'"/></svg>'}
+function terminalIcon(kind){const paths={person:'M5 23v-3a8 8 0 0 1 16 0v3 M13 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10',pet:'M8 17c-2 2-2 5 1 6l4-1 4 1c3-1 3-4 1-6l-5-5z M4 7a2 3 0 1 0 0 6 2 3 0 0 0 0-6 M9 2a2 3 0 1 0 0 6 2 3 0 0 0 0-6 M17 2a2 3 0 1 0 0 6 2 3 0 0 0 0-6 M22 7a2 3 0 1 0 0 6 2 3 0 0 0 0-6',terminal:'M3 4h20v14H3z M9 23h8 M13 18v5',cloud:'M5 17h14a4 4 0 0 0 0-8 7 7 0 0 0-13-2 5 5 0 0 0-1 10Z',power:'M12 3v9 M6 5a9 9 0 1 0 12 0',home:'M3 11l9-8 9 8v10H3z M9 21v-8h6v8',room:'M3 13V9h4v4h10V9h4v12H3z M6 9V5h12v4 M3 17h18',book:'M12 5v16 M12 5C8 2 4 3 2 4v15c4-2 7-1 10 2 3-3 6-4 10-2V4c-4-2-7-1-10 1',bed:'M2 19V9h20v10 M5 9V5h14v4 M2 14h20',pin:'M12 22S4 13 4 8a8 8 0 1 1 16 0c0 5-8 14-8 14 M12 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6',camera:'M3 6h5l2-3h4l2 3h5v15H3z M12 9a4 4 0 1 0 0 8 4 4 0 0 0 0-8',temperature:'M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0 M12 8v10',humidity:'M12 2S4 11 4 15a8 8 0 0 0 16 0c0-4-8-13-8-13',mic:'M8 4a4 4 0 0 1 8 0v8a4 4 0 0 1-8 0V4 M5 10v2a7 7 0 0 0 14 0v-2 M12 19v4 M8 23h8',wifi:'M2 8a16 16 0 0 1 20 0 M5 12a11 11 0 0 1 14 0 M8 16a6 6 0 0 1 8 0 M12 21v-1',levels:'M3 18v-4 M8 21V6 M13 23V2 M18 19V8 M23 16v-4',expand:'M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6',play:'M9 5l12 8-12 8z',pause:'M9 5v16m8-16v16',connect:'M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-6 6 6 6 0 0 1-6-6zm6 9v6m0 0h6',settings:'M4 8h16 M8 4v8 M4 17h16 M16 13v8',
+ system:'M10 3h6l1 4 3-1 3 5-3 2 1 4-4 3-3-2-3 3-4-2v-4l-4-1V9l4-1z M16 12a3 3 0 1 0-6 0 3 3 0 0 0 6 0Z',
+ arrange:'M3 4h5v5H3z M3 11h5v5H3z M3 18h5v5H3z M11 6.5h5 M11 13.5h5 M11 20.5h5 M20 20V6l-2.5 2.5 M20 6l2.5 2.5',
+ floorplan:'M3 3h20v20H3z M13 3v8 M3 13h8 M16 13h7 M13 17v6',
+ identity:'M3 5h20v16H3z M11 12a2 2 0 1 0-4 0 2 2 0 0 0 4 0Z M6 17c1.5-2 4.5-2 6 0 M15 12h5 M15 16h4',
+ audio:'M3 11v4 M7 8v10 M11 4v18 M15 6v14 M19 9v8 M23 11v4',
+ palette:'M23 12a10 10 0 1 0-10 10h2a2 2 0 0 0 2-3l-1-1a2 2 0 0 1 2-3h2a3 3 0 0 0 3-3Z M7 12h.1 M9 7h.1 M14 6h.1 M18 9h.1',
+ moon:'M22 16a10 10 0 1 1-12-12 8 8 0 0 0 12 12Z',
+ download:'M13 3v13m-4-4 4 4 4-4 M4 16v5h18v-5',
+ steps:'M4 5h7v5H4z M15 16h7v5h-7z M7.5 10v8.5H15 M11 7.5h7.5v8.5',
+ merge:'M4 6h5c4 0 5 4 6 7s2 6 6 6h2 M4 19h5c1.5 0 3-1 4-3 M19 15l4 4-4 4 M16 9c1-2 3-3 5-3h2 M19 2l4 4-4 4'};return '<svg viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+(paths[kind]||paths.settings)+'"/></svg>'}
 async function terminalRoomPicker(){
  const terminalId=state.id,original=state.room_id||'';
  let selected=original;
  const dialog=modal('设置本机所在房间');
  dialog.classList.add('room-picker-dialog','terminal-room-picker');
  const manage=btn('管理房间',()=>{dialog.remove();terminalGo('房间')},'room-picker-manage');
- manage.prepend(document.createRange().createContextualFragment(terminalIcon('settings')));
+ manage.prepend(document.createRange().createContextualFragment(terminalIcon('floorplan')));
  const close=dialog.querySelector('.drawer-close');
  const headingActions=el('div',undefined,'room-picker-heading-actions');close.before(headingActions);headingActions.append(manage,close);
  const body=el('div',undefined,'room-picker-body'),grid=el('div',undefined,'room-choice-grid');
@@ -303,7 +313,7 @@ function homeDashboardLayoutButton(view,devices,hidden,extras,candidates,rooms,i
    dialog.remove();await render({snapshot:state});
   },'primary')));
  },'dashboard-arrange');
- button.innerHTML=terminalIcon('settings');button.title='调整房间设备排布';button.append(el('span','排布'));button.setAttribute('aria-label','排布');return button;
+ button.innerHTML=terminalIcon('arrange');button.title='调整总控设备排布';button.append(el('span','排布'));button.setAttribute('aria-label','排布');return button;
 }
 
 function homeDashboardAddDevices(candidates,rooms,onAdd){

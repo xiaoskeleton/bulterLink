@@ -441,14 +441,14 @@ async function lifeEventsPage(main){
 function settingsPage(main,s){
  const list=el('div',undefined,'settings-overview');
  const items=[
-  ['终端名称',terminalDisplayName(s,{id:s.id,name:s.name}),'terminal',()=>terminalNameEditor()],
+  ['终端名称',terminalDisplayName(s,{id:s.id,name:s.name}),'identity',()=>terminalNameEditor()],
   ['所在房间',s.room||'未设置','pin',terminalRoomPicker],
   ['助手名称',assistantName(),'cloud',assistantNameSettings],
-  ['音色与语速','播报声音','mic',()=>nodeSettings('tts')],
-  ['主题配色','控制界面','levels',()=>appearancePanel(modal('主题配色'))],
-  ['待机与唤醒','待机画面、闲置时间','terminal',standbySettings],
+  ['音色与语速','播报声音','audio',()=>nodeSettings('tts')],
+  ['主题配色','控制界面','palette',()=>appearancePanel(modal('主题配色'))],
+  ['待机与唤醒','待机画面、闲置时间','moon',standbySettings],
   ...(s.resources?.night_screen?[['高级设置','夜间模式与音视频定时','settings',nightAdvancedSettings]]:[]),
-  ['应用更新','检查版本','expand',applicationUpdateDialog]
+  ['应用更新','检查版本','download',applicationUpdateDialog]
  ];
  for(const [label,detail,kind,open]of items){
   const button=btn('',open,'settings-row'),icon=el('span',undefined,'settings-row-icon');
