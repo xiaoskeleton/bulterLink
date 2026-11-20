@@ -48,3 +48,12 @@ test('task model can configure only known UI capabilities and its layout is reus
  assert.equal(runtime.adapt(args).cached,true);
  assert.equal(count,1);
 });
+test('translated labels can only reference an advertised control and option',()=>{
+ const input=cards.presentationInput({controls:[{id:'mode',key:'mode',label:'Mode',kind:'enum',options:[{id:'0',label:'Standard'}]}]});
+ const profile={icon:'fan',quick:['mode'],detail:['mode'],labels:{mode:'风扇模式'},options:{'mode/0':'标准'}};
+ const result=cards.validateProfile(profile,input);
+ assert.equal(result.labels.mode,'风扇模式');
+ assert.equal(result.options['mode/0'],'标准');
+ assert.equal(cards.optionLabel('fan_only'),'送风');
+ assert.throws(()=>cards.validateProfile({...profile,options:{'mode/1':'错误'}},input),/引用无效/);
+});

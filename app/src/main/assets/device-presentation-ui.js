@@ -30,57 +30,89 @@ const deviceGlyphs={
  device:'M5 4h14v16H5zM9 16h6m-3-7h.1'
 };
 const deviceLegacyKinds={light:'lamp',outlet:'device',purifier:'air',media:'tv'};
-function devicePresentationArt(kind){
- const image=el('span',undefined,'device-type-icon');
- image.dataset.deviceType=kind;
- image.setAttribute('aria-hidden','true');
- image.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="'+(Object.hasOwn(deviceGlyphs,kind)?deviceGlyphs[kind]:deviceGlyphs.device)+'"/></svg>';
- return image;
+const deviceProductTypes=new Set(['lamp','desk','tv','air','curtain','climate','camera','washer','projector','printer','scale']);
+function deviceProductArt(device,kind,adapted){
+ const existing=adapted?'device':terminalKind((device.name||'')+' '+(device.model||''));
+ const mapped=deviceLegacyKinds[kind]||kind;
+ if(existing!=='device'||deviceProductTypes.has(mapped)||mapped==='device')
+  return terminalArtByKind(existing!=='device'?existing:mapped);
+ const path=Object.hasOwn(deviceGlyphs,kind)?deviceGlyphs[kind]:deviceGlyphs.device;
+ return '<svg viewBox="0 0 140 140" class="product-vector" aria-hidden="true"><rect x="22" y="22" width="96" height="96" rx="22" fill="#71868c"/><rect x="24" y="22" width="92" height="91" rx="20" fill="#d0dcda" stroke="#e9eeeb"/><path d="'+path+'" transform="translate(34 31) scale(3)" fill="none" stroke="#436167" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 }
 function deviceOperationId(){return globalThis.crypto?.randomUUID?.()||Date.now()+'-'+Math.random()}
 function deviceControlUnit(unit){return ({percentage:'%',celsius:'℃',seconds:'秒',minutes:'分钟',kelvin:'K',none:''})[unit]??unit??''}
 function deviceIsMiot(device){return ['miio-lan','miio-cloud'].includes(device.source)}
 function deviceIsOffline(device){return device.connectivity==='offline'||['unavailable','unknown'].includes(device.state)}
 function miotDeviceControls(device,fields,actions,kind){
- return [...fields.map(f=>{
+ const properties=fields.map(f=>{
   const valid=f.code===0&&f.value!==null&&f.value!==undefined,write=f.access?.includes('write');
   const range=f.range?.length>=2&&f.range.slice(0,2).every(Number.isFinite)&&f.range[1]>f.range[0];
   const widget=write&&(f.format==='bool'?'switch':f.value_list?.length?'enum':range?'range':'')||'reading';
   const available=valid&&widget!=='reading'&&(widget!=='range'||Number.isFinite(f.value));
-  return {id:'miot:p:'+f.siid+':'+f.piid,key:f.key,label:f.label,kind:widget,available,value:valid?f.value:undefined,
+  return {id:'miot:p:'+f.siid+':'+f.piid,key:f.key,label:DevicePresentation.labelFor(f.key,f.label),kind:widget,available,value:valid?f.value:undefined,
    range:f.range,options:f.value_list,unit:deviceControlUnit(f.unit),field:f,detailOnly:DevicePresentation.dangerous(kind,f.key)};
- }),...actions.map(a=>({id:'miot:a:'+a.siid+':'+a.aiid,key:a.key,label:a.label,kind:'action',available:true,action:a,
-  detailOnly:DevicePresentation.dangerous(kind,a.key)}))];
+ });
+ let commands=actions.filter(a=>!/factory|reset|calibrat|firmware|^get-|(?:start|stop)-.*stream/.test(a.key)).map(a=>({
+  id:'miot:a:'+a.siid+':'+a.aiid,key:a.key,label:DevicePresentation.labelFor(a.key,a.label),kind:'action',available:true,action:a,
+  detailOnly:DevicePresentation.dangerous(kind,a.key)
+ }));
+ const groups=[];
+ const group=(key,label,keys,detailOnly=false,preferred)=>{
+  const members=keys.map(key=>commands.find(c=>c.key===key&&(!preferred||c.action.siid===preferred))||commands.find(c=>c.key===key)).filter(Boolean);
+  if(members.length<2)return;
+  groups.push({id:'miot:g:'+key,key,label,kind:'action',available:true,group:members,detailOnly:detailOnly||members.some(c=>c.detailOnly)});
+  commands=commands.filter(c=>!keys.includes(c.key));
+ };
+ const powerKeys=['turn-on','turn-off','press-power','toggle'];
+ if(properties.some(c=>c.key==='on'&&c.kind==='switch'))commands=commands.filter(c=>!powerKeys.includes(c.key));
+ else{
+  const toggle=commands.find(c=>['press-power','toggle'].includes(c.key));
+  const paired=commands.find(c=>c.key==='turn-on'&&commands.some(x=>x.key==='turn-off'&&x.action.siid===c.action.siid));
+  group('on','电源',['turn-on','turn-off'],false,paired?.action.siid);
+  const power=groups.find(c=>c.key==='on');
+  if(power){power.toggle=toggle;commands=commands.filter(c=>!powerKeys.includes(c.key))}
+  else if(toggle){groups.push({...toggle,key:'on',label:'电源',toggle});commands=commands.filter(c=>!powerKeys.includes(c.key))}
+ }
+ if(properties.some(c=>c.key==='volume'&&c.kind==='range'))
+  commands=commands.filter(c=>!['press-volume-up','press-volume-down','volume-up','volume-down'].includes(c.key));
+ group('media-play-pause','播放控制',['play','pause']);
+ group('remote','遥控按键',['press-up','press-left','press-ok','press-right','press-down','press-home','press-back','press-menu','press-settings'],true);
+ const seen=new Set();
+ return [...properties,...groups,...commands.filter(c=>{if(seen.has(c.key))return false;seen.add(c.key);return true})];
 }
 function devicePresentation(device,{fields=device.common_fields||[],actions=device.spec_actions||[],type=device.spec_type}={}){
  const category=DevicePresentation.category({...device,spec_type:type});
  const controls=deviceIsMiot(device)?miotDeviceControls(device,fields,actions,category.kind):
   device.source==='ha'?DevicePresentation.haControls(device).map(c=>({...c,available:c.kind!=='reading'})):[];
  const ordered=controls.slice().sort((a,b)=>DevicePresentation.priority(category.kind,a.key)-DevicePresentation.priority(category.kind,b.key));
- const profileInput=ordered.map(({id,key,label,kind,detailOnly})=>({id,key,label,kind,detailOnly}));
+ const profileInput=ordered.map(({id,key,label,kind,detailOnly,options})=>({id,key,label,kind,detailOnly,
+  options:options?.map((option,i)=>({id:String(i),label:DevicePresentation.optionLabel(option.description||option.value)}))}));
  let input,key;
  if(profileInput.length){
   input=DevicePresentation.presentationInput({type:type||device.device_type||(device.source==='ha'?String(device.id).split('.')[0]:''),model:device.model||'',controls:profileInput.slice(0,48)});
   // A reusable profile belongs to a capability shape, independent of readings and device IDs.
-  const signature=JSON.stringify([deviceIsMiot(device)?'miot':device.source,input.model,input.type,input.controls.map(c=>[c.id,c.key,c.label,c.kind,c.detailOnly]).sort()]);
+  const signature=JSON.stringify(['localized',deviceIsMiot(device)?'miot':device.source,input.model,input.type,input.controls.slice().sort((a,b)=>a.id.localeCompare(b.id))]);
   let hash=2166136261;for(let i=0;i<signature.length;i++)hash=Math.imul(hash^signature.charCodeAt(i),16777619);
   key='v1-'+(hash>>>0).toString(16);
  }
  let profile;
  const saved=key&&cfg('device_cards').profiles?.[key];
  if(saved)try{profile=DevicePresentation.validateProfile(saved,input)}catch{}
- const byId=new Map(ordered.map(c=>[c.id,c]));
+ const byId=new Map(ordered.map(c=>[c.id,profile?{...c,label:profile.labels?.[c.id]||c.label,translatedOptions:profile.options}:c]));
  const available=ordered.filter(c=>c.available&&!c.detailOnly);
- const power=available.find(c=>c.key==='on'&&c.kind==='switch');
+ const power=available.find(c=>c.key==='on'&&(c.kind==='switch'||c.group||c.toggle));
  const categoryKeys=DevicePresentation.types[category.kind][1].split(' ');
  const candidate=available.filter(c=>c!==power&&categoryKeys.includes(c.key));
  const quick=profile?profile.quick.map(id=>byId.get(id)).filter(c=>c.kind==='reading'||c.available):
   [power,...candidate.slice(0,power?1:2)].filter(Boolean);
- const detail=profile?profile.detail.map(id=>byId.get(id)):ordered.slice(0,20);
+ const translated=c=>/[\u3400-\u9fff]/.test(c.label);
+ const normal=ordered.filter(translated);
+ const detail=profile?profile.detail.map(id=>byId.get(id)):normal.slice(0,20);
  const compatible=category.kind==='device'&&category.matched||
   ordered.some(c=>categoryKeys.includes(c.key)&&(c.kind!=='reading'||!['on','status'].includes(c.key)))||
   ['sensor','contact','camera','alarm','meter','scale','printer','button','washer','kitchen','fridge'].includes(category.kind);
- return {kind:profile?.icon||category.kind,key,input,quick,detail,needsAdaptation:!profile&&(!category.matched||!compatible)};
+ const missingTranslation=ordered.some(c=>!translated(c)&&c.kind!=='reading');
+ return {kind:profile?.icon||category.kind,adapted:!!profile,key,input,quick,detail,needsAdaptation:!profile&&(!category.matched||!compatible||missingTranslation)};
 }
 const devicePresentationJobs=new Map(),devicePresentationAttempts=new Map();
 let devicePresentationQueue=Promise.resolve();
@@ -104,7 +136,9 @@ function adaptDevicePresentation(presentation,manual=false){
  devicePresentationJobs.set(key,job);return job;
 }
 function deviceControlOption(control,value){
- return deviceValue({key:control.key,value,value_list:control.options||[]});
+ const index=(control.options||[]).findIndex(o=>o.value===value);
+ return control.translatedOptions?.[control.id+'/'+index]||
+  DevicePresentation.optionLabel(deviceValue({key:control.key,value,value_list:control.options||[]}));
 }
 function deviceControlReading(control){
  if(control.value===undefined||control.value===null)return '暂无读数';
@@ -119,13 +153,53 @@ async function runDeviceControl(device,control,value){
   if(c.argument)body[c.argument]=c.scale!==1&&typeof value==='number'?value*c.scale:value;
   await api('ha',{path:'services/'+c.domain+'/'+(c.service||(value?c.on:c.off)),body,operationId});
  }else if(control.action){
-  await api('miio',{did,method:'action',operationId,params:{did,siid:control.action.siid,aiid:control.action.aiid,in:[]}});
+  const receipt=await api('miio',{did,method:'action',operationId,params:{did,siid:control.action.siid,aiid:control.action.aiid,in:[]}});
+  if(receipt.result?.code!=null&&receipt.result.code!==0)throw Error('设备未接受这项操作');
  }else{
   const {siid,piid}=control.field;
   const receipt=await api('miio',{did,method:'set_properties',operationId,params:[{did,siid,piid,value}]});
   if((receipt.result||[]).some(r=>r.code!==0))throw Error('设备未接受这项设置');
  }
  scheduleRefresh();
+}
+function devicePowerControl(control){
+ return control.key==='on'&&(control.kind==='switch'||control.group||control.toggle);
+}
+const pendingDevicePower=new Map();
+function devicePowerButton(device,power,perform){
+ const key=device.source+':'+(device.did||device.id);
+ let confirmed=power.kind==='switch'?power.value===true:['on','off'].includes(device.power_state)?device.power_state==='on':null;
+ let pending=pendingDevicePower.get(key);
+ if(confirmed!==null||pending?.until<=Date.now()){pendingDevicePower.delete(key);pending=undefined}
+ const label=(device.name||'设备')+'电源';
+ const control=el('span',undefined,'device-power-control'),status=el('small',undefined,'device-power-state');
+ const button=btn('',async()=>{
+  if(pending&&pending.until<=Date.now()){pendingDevicePower.delete(key);pending=undefined;paint()}
+  const apply=(selected,value)=>perform?perform(button,()=>runDeviceControl(device,selected,value)):runDeviceControl(device,selected,value);
+  async function set(value){
+   const selected=power.group?.find(c=>c.key===(value?'turn-on':'turn-off'))||power.toggle;
+   await apply(selected);
+   confirmed=null;pending={value,until:Date.now()+120000};pendingDevicePower.set(key,pending);paint();
+  }
+  if(power.kind==='switch'){await apply(power,!confirmed);confirmed=!confirmed;paint();return}
+  if(power.group&&(confirmed!==null||pending)){await set(!(confirmed??pending.value));return}
+  if(!power.group&&power.toggle){await apply(power.toggle);return}
+  const d=modal(label,{stack:true}),actions=toolbar();
+  for(const action of power.group)actions.append(btn(action.label,async()=>{await set(action.key==='turn-on');d.remove()}));
+  d.append(actions);
+ },'device-power');
+ function paint(){
+  const current=confirmed??pending?.value??null;
+  status.textContent=confirmed!==null?(confirmed?'开启':'关闭'):pending?(pending.value?'开机已请求':'关机已请求'):'状态未知';
+  button.setAttribute('aria-label',label);
+  button.title=label+' · '+status.textContent;
+  button.dataset.powerUnknown=String(current===null);
+  if(confirmed!==null){button.setAttribute('role','switch');button.setAttribute('aria-checked',String(confirmed))}
+  else{button.removeAttribute('role');button.removeAttribute('aria-checked')}
+  if(current!==null)button.setAttribute('aria-pressed',String(current));
+  else button.removeAttribute('aria-pressed');
+ }
+ control.append(button,status);paint();return control;
 }
 function addDeviceControl(parent,device,control,{compact=false,perform,allowWrites=true}={}){
  const label=control.label||control.key;
@@ -135,6 +209,14 @@ function addDeviceControl(parent,device,control,{compact=false,perform,allowWrit
  }
  const run=value=>runDeviceControl(device,control,value);
  const change=(target,value)=>perform?perform(target,()=>run(value)):run(value);
+ if(control.group){
+  const row=el('div',undefined,'device-action-row');
+  const buttons=el('div',undefined,'device-action-buttons');
+  buttons.setAttribute('role','group');buttons.setAttribute('aria-label',label);
+  for(const member of control.group)addDeviceControl(buttons,device,member,{compact,perform,allowWrites});
+  if(!compact)row.append(el('span',label));
+  row.append(buttons);parent.append(row);return;
+ }
  if(control.kind==='switch'){
   const toggle=appendSwitch(parent,label,control.value===true,v=>change(toggle,v));
   return;
@@ -153,7 +235,9 @@ function addDeviceControl(parent,device,control,{compact=false,perform,allowWrit
   select.onchange=async()=>{select.disabled=true;try{await change(select,options[Number(select.value)].value);saved=select.value}catch(e){select.value=saved;notify(e.message)}finally{select.disabled=false}};
   row.append(el('span',label),select);parent.append(row);return;
  }
- const button=btn(label,async()=>{
+ const media={play:'play',pause:'pause','media-play-pause':device.state==='playing'?'pause':'play'};
+ const icon=media[control.key];
+ const button=btn(icon?'':label,async()=>{
   if(control.detailOnly&&!compact){
    const dialog=modal(label+' · '+device.name,{stack:true});
    dialog.append(el('p','确认对「'+device.name+'」执行'+label+'？'),toolbar(btn('取消',()=>dialog.remove()),btn('确认',async()=>{await run();dialog.remove()},'primary')));
@@ -161,16 +245,18 @@ function addDeviceControl(parent,device,control,{compact=false,perform,allowWrit
   }
   await change(button);
  },compact?'device-mode':'device-action');
+ if(icon){button.classList.add('device-media-button');button.innerHTML=terminalIcon(icon);button.setAttribute('aria-label',label);button.title=label}
  parent.append(button);
 }
 
 async function standardDevicePanel(device){
  const dialog=modal(device.name||'设备');
- dialog.classList.add('standard-device-dialog');
- const panel=entityDetailShell(dialog,'device',device.did||device.id,device.name,'设备控制');
+ dialog.classList.add('standard-device-dialog','terminal-detail-dialog');
+ const panel=entityDetailShell(dialog,'device',device.did||device.id,device.name,'设备控制',true);
  const hero=el('div',undefined,'device-dialog-hero');
  const header=el('div'),name=el('strong'),room=el('small',device.room||'未分配房间','muted');
- header.append(name,room);hero.append(devicePresentationArt('device'),header);panel.append(hero);
+ const art=el('span',undefined,'device-detail-art');
+ header.append(name,room);hero.append(art,header);panel.append(hero);
  const controls=el('div',undefined,'device-control-grid'),status=el('p','','device-state-note');
  panel.append(controls,status);
  if(terminalCanTranscribe(device))panel.append(btn('文字转录',()=>terminalTranscriptHistory(device.id,device.name)));
@@ -206,10 +292,25 @@ async function standardDevicePanel(device){
   if(presentation.needsAdaptation&&!deviceIsOffline(device))adaptDevicePresentation(presentation).then(changed=>{if(changed&&panel.isConnected){paint();scheduleRefresh()}}).catch(()=>{});
  }
  function render(presentation){
-  hero.firstElementChild.replaceWith(devicePresentationArt(presentation.kind));
+  art.innerHTML=deviceProductArt(device,presentation.kind,presentation.adapted);
   name.textContent=DevicePresentation.types[presentation.kind][0];
   controls.replaceChildren();
-  for(const control of presentation.detail)addDeviceControl(controls,device,control,{allowWrites:!deviceIsOffline(device)});
+  const allowWrites=!deviceIsOffline(device);
+  hero.querySelector('.device-power-control')?.remove();
+  const power=[...presentation.detail,...presentation.quick].find(c=>c.available&&devicePowerControl(c));
+  if(allowWrites&&power)hero.append(devicePowerButton(device,power));
+  const standard=presentation.detail.filter(c=>c!==power&&c.kind!=='reading'&&c.key!=='remote');
+  const readings=presentation.detail.filter(c=>c.kind==='reading'&&c.value!=null);
+  const remote=presentation.detail.filter(c=>c.key==='remote');
+  function section(title,rows,className){
+   const group=el('section',undefined,'device-detail-section '+className);
+   const body=el('div',undefined,'device-detail-fields');
+   for(const control of rows)addDeviceControl(body,device,control,{allowWrites});
+   if(body.children.length){group.append(el('h3',title),body);controls.append(group);}
+  }
+  section('设备控制',standard,'device-primary-controls');
+  section('遥控器',remote,'device-remote-controls');
+  section('状态与读数',readings,'device-readings');
   if(!controls.children.length)controls.append(el('p','此设备暂无可显示的参数或控制。','muted'));
  }
 }

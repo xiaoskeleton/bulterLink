@@ -88,7 +88,35 @@
 .mesh-toolbar.section-tabs{align-items:center;gap:4px 8px;margin-bottom:10px}
 .mesh-toolbar .terminal-roster-status{margin-inline-start:auto;white-space:nowrap}
 .mesh-toolbar .mesh-invitation{white-space:nowrap;margin:0}
-.settings-sections.settings-overview{grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));align-items:start}
+.settings-overview{display:grid;width:min(100%,1020px);margin:4px auto;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:20px;align-content:start}
+.settings-overview .settings-row{display:grid;grid-template-columns:24px minmax(0,1fr) minmax(0,1.15fr) 10px;align-items:center;text-align:start;min-height:52px;gap:8px;padding:7px 4px;margin:0;border-bottom:1px solid var(--border);border-radius:0}
+.settings-overview .settings-row-icon{display:grid;place-items:center;color:var(--accent)}
+.settings-overview .settings-row-icon svg{width:20px;height:20px}
+.settings-overview .settings-row strong{font-size:13px;line-height:1.35}
+.settings-overview .settings-row small{font-size:11px;margin:0;text-align:end;line-height:1.35}
+.settings-overview .settings-chevron{text-align:end}
+.settings-overview{padding-bottom:54px}
+.settings-stop{position:fixed;right:max(14px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));z-index:5;display:inline-flex;align-items:center;gap:6px;min-height:38px;margin:0;padding:6px 12px;border-color:color-mix(in srgb,var(--amber) 34%,var(--border));background:var(--surface);color:var(--amber)}
+.settings-stop svg{width:16px;height:16px}
+.xiaomi-account-status{display:grid;gap:6px;padding:12px;margin-bottom:8px;border:1px solid var(--border);border-radius:10px;background:var(--surface2)}
+.xiaomi-account-status[data-state=ready]>strong{color:var(--green)}
+.xiaomi-account-status[data-state=expired]>strong{color:var(--amber)}
+.xiaomi-account-status small{line-height:1.45}
+.xiaomi-account-dialog [hidden],.device-access-dialog [hidden]{display:none!important}
+.device-access-options{display:grid;gap:8px}
+.device-access-dialog .device-access-option{display:grid;grid-template-columns:36px minmax(0,1fr) 12px;align-items:center;text-align:start;gap:10px;min-height:59px;width:100%;margin:0;padding:8px 11px;border-color:var(--border);background:var(--surface2)}
+.device-access-dialog .device-access-option:hover{border-color:var(--accent)}
+.device-access-option strong,.device-access-option small{display:block}
+.device-access-option strong{font-size:14px;font-weight:550}
+.device-access-option small{margin-top:3px;font-size:11px}
+.device-access-symbol{width:36px;height:36px;display:grid;place-items:center;background:var(--subtle);border-radius:9px;color:var(--accent)}
+.device-access-symbol svg{width:21px;height:21px}
+.devices-toolbar .device-account-button{width:auto;white-space:nowrap}
+.devices-toolbar .device-account-button>span{display:inline}
+@media(max-width:570px){.settings-overview{grid-template-columns:1fr}}
+@media(max-height:480px){
+ .settings-overview .settings-row{min-height:41px}
+}
 @media(max-height:540px), (max-width:600px){
  .mesh-toolbar.section-tabs{gap:3px 5px;margin-bottom:7px}
  .mesh-toolbar.section-tabs button{min-height:34px;margin:0;padding:4px 8px;font-size:11px;white-space:nowrap}

@@ -1,9 +1,45 @@
-async function xiaomiPanel(){
- const d=drawer('米家账号与设备');
- const status=el('p'),region=el('select');
- for(const [value,label]of Object.entries({cn:'中国大陆',sg:'新加坡',de:'欧洲',us:'美国',ru:'俄罗斯',i2:'印度',tw:'中国台湾'})){const o=el('option',label);o.value=value;region.append(o)}
- let disconnectConfirm=false;
- async function update(){const r=await api('xiaomi.status');region.value=r.region;region.disabled=r.local_logged_in??r.logged_in;status.textContent=(r.logged_in?(r.via_household?'家庭米家已连接 · 授权终端：'+(r.authorization_name||r.authorization_node):r.replicated?'家庭登录已安全同步 · 本机可独立访问米家云端':'本机米家账号已连接')+' · '+r.devices+' 台设备':'尚未连接米家账号')+(r.error?' · '+r.error:'')}
- d.append(el('h2','米家'),status,el('label','米家账号使用的地区'),region,toolbar(btn('同步家庭登录',async()=>{await api('xiaomi.share');await update();scheduleRefresh()}),btn('登录米家',()=>api('xiaomi.login',{region:region.value}),'primary'),btn('同步设备',async()=>{await api('xiaomi.refresh');await update();scheduleRefresh();notify('米家设备已同步')}),btn('退出本机米家连接',async()=>{if(!disconnectConfirm){disconnectConfirm=true;notify('再次点击退出，仅断开本 App 的连接，不删除米家设备');setTimeout(()=>disconnectConfirm=false,6000);return}await api('xiaomi.logout');await update();scheduleRefresh()})),el('p','优先局域网，连接失败再尝试小米云。登录凭据通过家庭加密通道同步到已配对终端，并加密保存；同步完成后可独立访问米家云端，不依赖最初登录的手机在线。退出仅断开本机，并暂停自动导入。','muted'));
+async function xiaomiPanel(options){
+ const d=modal('米家账号与设备',options);
+ d.classList.add('xiaomi-account-dialog');
+ const banner=el('div',undefined,'xiaomi-account-status'),stateLabel=el('strong','正在查询'),status=el('small','','muted'),region=el('select');
+ banner.append(stateLabel,status);
+ const regions={cn:'中国大陆',sg:'新加坡',de:'欧洲',us:'美国',ru:'俄罗斯',i2:'印度',tw:'中国台湾'};
+ for(const [value,label]of Object.entries(regions)){const o=el('option',label);o.value=value;region.append(o)}
+ const regionField=el('label',undefined,'typed-control');regionField.append(el('span','账号地区'),region);
+ let connection;
+ const login=btn('登录米家',()=>api('xiaomi.login',{region:region.value}),'primary');
+ const sync=btn('同步设备',async()=>{await api('xiaomi.refresh');await update();scheduleRefresh();notify('米家设备已同步')});
+ const manage=btn('账号管理',()=>{
+  const account=modal('米家账号管理',{stack:true});
+  account.append(
+   btn('同步家庭授权',async()=>{await api('xiaomi.share');await update();account.remove();scheduleRefresh()},'settings-row'),
+   btn('重新授权',()=>api('xiaomi.login',{region:region.value}),'settings-row')
+  );
+  if(connection?.local_logged_in??connection?.logged_in)account.append(btn('退出本机连接',()=>{
+   const confirm=modal('退出米家连接',{stack:true});
+   confirm.append(el('p','将断开本机的米家连接。米家中的设备会保留。'),toolbar(btn('取消',()=>confirm.remove()),btn('确认退出',async()=>{
+    await api('xiaomi.logout');confirm.remove();account.remove();await update();scheduleRefresh();
+   },'danger')));
+  },'settings-row'));
+ });
+ async function update(){
+  let r;
+  try{r=await api('xiaomi.status')}catch(e){
+   if(!/米家.*\bHTTP 401\b/.test(e.message))throw e;
+   const resources=state?.resources||{};
+   r={logged_in:true,region:resources.xiaomi_region||cfg('xiaomi').region||'cn',devices:resources.xiaomi_devices,error:e.message};
+  }
+  connection=r;region.value=r.region||'cn';
+  const expired=/\bHTTP 401\b/.test(r.error||'');
+  const connected=r.logged_in&&!expired;
+  banner.dataset.state=expired?'expired':connected?'ready':'unlinked';
+  stateLabel.textContent=expired?'授权已失效':connected?'已连接':'尚未连接';
+  status.textContent=expired?'重新授权后即可恢复米家云访问，设备缓存仍保留。':connected?
+   [regions[r.region],(r.devices||0)+' 台设备',r.via_household?'家庭授权 · '+(r.authorization_name||'在线终端'):r.replicated?'家庭授权已同步':'本机授权',r.error].filter(Boolean).join(' · '):'授权后即可同步米家设备和房间。';
+  login.textContent=expired?'重新授权':'登录米家';
+  login.hidden=connected;regionField.hidden=connected||expired;sync.hidden=!connected;manage.hidden=!r.logged_in;
+ }
+ regionField.hidden=true;login.hidden=true;sync.hidden=true;manage.hidden=true;
+ d.append(banner,regionField,toolbar(login,sync,manage));
  await update();const timer=setInterval(()=>{if(!d.isConnected){clearInterval(timer);return}update().catch(()=>{})},3000);
 }

@@ -9,7 +9,7 @@ function homeDeviceCard(device){
  const offline=device.connectivity==='offline'||device.state==='unavailable';
  const terminal=device.source==='mesh-terminal'?{id:device.id,self:device.id===state.id,online:!offline,...device.terminal}:null;
  const presentation=terminal?null:devicePresentation(device);
- const power=presentation?.quick.find(c=>c.kind==='switch'&&c.key==='on');
+ const power=presentation?.quick.find(devicePowerControl);
  const powered=typeof power?.value==='boolean'?power.value:['on','已开启','playing','cool','heat'].includes(device.power_state||device.state);
  const status=offline?'离线':stateLabels[device.state]||(device.state?.startsWith('在线 ·')?'在线':device.state)||stateLabels[device.power_state]||'状态未知';
  const kind=terminal?'terminal':presentation.kind;
@@ -17,13 +17,11 @@ function homeDeviceCard(device){
  const heading=el('div',undefined,'device-heading');heading.append(el('h3',device.name||device.id));
  const statusLine=el('p',status,'device-state');
  async function perform(control,action){if(tile.dataset.busy==='true')return;tile.dataset.busy='true';tile.setAttribute('aria-busy','true');control.disabled=true;const previous=statusLine.textContent;statusLine.textContent='正在执行…';try{await action();statusLine.textContent='正在确认状态…';scheduleRefresh()}catch(e){statusLine.textContent=previous;notify(e.message);throw e}finally{control.disabled=false;delete tile.dataset.busy;tile.removeAttribute('aria-busy')}}
- if(!deviceIsOffline(device)&&power){
-  const toggle=btn('',()=>perform(toggle,()=>runDeviceControl(device,power,!powered)),'device-power');
-  toggle.setAttribute('role','switch');toggle.setAttribute('aria-label',(device.name||'设备')+'电源');toggle.setAttribute('aria-checked',String(powered));toggle.setAttribute('aria-pressed',String(powered));heading.append(toggle);
- }else{const dot=el('span',undefined,'device-state-dot');dot.title=offline?'设备离线':'已接入';heading.append(dot)}
+ if(!deviceIsOffline(device)&&power)heading.append(devicePowerButton(device,power,perform));
+ else{const dot=el('span',undefined,'device-state-dot');dot.title=offline?'设备离线':'已接入';heading.append(dot)}
  tile.append(heading);
  const body=el('div',undefined,'device-body'),art=el('div',undefined,'device-art'),detail=el('div',undefined,'device-detail');
- if(terminal)art.innerHTML=terminalConsoleArt();else art.append(devicePresentationArt(kind));
+ art.innerHTML=terminal?terminalConsoleArt():deviceProductArt(device,kind,presentation.adapted);
  body.append(art);detail.append(statusLine);
  const metric=presentation?.quick.find(c=>c.kind==='reading')||
   presentation?.detail.find(c=>c.kind==='reading'&&c.key!=='status'&&c.value!=null);

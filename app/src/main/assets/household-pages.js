@@ -47,8 +47,9 @@ function detailTabs(d,{label='详情',prefix='detail',className='terminal-detail
  };
  return {addTab,activate};
 }
-function entityDetailShell(d,kind,id,name,label='基本信息'){
- const {addTab,activate}=detailTabs(d),overview=addTab('overview',label,()=>{});
+function entityDetailShell(d,kind,id,name,label='基本信息',compactHeader=false){
+ const tabHost=compactHeader?d.querySelector('.dialog-heading'):d;
+ const {addTab,activate}=detailTabs(d,{tabHost}),overview=addTab('overview',label,()=>{});
  addEntityTabs(addTab,kind,id,name);
  activate(0);
  return overview;
@@ -135,7 +136,27 @@ async function roomEdit(room){const d=modal(room?'编辑房间':'新建房间'),
 async function roomAssignments(roomId){const [catalog,inventory]=await Promise.all([api('rooms.list'),api('devices')]),room=catalog.rooms.find(r=>r.id===roomId),dialog=modal(room?.name||'设备房间归属'),d=room?entityDetailShell(dialog,'room',room.id,room.name,'设备与终端'):dialog;const rows=el('div',undefined,'assignment-list');d.append(el('p','设备与终端的位置使用稳定 ID 保存，并自动同步。','muted'),rows);const items=[...(catalog.terminals||[]).map(t=>({id:t.id,name:(t.self?'本机 · ':'终端 · ')+(t.name||t.room||'家庭终端'),room_id:catalog.assignments['room-assignments/'+t.id]?.room_id||''})),...(inventory.devices||[]).filter(t=>t.source!=='mesh-terminal').map(t=>({...t,id:t.did||t.id}))];for(const t of items.filter(item=>!room||item.room_id===room.id)){const row=el('label',undefined,'assignment-row'),select=roomSelect(catalog.rooms,t.room_id);row.append(el('span',t.name||t.id),select);select.setAttribute('aria-label',(t.name||t.id)+'所在房间');select.onchange=async()=>{select.disabled=true;try{await api('rooms.assign',{target:t.id,room_id:select.value});t.room_id=select.value;notify('房间归属已同步');scheduleRefresh()}catch(e){select.value=t.room_id;notify(e.message)}finally{select.disabled=false}};rows.append(row)}if(!rows.childNodes.length)rows.append(el('p','该房间暂无设备或终端','muted'))}
 async function roomsPage(main,s){const catalog=await api('rooms.list');pageHeading(main,'房间','米家房间与本地空间统一管理',toolbar(btn('同步米家房间',async()=>{const r=await api('rooms.sync');notify('已同步 '+r.imported+' 个米家房间');await render()}),btn('新建房间',()=>roomEdit(),'primary')));const grid=el('div',undefined,'room-grid');for(const room of catalog.rooms){const c=el('section',undefined,'room-card'),symbol=el('div',undefined,'room-symbol');symbol.innerHTML=terminalIcon(/书/.test(room.name)?'book':/卧/.test(room.name)?'bed':'room');c.append(symbol,el('h3',room.name),el('small',room.origin==='xiaomi'?'米家 · '+(room.home_name||'我的家庭'):'本地空间'));const actions=toolbar(btn('查看详情',()=>roomAssignments(room.id)),btn('改名',()=>roomEdit(room)),btn('删除',()=>{const d=modal('删除 '+room.name),select=roomSelect(catalog.rooms.filter(r=>r.id!==room.id),'');d.append(el('p','选择该房间已分配设备和终端的新位置；未分配的设备不会出现在总控页。'),select,btn('确认删除',async()=>{await api('rooms.delete',{id:room.id,move_to:select.value});d.remove();await render()},'danger'))}));c.append(actions);if(room.id===catalog.current_room_id)c.append(el('span','本机所在','pill'));grid.append(c)}const unassigned=btn('查看及分配所有设备',()=>roomAssignments(''),'room-manage-all');main.append(grid,unassigned);if(!catalog.rooms.length)main.append(card('先建立家里的房间','可以从米家同步，也可以独立新建。'))}
 let devicePageScroll=0;
-async function devicesPage(main,s,known){const [inventory,catalog]=await Promise.all([known||api('devices'),api('rooms.list')]);const devices=(inventory.devices||[]).filter(d=>d.source!=='mesh-terminal'&&!d.terminal);const quick=el('div',undefined,'room-quick-nav'),list=el('div',undefined,'device-room-list'),bar=el('div',undefined,'devices-toolbar');quick.setAttribute('role','navigation');quick.setAttribute('aria-label','房间快捷导航');const account=btn('',xiaomiPanel,'device-account-button');account.innerHTML=terminalIcon('settings');account.append(el('span','账号与接入'));account.setAttribute('aria-label','账号与接入');bar.append(quick,account);const jumps=[];const activate=id=>{for(const jump of jumps)jump.setAttribute('aria-current',String(jump.dataset.roomId===id))};let rooms=(catalog.rooms||[]).map(r=>({...r,devices:devices.filter(d=>d.room_id===r.id)}));const unassigned=devices.filter(d=>!d.room_id||!rooms.some(r=>r.id===d.room_id));if(unassigned.length)rooms.push({id:'unassigned',name:'未分配房间',devices:unassigned});for(const room of rooms){const section=el('section',undefined,'device-room-section');section.dataset.roomId=room.id;const title=el('div',undefined,'room-section-heading');title.append(el('span',room.name,'room-frame-label'),btn('管理房间',()=>terminalGo('房间')));section.append(title);const jump=btn('',()=>{activate(room.id);list.scrollTo({top:section.offsetTop,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'})},'room-jump');jump.dataset.roomId=room.id;jump.title=room.name;const glyph=el('i');glyph.innerHTML=terminalIcon(/书/.test(room.name)?'book':/卧/.test(room.name)?'bed':'room');jump.append(glyph,el('span',room.name));quick.append(jump);jumps.push(jump);const grid=el('div',undefined,'room-device-grid');for(const d of sortHouseholdDevices(room.devices))grid.append(homeDeviceCard(d));if(!room.devices.length)grid.append(el('p','这个房间暂无设备','room-empty'));section.append(grid);list.append(section)}const workspace=el('section',undefined,'devices-workspace');workspace.append(bar,list);main.append(workspace);list.addEventListener('scroll',()=>{devicePageScroll=list.scrollTop;const sections=[...list.children];const selected=sections.filter(s=>s.offsetTop<=list.scrollTop+15).at(-1)||sections[0];if(selected)activate(selected.dataset.roomId)},{passive:true});requestAnimationFrame(()=>{if(!list.isConnected)return;list.scrollTop=devicePageScroll;const selected=[...list.children].filter(s=>s.offsetTop<=list.scrollTop+15).at(-1)||list.firstElementChild;if(selected)activate(selected.dataset.roomId)});if(!devices.length)main.append(card('连接家中的设备','登录米家或连接 Home Assistant 后，可以在房间中分配设备。'));if(inventory.ha_status&&inventory.ha_status!=='ok'&&available('home'))main.append(el('p','Home Assistant：'+inventory.ha_status,'muted'))}
+function deviceAccessPanel(){
+ const d=modal('设备接入');
+ d.classList.add('device-access-dialog');
+ const list=el('div',undefined,'device-access-options'),options={stack:true};
+ function option(title,icon,open){
+  const button=btn('',open,'device-access-option'),symbol=el('span',undefined,'device-access-symbol');
+  symbol.innerHTML=terminalIcon(icon);
+  const label=el('span'),status=el('small','','muted');label.append(el('strong',title),status);
+  button.append(symbol,label,el('span','›','settings-chevron'));list.append(button);return status;
+ }
+ const xiaomi=option('米家','cloud',()=>xiaomiPanel(options));
+ const ha=option('Home Assistant','home',()=>homeAssistantPanel(options));
+ const available=state?.resources?.home||state?.terminals?.some(t=>t.online&&t.resources?.home);
+ ha.textContent=available?'已有家庭授权':'服务地址与访问令牌';
+ xiaomi.textContent='账号登录与设备同步';
+ api('xiaomi.status').then(data=>{
+  if(d.isConnected&&data.logged_in)xiaomi.textContent='已连接 · '+(data.devices||0)+' 台设备';
+ }).catch(error=>{if(d.isConnected&&/米家.*\bHTTP 401\b/.test(error.message))xiaomi.textContent='授权已失效'});
+ d.append(list);
+}
+async function devicesPage(main,s,known){const [inventory,catalog]=await Promise.all([known||api('devices'),api('rooms.list')]);const devices=(inventory.devices||[]).filter(d=>d.source!=='mesh-terminal'&&!d.terminal);const quick=el('div',undefined,'room-quick-nav'),list=el('div',undefined,'device-room-list'),bar=el('div',undefined,'devices-toolbar');quick.setAttribute('role','navigation');quick.setAttribute('aria-label','房间快捷导航');const account=btn('',deviceAccessPanel,'device-account-button');account.innerHTML=terminalIcon('connect');account.append(el('span','设备接入'));account.setAttribute('aria-label','设备接入');bar.append(quick,account);const jumps=[];const activate=id=>{for(const jump of jumps)jump.setAttribute('aria-current',String(jump.dataset.roomId===id))};let rooms=(catalog.rooms||[]).map(r=>({...r,devices:devices.filter(d=>d.room_id===r.id)}));const unassigned=devices.filter(d=>!d.room_id||!rooms.some(r=>r.id===d.room_id));if(unassigned.length)rooms.push({id:'unassigned',name:'未分配房间',devices:unassigned});for(const room of rooms){const section=el('section',undefined,'device-room-section');section.dataset.roomId=room.id;const title=el('div',undefined,'room-section-heading');title.append(el('span',room.name,'room-frame-label'),btn('管理房间',()=>terminalGo('房间')));section.append(title);const jump=btn('',()=>{activate(room.id);list.scrollTo({top:section.offsetTop,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'})},'room-jump');jump.dataset.roomId=room.id;jump.title=room.name;const glyph=el('i');glyph.innerHTML=terminalIcon(/书/.test(room.name)?'book':/卧/.test(room.name)?'bed':'room');jump.append(glyph,el('span',room.name));quick.append(jump);jumps.push(jump);const grid=el('div',undefined,'room-device-grid');for(const d of sortHouseholdDevices(room.devices))grid.append(homeDeviceCard(d));if(!room.devices.length)grid.append(el('p','这个房间暂无设备','room-empty'));section.append(grid);list.append(section)}const workspace=el('section',undefined,'devices-workspace');workspace.append(bar,list);main.append(workspace);list.addEventListener('scroll',()=>{devicePageScroll=list.scrollTop;const sections=[...list.children];const selected=sections.filter(s=>s.offsetTop<=list.scrollTop+15).at(-1)||sections[0];if(selected)activate(selected.dataset.roomId)},{passive:true});requestAnimationFrame(()=>{if(!list.isConnected)return;list.scrollTop=devicePageScroll;const selected=[...list.children].filter(s=>s.offsetTop<=list.scrollTop+15).at(-1)||list.firstElementChild;if(selected)activate(selected.dataset.roomId)});if(!devices.length)main.append(card('连接家中的设备','登录米家或连接 Home Assistant 后，可以在房间中分配设备。'));if(inventory.ha_status&&inventory.ha_status!=='ok'&&available('home'))main.append(el('p','Home Assistant：'+inventory.ha_status,'muted'))}
 function deviceDetails(device){return device.source==='mesh-terminal'?terminalDeviceDetails(device):standardDevicePanel(device)}
 function metricLine(label,value){const row=el('div',undefined,'metric-line');row.append(el('span',label),el('strong',String(value)));return row}
 function appendSwitch(parent,label,value,change){const row=el('div',undefined,'typed-control'),b=el('button',undefined,'toggle-switch');b.type='button';b.setAttribute('role','switch');b.setAttribute('aria-label',label);b.setAttribute('aria-checked',String(value));b.append(el('i'));b.onclick=async()=>{b.disabled=true;const before=b.getAttribute('aria-checked')==='true';try{await change(!before);b.setAttribute('aria-checked',String(!before))}catch(e){notify(e.message)}finally{b.disabled=false}};row.append(el('span',label),b);parent.append(row);return b}
@@ -351,34 +372,32 @@ async function lifeEventsPage(main){
  addTab('summary','生活摘要',panel=>{panel.append(summary);return loadSummary()});activate(0);
 }
 function settingsPage(main,s){
- const grid=el('div',undefined,'settings-sections settings-overview');
- const sections=[
-  ['当前终端','settings',[
-   ['终端名称',terminalDisplayName(s,{id:s.id,name:s.name}),()=>terminalNameEditor()],
-   ['所在房间',s.room||'未设置',terminalRoomPicker],
-   ['待机与唤醒','待机画面、闲置时间',standbySettings],
-   ...(s.resources?.night_screen?[['高级设置','夜间模式与音视频定时',nightAdvancedSettings]]:[])
-  ]],
-  ['助手偏好','mic',[
-   ['助手名称',assistantName(),assistantNameSettings],
-   ['主题配色','选择控制界面配色',()=>appearancePanel(modal('主题配色'))],
-   ['音色与语速','播报声音和播放速度',()=>nodeSettings('tts')]
-  ]],
-  ['连接与系统','home',[
-   ['Home Assistant','接入地址与授权',homeAssistantPanel],
-   ['应用更新','检查并安装新版本',applicationUpdateDialog],
-   ['停止管家','停止本机服务并释放资源',async()=>{await api('system.stop');await sleep(500);render()}]
-  ]]
+ const list=el('div',undefined,'settings-overview');
+ const items=[
+  ['终端名称',terminalDisplayName(s,{id:s.id,name:s.name}),'terminal',()=>terminalNameEditor()],
+  ['所在房间',s.room||'未设置','pin',terminalRoomPicker],
+  ['助手名称',assistantName(),'cloud',assistantNameSettings],
+  ['音色与语速','播报声音','mic',()=>nodeSettings('tts')],
+  ['主题配色','控制界面','levels',()=>appearancePanel(modal('主题配色'))],
+  ['待机与唤醒','待机画面、闲置时间','terminal',standbySettings],
+  ...(s.resources?.night_screen?[['高级设置','夜间模式与音视频定时','settings',nightAdvancedSettings]]:[]),
+  ['应用更新','检查版本','expand',applicationUpdateDialog]
  ];
- for(const [title,kind,items]of sections){
-  const section=el('section',undefined,'settings-section'),heading=el('h3');heading.innerHTML=terminalIcon(kind);heading.append(el('span',title));section.append(heading);
-  for(const [label,detail,open]of items){
-   const button=btn('',open,'settings-row'),text=el('span');
-   text.append(el('strong',label),el('small',detail));button.append(text,el('span','›','settings-chevron'));section.append(button);
-  }
-  grid.append(section);
+ for(const [label,detail,kind,open]of items){
+  const button=btn('',open,'settings-row'),icon=el('span',undefined,'settings-row-icon');
+  icon.innerHTML=terminalIcon(kind);
+  button.append(icon,el('strong',label),el('small',detail),el('span','›','settings-chevron'));
+  list.append(button);
  }
- main.append(grid);
+ const stop=btn('',()=>{
+  const confirm=modal('停止本机管家？');
+  confirm.append(el('p','停止后，本机将暂停语音、录像和组网服务。可在页面上重新启动。','form-help'),
+   toolbar(btn('取消',()=>confirm.remove()),btn('确认停止',async()=>{
+    await api('system.stop');confirm.remove();await render();
+   },'danger')));
+ },'settings-stop');
+ stop.innerHTML=terminalIcon('power');stop.append(el('span','停止管家'));
+ main.append(list,stop);
 }
 function privateSettings(title,fields){const d=modal(title),inputs={};d.append(el('p','留空保留现有配置；凭据仅加密保存在本机。','muted'));for(const[k,label,value]of fields)inputs[k]=field(d,label,value,/Key|Token/.test(k)?'password':'text');d.append(btn('保存连接',async()=>{const values=Object.fromEntries(Object.entries(inputs).filter(([,v])=>v.value.trim()).map(([k,v])=>[k,v.value.trim()]));if(!Object.keys(values).length)throw Error('请填写要更新的配置');await api('private',values);d.remove();notify('连接配置已保存')},'primary'))}
 function modelConnectionSettings(){const d=modal('模型与连接'),entries=[['文字模型',[['modelUrl','API 地址 /v1',''],['modelKey','API Key',''],['model','模型名称','']]],['视觉模型',[['visionUrl','视觉 API 地址 /v1',''],['visionKey','API Key',''],['visionModel','模型名称','']]],['公开搜索',[['searchUrl','HTTPS JSON 搜索接口','']]],['家庭认证',[['familyKey','已有家庭密钥（至少32字符）','']]]];for(const[name,fields]of entries)d.append(btn(name,()=>privateSettings(name,fields),'settings-row'));d.append(btn('登记米家 LAN 设备',()=>{const p=modal('米家局域网连接'),inputs={};for(const[k,label]of[['did','稳定设备 ID'],['name','名称'],['ip','局域网 IP'],['token','32位设备 Token'],['urn','MIoT 规格 URN'],['room','房间']])inputs[k]=field(p,label,'',k==='token'?'password':'text');p.append(btn('保存私有授权',async()=>{await api('miio.add',Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value])));p.remove();notify('设备已保存')},'primary'))}))}
@@ -401,7 +420,48 @@ function paintMemberCounts(node,counts,open,canVoice=true){
 }
 async function refreshMemberCounts(grid){try{const r=await api('member.assets.summary');Object.assign(memberSummaryCache,r.members||{});for(const n of grid.querySelectorAll('.member-counts'))paintMemberCounts(n,r.members?.[n.dataset.member])}catch{}}
 
-async function homeAssistantPanel(){const d=modal('连接 Home Assistant'),status=el('p','正在查看家庭授权…','form-help');d.append(status,el('p','接入 Home Assistant 已经管理的设备。米家设备可以继续直接使用米家接入。','form-help'));const url=field(d,'服务地址','','url');url.placeholder='http://192.168.1.10:8123';d.append(el('small','填写运行 Home Assistant 的设备地址；不要加 /api，也不是管家网页的地址。','form-help'));const token=field(d,'长期访问令牌','','password');token.autocomplete='off';token.placeholder='留空保留本机已有授权';d.append(el('small','在 Home Assistant 的「用户资料 → 安全 → 长期访问令牌」创建一个令牌，例如命名为“小云管家”，然后粘贴到这里。','form-help'));async function check(save){if(save){const values={};if(url.value.trim())values.haUrl=url.value.trim().replace(/\/$/,'');if(token.value.trim())values.haToken=token.value.trim();if(Object.keys(values).length)await api('private',values);token.value=''}status.textContent='正在检测连接…';try{const result=await api('ha',{path:'states'});status.textContent='连接正常 · '+(result.items||[]).length+' 个设备实体可读取';notify('Home Assistant 连接正常',false,'ha','success');scheduleRefresh()}catch(e){status.textContent='连接失败：'+e.message;throw e}}d.append(toolbar(btn('保存并检测',()=>check(true),'primary'),btn('检测现有连接',()=>check(false))));try{const s=await api('state',{view:'设置'}),local=s.resources?.home,peer=s.terminals?.find(t=>!t.self&&t.online&&t.resources?.home);status.textContent=local?'本机已保存 Home Assistant 授权，可检测现有连接。':peer?'家庭已有 Home Assistant 授权 · '+terminalSourceLabel(s,peer.id)+'，本机可直接使用。':'家庭尚未配置 Home Assistant 连接。'}catch(e){status.textContent=e.message}}
+async function homeAssistantPanel(options){
+ const d=modal('连接 Home Assistant',options);
+ const banner=el('div',undefined,'xiaomi-account-status'),title=el('strong','正在查询'),status=el('small','','muted');
+ banner.append(title,status);
+ const actions=el('div',undefined,'toolbar'),form=el('div');
+ const url=field(form,'服务地址','','url');url.placeholder='http://192.168.1.10:8123';
+ const token=field(form,'长期访问令牌','','password');token.autocomplete='off';token.placeholder='留空保留已有授权';
+ form.append(el('small','令牌可在 Home Assistant 的「用户资料 → 安全 → 长期访问令牌」创建。','form-help'));
+ const edit=btn('编辑连接',()=>{form.hidden=!form.hidden;edit.textContent=form.hidden?'编辑连接':'收起编辑'});
+ const check=btn('检测连接',()=>verify(false));
+ form.append(toolbar(btn('保存并检测',()=>verify(true),'primary')));
+ actions.append(check,edit);actions.hidden=true;form.hidden=true;
+ d.classList.add('device-access-dialog');d.append(banner,actions,form);
+ function show(connected,detail){
+  banner.dataset.state=connected?'ready':'unlinked';
+  title.textContent=connected?'已连接':'尚未连接';status.textContent=detail;
+  actions.hidden=!connected;form.hidden=connected;edit.textContent='编辑连接';
+ }
+ async function verify(save){
+  if(save){
+   const values={};
+   if(url.value.trim())values.haUrl=url.value.trim().replace(/\/$/,'');
+   if(token.value.trim())values.haToken=token.value.trim();
+   if(Object.keys(values).length)await api('private',values);
+   token.value='';
+  }
+  status.textContent='正在检测连接…';
+  try{
+   const result=await api('ha',{path:'states'});
+   show(true,(result.items||[]).length+' 个设备实体可读取');
+   scheduleRefresh();
+  }catch(e){
+   show(false,e.message);
+   throw e;
+  }
+ }
+ try{
+  const s=await api('state',{view:'设置'}),local=s.resources?.home;
+  const peer=s.terminals?.find(t=>!t.self&&t.online&&t.resources?.home);
+  show(!!(local||peer),local?'本机已有授权':peer?'家庭授权 · '+terminalSourceLabel(s,peer.id):'输入服务器地址和访问令牌。');
+ }catch(e){show(false,e.message)}
+}
 
 function profileRecordCategory(kind,row,catalog){
  const groups=catalog[kind]||catalog.household;
