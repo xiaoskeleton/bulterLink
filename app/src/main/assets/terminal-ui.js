@@ -7,7 +7,46 @@ function terminalCaptureState(s,t){
 }
 function terminalGo(page){current=page;lastSnapshotSignature='';lastTouch=Date.now();document.querySelector('.drawer')?.remove();document.querySelector('main').scrollTop=0;return render(state?{snapshot:state}:{}).finally(scheduleRefresh)}
 function terminalIcon(kind){const paths={person:'M5 23v-3a8 8 0 0 1 16 0v3 M13 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10',pet:'M8 17c-2 2-2 5 1 6l4-1 4 1c3-1 3-4 1-6l-5-5z M4 7a2 3 0 1 0 0 6 2 3 0 0 0 0-6 M9 2a2 3 0 1 0 0 6 2 3 0 0 0 0-6 M17 2a2 3 0 1 0 0 6 2 3 0 0 0 0-6 M22 7a2 3 0 1 0 0 6 2 3 0 0 0 0-6',terminal:'M3 4h20v14H3z M9 23h8 M13 18v5',cloud:'M5 17h14a4 4 0 0 0 0-8 7 7 0 0 0-13-2 5 5 0 0 0-1 10Z',power:'M12 3v9 M6 5a9 9 0 1 0 12 0',home:'M3 11l9-8 9 8v10H3z M9 21v-8h6v8',room:'M3 13V9h4v4h10V9h4v12H3z M6 9V5h12v4 M3 17h18',book:'M12 5v16 M12 5C8 2 4 3 2 4v15c4-2 7-1 10 2 3-3 6-4 10-2V4c-4-2-7-1-10 1',bed:'M2 19V9h20v10 M5 9V5h14v4 M2 14h20',pin:'M12 22S4 13 4 8a8 8 0 1 1 16 0c0 5-8 14-8 14 M12 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6',camera:'M3 6h5l2-3h4l2 3h5v15H3z M12 9a4 4 0 1 0 0 8 4 4 0 0 0 0-8',temperature:'M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0 M12 8v10',humidity:'M12 2S4 11 4 15a8 8 0 0 0 16 0c0-4-8-13-8-13',mic:'M8 4a4 4 0 0 1 8 0v8a4 4 0 0 1-8 0V4 M5 10v2a7 7 0 0 0 14 0v-2 M12 19v4 M8 23h8',wifi:'M2 8a16 16 0 0 1 20 0 M5 12a11 11 0 0 1 14 0 M8 16a6 6 0 0 1 8 0 M12 21v-1',levels:'M3 18v-4 M8 21V6 M13 23V2 M18 19V8 M23 16v-4',expand:'M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6',play:'M9 5l12 8-12 8z',pause:'M9 5v16m8-16v16',connect:'M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-6 6 6 6 0 0 1-6-6zm6 9v6m0 0h6',settings:'M4 8h16 M8 4v8 M4 17h16 M16 13v8'};return '<svg viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+(paths[kind]||paths.settings)+'"/></svg>'}
-async function terminalRoomPicker(){const d=modal('设置本机所在房间'),intro=el('p','选择当前终端实际所在的房间。','muted');d.classList.add('room-picker-dialog');d.append(intro);try{const result=await api('rooms.list');if(!d.isConnected)return;const grid=el('div',undefined,'room-choice-grid');for(const room of result.rooms||[]){const b=btn('',async()=>{await api('rooms.assign',{target:state.id,room_id:room.id,source:'terminal_room_picker'});d.remove();lastSnapshotSignature='';await render()},room.id===state.room_id?'selected':'');b.dataset.roomId=room.id;b.setAttribute('aria-pressed',String(room.id===state.room_id));const symbol=el('i');symbol.innerHTML=terminalIcon('room');b.append(symbol,el('span',room.name));grid.append(b)}d.append(grid);if(!grid.childNodes.length)d.append(el('p','还没有房间，请先创建或从米家导入。','muted'));d.append(btn('管理房间',()=>{d.remove();terminalGo('房间')}))}catch(e){d.append(el('p',e.message,'muted'))}}
+async function terminalRoomPicker(){
+ const terminalId=state.id,original=state.room_id||'';
+ let selected=original;
+ const dialog=modal('设置本机所在房间');
+ dialog.classList.add('room-picker-dialog','terminal-room-picker');
+ const manage=btn('管理房间',()=>{dialog.remove();terminalGo('房间')},'room-picker-manage');
+ manage.prepend(document.createRange().createContextualFragment(terminalIcon('settings')));
+ const close=dialog.querySelector('.drawer-close');
+ const headingActions=el('div',undefined,'room-picker-heading-actions');close.before(headingActions);headingActions.append(manage,close);
+ const body=el('div',undefined,'room-picker-body'),grid=el('div',undefined,'room-choice-grid');
+ body.append(grid);
+ const confirm=btn('确认切换',async()=>{
+  try{
+   await api('rooms.assign',{target:terminalId,room_id:selected,source:'terminal_room_picker'});
+   dialog.remove();lastSnapshotSignature='';await render();
+  }catch(error){notify(error.message,false,'global','error')}
+ },'primary');
+ confirm.disabled=true;
+ const actions=toolbar(btn('取消',()=>dialog.remove()),confirm);actions.classList.add('dashboard-add-actions');
+ dialog.append(body,actions);
+ try{
+  const result=await api('rooms.list');
+  if(!dialog.isConnected)return;
+  const choices=new Map();
+  function paint(){
+   for(const [id,button]of choices){button.classList.toggle('selected',id===selected);button.setAttribute('aria-pressed',String(id===selected));}
+   confirm.disabled=!selected||selected===original;
+  }
+  for(const room of result.rooms||[]){
+   const choice=btn('',()=>{selected=room.id;paint()});
+   choice.dataset.roomId=room.id;
+   const symbol=el('i');symbol.innerHTML=terminalIcon('room');
+   choice.append(symbol,el('span',room.name));
+   if(room.id===original)choice.append(el('small','本机所在','room-own-label'));
+   choices.set(room.id,choice);grid.append(choice);
+  }
+  paint();
+  if(!choices.size)body.append(el('p','还没有房间，请先创建或从米家导入。','muted'));
+ }catch(error){body.append(el('p',error.message,'muted'))}
+}
 function terminalKind(name){return /打印|printer/i.test(name)?'printer':/秤|scale/i.test(name)?'scale':/摄像|camera/i.test(name)?'camera':/投影/.test(name)?'projector':/电视|tv/i.test(name)?'tv':/净化|空气/.test(name)?'air':/台灯/.test(name)?'desk':/灯|照明/.test(name)?'lamp':/空调|暖/.test(name)?'climate':/窗帘/.test(name)?'curtain':/洗衣/.test(name)?'washer':'device'}
 function terminalArtByKind(kind){if(kind==='printer'||kind==='scale'){const shape=kind==='printer'?'<path d="M29 62V17h82v45" fill="#d9dfdf" stroke="#8e9a9e"/><path d="M16 49h108q5 0 5 6v52H11V55q0-6 5-6Z" fill="url(#product-metal)" stroke="#7e8e93"/><path d="M31 85h78v43H31z" fill="#ecf0ec" stroke="#bbc5c5"/><path d="M43 100h54m-54 8h54" stroke="#bec7c6"/><circle cx="113" cy="62" r="3" fill="#b9d98a"/>':'<rect x="19" y="20" width="102" height="106" rx="19" fill="url(#product-metal)" stroke="#a8b5b7"/><rect x="49" y="35" width="42" height="21" rx="3" fill="#485a61"/><path d="M31 72h20v32H31zM89 72h20v32H89z" fill="#adb9bb" opacity=".7"/>';return '<svg viewBox="0 0 140 140" class="product-vector" aria-hidden="true"><defs><linearGradient id="product-metal" x2="1" y2="1"><stop stop-color="#f1f4ee"/><stop offset=".5" stop-color="#d8dfde"/><stop offset="1" stop-color="#8d9d9e"/></linearGradient></defs>'+shape+'</svg>'}return '<span class="product-render product-'+kind+'" role="img" aria-label="设备类型示意"></span>'}
 async function terminalHome(main,s,knownDevices){
@@ -269,25 +308,37 @@ function homeDashboardLayoutButton(view,devices,hidden,extras,candidates,rooms,i
 
 function homeDashboardAddDevices(candidates,rooms,onAdd){
  const dialog=modal('添加其他房间设备',{stack:true});
- dialog.classList.add('dashboard-layout-dialog');
+ dialog.classList.add('dashboard-add-dialog');
  const list=el('div',undefined,'dashboard-add-list'),selected=new Set();
- const confirm=btn('添加选中设备',()=>{onAdd([...selected]);dialog.remove()},'primary');
+ const confirm=btn('添加设备',()=>{onAdd([...selected]);dialog.remove()},'primary');
  confirm.disabled=true;
  for(const room of householdRoomGroups(candidates,rooms)){
-  const group=el('section',undefined,'dashboard-add-room');
-  group.append(el('h3',room.name));
+  const group=el('section',undefined,'dashboard-add-room'),grid=el('div',undefined,'dashboard-add-grid');
+  group.append(el('h3',room.name),grid);
   for(const device of sortHouseholdDevices(room.items)){
-   const check=el('input'),row=el('label',undefined,'dashboard-add-device');
-   check.type='checkbox';check.onchange=()=>{
-    if(check.checked)selected.add(device);else selected.delete(device);
+   const toggle=btn('',()=>{
+    const active=!selected.has(device);
+    if(active)selected.add(device);else selected.delete(device);
+    toggle.setAttribute('aria-pressed',String(active));
     confirm.disabled=!selected.size;
-   };
-   row.append(check,el('span',device.name||homeDashboardDeviceId(device)));group.append(row);
+    confirm.textContent=selected.size?'添加 '+selected.size+' 台设备':'添加设备';
+   },'dashboard-add-device');
+   toggle.type='button';
+   toggle.setAttribute('aria-pressed','false');
+   const art=el('i',undefined,'dashboard-add-art'),mark=el('i',undefined,'dashboard-add-mark');
+   art.setAttribute('aria-hidden','true');mark.setAttribute('aria-hidden','true');
+   const terminal=device.source==='mesh-terminal'||device.terminal;
+   const presentation=terminal?null:devicePresentation(device);
+   art.innerHTML=terminal?terminalConsoleArt():deviceProductArt(device,presentation.kind,presentation.adapted);
+   mark.innerHTML=icon('m5 12 4 4L19 6');
+   const name=el('strong',device.name||homeDashboardDeviceId(device));
+   toggle.append(art,name,mark);grid.append(toggle);
   }
   list.append(group);
  }
  if(!candidates.length)list.append(el('p','没有可添加的其他房间设备。','muted'));
- dialog.append(list,toolbar(btn('取消',()=>dialog.remove()),confirm));
+ const actions=toolbar(btn('取消',()=>dialog.remove()),confirm);actions.classList.add('dashboard-add-actions');
+ dialog.append(list,actions);
 }
 
 function terminalCaptureIcon(s,t,key){
