@@ -72,3 +72,10 @@ test('desktop detects changes while running, only accepts local confirmation, an
   await waitFor(()=>guard.status.phase==='ready'&&node.running);
  } finally {await servers.close();}
 });
+
+test('same LAN survives a transient gateway lookup gap and switching Wi-Fi to Ethernet',()=>{
+ const wired={...home,transport:'ethernet'};
+ assert.equal(mesh.networkEnvironment(home,wired,false).phase,'ready');
+ assert.equal(mesh.networkEnvironment(home,{...home,gateway:''},false).phase,'ready');
+ assert.equal(mesh.networkEnvironment(home,{...home,gateway:'192.168.1.254'},false).phase,'confirm');
+});

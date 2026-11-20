@@ -31,7 +31,7 @@ function householdNetworkDialog(network){
   '此终端的家庭服务已暂停。请确认是主动换网，还是网络连接异常。'));
  if(!checking){
   const details=el('dl');
-  const name=value=>value?[value.ssid,value.subnet].filter(Boolean).join(' · '):'未检测到可用的局域网 IPv4';
+  const name=value=>value?[value.ssid,value.subnet,'网关 '+(value.gateway||'暂未获取'),({wifi:'Wi-Fi',ethernet:'有线',lan:'局域网'})[value.transport]||value.transport].filter(Boolean).join(' · '):'未检测到可用的局域网 IPv4';
   for(const [label,value] of [['原家庭网络',network.approved],['当前网络',network.current]]){
    details.append(el('dt',label),el('dd',label==='原家庭网络'&&!value?'尚无已记录的网络':name(value)));
   }

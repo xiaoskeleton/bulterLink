@@ -36,8 +36,8 @@
     },
 
     networkEnvironment(approved, current, repairing, decision, held) {
-      const same = approved && current && approved.transport === current.transport &&
-        approved.subnet === current.subnet && approved.gateway === current.gateway &&
+      const same = approved && current && approved.subnet === current.subnet &&
+        (!approved.gateway || !current.gateway || approved.gateway === current.gateway) &&
         (!approved.ssid || !current.ssid || approved.ssid === current.ssid);
       if (current && (same || decision === 'change' || !approved && !held && !repairing && decision !== 'repair')) {
         return {phase: 'ready', approved: same ? approved : current, repairing: false};
