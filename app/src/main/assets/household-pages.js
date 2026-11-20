@@ -1,9 +1,9 @@
 function modal(title,options={}){if(!options.stack)document.querySelectorAll('.modal-layer').forEach(n=>n.remove());const layer=el('div',undefined,'modal-layer'),d=el('section',undefined,'center-dialog drawer');d.setAttribute('role','dialog');d.setAttribute('aria-modal','true');d.setAttribute('aria-label',title);const previous=document.activeElement,close=()=>{layer.remove();previous?.focus?.()};d.remove=close;const heading=el('div',undefined,'dialog-heading'),x=btn('×',close,'drawer-close');x.setAttribute('aria-label','关闭弹框');heading.append(el('h2',title),x);d.append(heading);layer.append(d);layer.onclick=e=>{if(e.target===layer)close()};layer.onkeydown=e=>{if(e.key==='Escape')close();if(e.key==='Tab'){const items=[...d.querySelectorAll('button,input,select,textarea,[tabindex]')].filter(x=>!x.disabled&&!x.hidden&&x.tabIndex>=0&&x.offsetParent!==null);const first=items[0],last=items.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus()}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus()}}};document.body.append(layer);x.focus();return d}
 function pageHeading(parent,title,detail,action){const h=el('div',undefined,'page-heading'),t=el('div');t.append(el('h2',title));if(detail)t.append(el('p',detail,'muted'));h.append(t);if(action)h.append(action);parent.append(h)}
-function detailTabs(d,{label='详情',prefix='detail',className='terminal-detail-tabs'}={}){
+function detailTabs(d,{label='详情',prefix='detail',className='terminal-detail-tabs',tabHost=d}={}){
  const tabs=el('div',undefined,className);
  tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label',label);
- d.append(tabs);
+ tabHost.append(tabs);
  const sections=[];
  let selected=-1;
  function addTab(key,label,paint,className=''){
@@ -63,19 +63,22 @@ function terminalDeviceDetails(device){
  const hasVideo=!t.external||r.camera||r.video_input||r.preview||r.recording||t.camera;
  const d=modal(device.name||'智能终端');
  d.classList.add('terminal-detail-dialog');
- const {addTab,activate}=detailTabs(d);
+ const {addTab,activate}=detailTabs(d,{label:'终端详情',tabHost:d.querySelector('.dialog-heading')});
  addTab('info','基本信息',panel=>{
+  const overview=el('div',undefined,'terminal-detail-overview'),facts=el('div',undefined,'terminal-detail-facts');
+  panel.append(overview);overview.append(facts);
   if(terminalPreviewAvailable(state,{...t,id:device.id})){
    const live=el('section',undefined,'terminal-detail-live');
-   live.append(el('h3','当前监控画面'),terminalLivePicture(state,{...t,id:device.id},true));panel.append(live);
+   live.setAttribute('aria-label','当前监控画面');
+   live.append(terminalLivePicture(state,{...t,id:device.id},true));overview.prepend(live);
   }else if(hasVideo){
-   panel.append(el('p',t.online?'开启视频后可查看当前监控画面。':'终端离线，暂时无法查看当前画面。','muted'));
+   facts.append(el('p',t.online?'开启视频后可查看当前监控画面。':'终端离线，暂时无法查看当前画面。','muted'));
   }
   for(const [label,value] of [
    ['所在房间',device.room||'未分配'],['连接',t.online?'在线':'离线'],
    ['收音',r.microphone_active?'持续转写':'已暂停'],['录像',r.recording?'持续录像 · 含声音':'未在录像'],
    ['文字模型',r.agent_model||'未配置'],['视觉分析',r.vision_status||'未配置']
-  ])panel.append(metricLine(label,value));
+  ])facts.append(metricLine(label,value));
   const actions=toolbar(btn('房间归属',()=>{d.remove();return roomAssignments(device.room_id||'')}));
   if(hasVideo)actions.append(btn('查看该机位的监控',()=>openMonitorWorkspace(device.id)));
   panel.append(actions);

@@ -74,7 +74,9 @@
 .monitor-region-selection[hidden]{display:none}
 
 .modal-layer>.center-dialog.terminal-detail-dialog{box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;height:min(680px,calc(100dvh - 28px))}
-.terminal-detail-dialog>.dialog-heading{flex:none;margin-bottom:8px}
+.terminal-detail-dialog>.dialog-heading{flex:none;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;margin:0;padding-bottom:0;top:auto;position:static}
+.terminal-detail-dialog>.dialog-heading h2{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0}
+.terminal-detail-dialog>.dialog-heading>.terminal-detail-tabs{grid-column:1/-1;min-width:0;border:0}
 .terminal-detail-tabs{display:flex;flex-wrap:wrap;flex:none;gap:4px 6px;padding-bottom:8px;border-bottom:1px solid var(--border)}
 .terminal-detail-tabs button{min-height:32px;margin:0;padding:5px 9px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--muted);white-space:nowrap;box-shadow:none}
 .terminal-detail-tabs button:hover{background:var(--subtle);color:var(--ink)}
@@ -83,8 +85,30 @@
 .terminal-detail-tab-panel[hidden]{display:none}
 .terminal-detail-tab-panel>.terminal-baseline{margin:0;padding:0;border:0}
 .terminal-detail-tab-panel .terminal-detail-live{margin-top:0}
-.terminal-detail-tab-panel .terminal-detail-live h3{margin-top:0}
-@media(max-height:540px){.modal-layer>.center-dialog.terminal-detail-dialog{padding-block:12px}.terminal-detail-tabs button{min-height:30px}}
+.mesh-toolbar.section-tabs{align-items:center;gap:4px 8px;margin-bottom:10px}
+.mesh-toolbar .terminal-roster-status{margin-inline-start:auto;white-space:nowrap}
+.mesh-toolbar .mesh-invitation{white-space:nowrap;margin:0}
+@media(max-height:540px), (max-width:600px){
+ .mesh-toolbar.section-tabs{gap:3px 5px;margin-bottom:7px}
+ .mesh-toolbar.section-tabs button{min-height:34px;margin:0;padding:4px 8px;font-size:11px;white-space:nowrap}
+ .mesh-toolbar .terminal-roster-status{font-size:10px}
+ .modal-layer>.center-dialog.terminal-detail-dialog{padding:8px 12px;height:calc(100dvh - 14px);max-height:calc(100dvh - 14px)}
+ .terminal-detail-dialog>.dialog-heading{grid-template-columns:minmax(52px,auto) minmax(0,1fr) auto;gap:6px;align-items:center;padding:0}
+ .terminal-detail-dialog>.dialog-heading h2{max-width:clamp(66px,16vw,140px);font-size:14px}
+ .terminal-detail-dialog>.dialog-heading .drawer-close{grid-column:3;grid-row:1;width:36px;height:36px;min-height:36px;margin:0}
+ .terminal-detail-dialog>.dialog-heading>.terminal-detail-tabs{grid-column:2;grid-row:1;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;gap:3px;padding:0}
+ .terminal-detail-dialog>.dialog-heading>.terminal-detail-tabs button{flex:none;min-height:36px;padding:5px 7px;font-size:11px}
+ .terminal-detail-dialog>.terminal-detail-tab-panel{padding-top:6px}
+}
+@media(max-height:540px) and (min-width:601px){
+ main[data-page="组网"] .terminal-card{padding:10px!important;gap:7px 10px!important}
+ main[data-page="组网"] .terminal-card-heading{padding-bottom:5px}
+ main[data-page="组网"] .terminal-card .terminal-media{max-height:clamp(75px,33dvh,160px)}
+ main[data-page="组网"] .terminal-card .terminal-info{gap:5px}
+ .terminal-detail-overview:has(.terminal-detail-live){display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);align-items:start;gap:14px}
+ .terminal-detail-dialog .terminal-detail-live .dashboard-preview-expanded{max-height:50dvh}
+ .terminal-detail-facts .metric-line{min-height:31px;padding:4px 0}
+}
 
 .video-understanding-nav{display:flex;flex-wrap:wrap;gap:5px 7px;margin:0 0 12px;padding:0 0 8px;border-bottom:1px solid var(--border)}
 .video-understanding-nav button{min-height:30px;padding:4px 9px;margin:0;box-shadow:none}
