@@ -53,6 +53,17 @@ final class MeshKernel {
         } finally { Context.exit(); }
     }
 
+    synchronized String devicePresentation(String source, String operation, String args) {
+        Context context = enter();
+        try {
+            if (!ScriptableObject.hasProperty(scope, "DevicePresentation")) {
+                context.evaluateString(scope, source, "core/device-presentation.js", 1, null);
+            }
+            Function call = function(context, "(function(op,args){return JSON.stringify(DevicePresentation[op].apply(null,JSON.parse(args)));})");
+            return Context.toString(call.call(context, scope, scope, new Object[]{operation,args}));
+        } finally { Context.exit(); }
+    }
+
     synchronized String call(String rule, String jsonArgs) {
         Context context = enter();
         try {

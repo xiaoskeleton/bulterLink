@@ -27,10 +27,8 @@
 .night-tabs button{margin:0;padding:7px 9px 8px;min-height:34px;border:0;border-bottom:2px solid transparent;border-radius:6px 6px 0 0;background:transparent;box-shadow:none;color:var(--muted);font-size:13px;white-space:nowrap}
 .night-tabs button[aria-pressed=true]{border-bottom-color:var(--accent);background:color-mix(in srgb,var(--accent) 9%,transparent);color:var(--accent)}
 .night-tabs button:hover{background:color-mix(in srgb,var(--accent) 12%,transparent)}
-.terminal-detail-tab-panel .night-settings-tools{display:flex;align-items:center;justify-content:space-between;gap:6px 10px;flex-wrap:wrap;margin-bottom:8px;border-bottom:1px solid var(--border)}
-.terminal-detail-tab-panel .night-settings-tools .night-tabs{margin:0;border:0}
-.terminal-detail-tab-panel .night-settings-tools .night-actions{margin-inline-start:auto;padding:0;background:transparent}
-.terminal-detail-tab-panel .night-settings-tools .night-actions button{margin:0}
+.night-advanced-dialog .night-actions{padding-inline:2px;border-top:1px solid var(--border)}
+.terminal-detail-tab-panel.night-advanced-dialog .night-actions{background:var(--surface)}
 .night-channels{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-top:6px}
 .night-channel{padding:0 9px;border:1px solid var(--border);border-radius:9px}
 .night-channel .typed-control{border:0;padding:6px 0;gap:5px}

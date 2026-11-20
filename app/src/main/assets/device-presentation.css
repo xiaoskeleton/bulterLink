@@ -1,0 +1,17 @@
+.device-type-icon{display:grid;place-items:center;width:min(100%,66px);aspect-ratio:1;margin-inline:auto;border:1px solid color-mix(in srgb,var(--accent) 25%,var(--border));border-radius:22%;background:linear-gradient(150deg,color-mix(in srgb,var(--accent) 17%,var(--surface2)),var(--surface));color:var(--accent)}
+.device-type-icon svg{width:60%;height:60%;display:block}
+.device-type-icon:is([data-device-type=light],[data-device-type=kitchen],[data-device-type=heater]){color:var(--amber)}
+.device-type-icon:is([data-device-type=purifier],[data-device-type=vacuum],[data-device-type=pet],[data-device-type=valve]){color:var(--green)}
+.home-device[data-online=false] .device-type-icon{filter:saturate(.25)}
+.home-device .device-controls:has(.typed-control,.device-mode){display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:4px}
+.home-device .device-controls .typed-control{flex:1 1 100%;width:100%;min-width:0;min-height:24px;margin:0;padding:1px 0;border:0;gap:5px;font-size:10px}
+.home-device .device-controls .typed-control span{min-width:0;font-size:10px}
+.home-device .device-controls .range-control input{min-width:32px;flex:1}
+.home-device .device-controls .range-control output{flex:none;font-size:9px}
+.home-device .device-controls .device-select-control select{flex:1;min-width:0;margin:0;padding:2px 5px;font-size:10px;min-height:24px}
+.home-device .device-controls>.device-mode{min-height:28px;padding:3px 6px}
+.standard-device-dialog .device-dialog-hero{display:flex;align-items:center;gap:13px;margin-bottom:12px;padding:2px 0 12px}
+.standard-device-dialog .device-dialog-hero .device-type-icon{flex:0 0 54px;width:54px;margin:0}
+.standard-device-dialog .device-dialog-hero>div{display:grid;gap:4px}
+.standard-device-dialog .device-control-grid>.device-action{justify-self:start}
+.device-select-control select{width:min(55%,320px);min-width:92px;margin:0}

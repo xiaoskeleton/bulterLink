@@ -85,8 +85,7 @@ function nightAdvancedSettings(target={id:state.id,name:state.name,resources:sta
  const current=NightMode.validate(cfg('night_mode').nodes?.[target.id]||{});
  const draft={...current};
  let passageTrigger=current.lightMode==='passage';
- const tools=el('div',undefined,'night-settings-tools');
- const tabs=el('div',undefined,'night-tabs');tabs.setAttribute('role','group');tabs.setAttribute('aria-label','高级设置分类');tools.append(tabs);d.append(tools);
+ const tabs=el('div',undefined,'night-tabs');tabs.setAttribute('role','group');tabs.setAttribute('aria-label','高级设置分类');d.append(tabs);
  const form=el('div',undefined,'night-settings');d.append(form);
  const section=(title)=>{const box=el('section',undefined,'night-settings-section');box.append(el('h3',title));form.append(box);return box;};
  const toggle=(box,label,key)=>appendSwitch(box,label,draft[key],v=>{draft[key]=v;visibility()});
@@ -221,5 +220,5 @@ function nightAdvancedSettings(target={id:state.id,name:state.name,resources:sta
   if(own)nightLastPoll=0;
   if(!panel)d.remove();
   notify('高级设置已保存');
- },'primary'));(panel?tools:d).append(actions);
+ },'primary'));d.append(actions);
 }

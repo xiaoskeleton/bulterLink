@@ -1235,7 +1235,7 @@ final class MeshNode {
         guard let target else { throw MeshError("暂无可执行此操作的在线家庭终端") }
         let payload = operation == "agent" ? data.merging(["inputDevice": id]) { _, value in value } : data
         return try await call(target, "/command", ["operation": operation, "data": payload],
-                              timeout: operation == "agent" ? 195 : 30)
+                              timeout: ["agent","device.presentation.adapt"].contains(operation) ? 195 : 30)
     }
 
     private func finish(_ data: Fields, preferred: URL? = nil) async throws -> Fields {

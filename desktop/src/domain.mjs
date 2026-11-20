@@ -1,4 +1,5 @@
 import night from '../../app/src/main/assets/core/night-mode.js';
+import {DevicePresentations} from './device-presentation.mjs';
 import {monitorRules,rulePath,stillnessPolicy} from './stillness-watch.mjs';
 import {archiveEventExcerpt} from './event-database.mjs';
 import {manageObservedMember} from './observed-members.mjs';
@@ -12,7 +13,7 @@ import path from 'node:path';
 import {safePath} from './store.mjs';
 const now=()=>new Date().toISOString(),validId=id=>{if(typeof id!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(id))throw Error('稳定ID无效');return id};
 export class Domain {
- constructor(node){this.n=node;this.inventory=node.store.meta('device-inventory',[]);this.inventoryAt=0;this.owners=new Map();this.loading=null;this.assetsCache=new ReadCache({bytes:16*1024*1024,entries:64,maxEntry:2*1024*1024})}
+ constructor(node){this.n=node;this.inventory=node.store.meta('device-inventory',[]);this.inventoryAt=0;this.owners=new Map();this.loading=null;this.assetsCache=new ReadCache({bytes:16*1024*1024,entries:64,maxEntry:2*1024*1024});this.devicePresentations=new DevicePresentations(node)}
  terminalName(id,fallback=''){return this.s.value('terminal-labels/'+id)?.name||fallback||('终端 '+id.slice(0,8))}
  get s(){return this.n.store} get mesh(){return this.n.mesh}
  roomId(id,legacy=this.n.inputs?.source?.(id)?.room||''){const explicit=this.s.value('room-assignments/'+id);if(explicit)return this.canonicalRoom(explicit.room_id||'');const cloud=this.s.value('room-cloud-devices/'+id);if(cloud)return this.canonicalRoom(cloud.room_id);return legacy?this.rooms().find(r=>r.name===legacy)?.id||'':''}
@@ -79,7 +80,7 @@ export class Domain {
  case 'relations.get':return this.s.eventDb.relations.get(b.id);
  case 'relations.save':{const row=this.s.eventDb.relations.plan(b);this.s.eventDb.relations.apply([row]);return row}
  case 'relations.delete':return this.s.eventDb.relations.remove(b.id);
- case 'state':return this.n.state(b.view);case 'mesh.devices':return{devices:this.terminals()};case 'devices':return this.devices(b.refresh);case 'ha':return this.ha(b);case 'miio':return this.miio(b);
+ case 'state':return this.n.state(b.view);case 'mesh.devices':return{devices:this.terminals()};case 'devices':return this.devices(b.refresh);case 'device.presentation.adapt':return this.devicePresentations.adapt(b);case 'ha':return this.ha(b);case 'miio':return this.miio(b);
  case 'rooms.list':return{rooms:this.rooms(),assignments:this.s.prefix('room-assignments/',2000),current_room_id:this.roomId(this.n.id),terminals:this.terminals()};
  case 'rooms.save':{const id=b.id||randomUUID();validId(id);const name=b.name?.trim();if(!name||name.length>40)throw Error('房间名称需1–40字');const old=this.s.value('rooms/'+id);if(old?.origin==='xiaomi')this.s.put('room-labels/'+id,{name});else this.s.put('rooms/'+id,{id,name,origin:'local'});return this.route('rooms.list')}
  case 'rooms.assign':{if(!b.target||b.target.includes('/')||b.target.length>150)throw Error('设备ID无效');if(b.room_id&&!this.rooms().some(r=>r.id===b.room_id))throw Error('房间不存在');const previous=this.roomId(b.target);this.s.put('room-assignments/'+b.target,{room_id:b.room_id||'',automatic:false});if(previous!==(b.room_id||''))this.n.record('terminal_room_changed',{target:b.target,from_room_id:previous,room_id:b.room_id||'',source:String(b.source||'api').slice(0,40)});return{saved:true}}
