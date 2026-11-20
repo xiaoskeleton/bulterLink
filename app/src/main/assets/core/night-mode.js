@@ -7,11 +7,12 @@
   var v={},k;Object.keys(defaults).forEach(function(key){v[key]=defaults[key];});Object.keys(c).forEach(function(key){v[key]=c[key];});
   if(!oneOf(['time','light'],v.entry)||!oneOf(['constant','sound','passage'],v.lightMode))throw Error('夜间模式选项无效');
   if(v.constantLighting===undefined)v.constantLighting=v.lightMode==='constant';
+  if(v.soundTrigger===undefined)v.soundTrigger=v.lightMode==='sound';
   ['start','end'].forEach(function(key){if(!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(v[key]))throw Error('请填写有效时间');});
   if(v.start===v.end)throw Error('夜间开始和结束时间不能相同');
   var limits=[['darkThreshold',1,90],['darkSeconds',10,1800],['idleSeconds',5,1800],['brightness',1,100],['holdSeconds',5,1800],['soundThreshold',-80,0],['motionThreshold',.001,1]];
   limits.forEach(function(row){if(!number(v[row[0]],row[1],row[2]))throw Error('夜间模式数值超出范围：'+row[0]);});
-  ['enabled','screenOff','lighting','constantLighting'].forEach(function(key){if(typeof v[key]!=='boolean')throw Error('夜间模式开关无效');});
+  ['enabled','screenOff','lighting','constantLighting','soundTrigger'].forEach(function(key){if(typeof v[key]!=='boolean')throw Error('夜间模式开关无效');});
   if(!Array.isArray(v.captureRules)||v.captureRules.length>24)throw Error('最多配置24条音视频时段');
   v.captureRules.forEach(function(r){
    if(!r||typeof r.enabled!=='boolean'||!oneOf(['time','night'],r.when)||!oneOf(['audio','video','all'],r.target)||!oneOf(['on','off'],r.action))throw Error('音视频时段无效');
@@ -48,13 +49,13 @@
   var night=c.enabled&&(c.entry==='time'?timeWindow(c.start,c.end,minute):this.byLight);
   if(night!==this.lastNight){this.until=0;this.lastNight=night;}
   var triggers=[];
-  if(night&&c.lighting&&c.lightMode==='sound')triggers=(signals.audio||[]).filter(function(v){
+  if(night&&c.lighting&&c.soundTrigger)triggers=(signals.audio||[]).filter(function(v){
    return now-v.at<2500&&v.at<=now+2000&&!v.playback&&v.dbfs>=c.soundThreshold;
   });
   if(night&&c.lighting&&c.lightMode==='passage'){
    var movement=usable.filter(function(v){return v.motion>=c.motionThreshold;});
    var approach=(signals.approaches||[]).filter(function(v){return now-v.at<15000&&v.at<=now+2000&&v.confidence>=.9;});
-   triggers=movement.concat(approach);
+   triggers=triggers.concat(movement,approach);
   }
   for(var i=0;i<triggers.length;i++)this.until=Math.max(this.until,Math.min(now,triggers[i].at)+c.holdSeconds*1000);
   var boosted=this.until>now,light=night&&c.lighting&&(c.constantLighting||boosted),idle=idleMs>=c.idleSeconds*1000;

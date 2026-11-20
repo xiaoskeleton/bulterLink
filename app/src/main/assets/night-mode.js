@@ -84,6 +84,7 @@ function nightAdvancedSettings(target={id:state.id,name:state.name,resources:sta
  const d=panel||modal('高级设置');d.classList.add('night-advanced-dialog');
  const current=NightMode.validate(cfg('night_mode').nodes?.[target.id]||{});
  const draft={...current};
+ let passageTrigger=current.lightMode==='passage';
  const tabs=el('div',undefined,'night-tabs');tabs.setAttribute('role','group');tabs.setAttribute('aria-label','高级设置分类');d.append(tabs);
  const form=el('div',undefined,'night-settings');d.append(form);
  const section=(title)=>{const box=el('section',undefined,'night-settings-section');box.append(el('h3',title));form.append(box);return box;};
@@ -116,19 +117,21 @@ function nightAdvancedSettings(target={id:state.id,name:state.name,resources:sta
  const details=el('div');light.append(details);
  toggle(details,'夜间常亮','constantLighting');
  const brightness=input(details,'常亮亮度（%）','brightness',1,100);
- choice(details,'触发照明','lightMode',[['constant','关闭'],['sound','声音触发'],['passage','经过触发']]);
+ toggle(details,'声音触发','soundTrigger');
+ appendSwitch(details,'经过触发',passageTrigger,value=>{passageTrigger=value;visibility()});
  const hold=input(details,'触发照明时长（秒）','holdSeconds',5,1800);
  const sound=input(details,'声音阈值（dBFS）','soundThreshold',-80,0);
  const motion=input(details,'画面变化阈值（比例）','motionThreshold',.001,1);
  const explanation=el('p','','form-help');details.append(explanation);
  function visibility(){
   time.hidden=draft.entry!=='time';dark.hidden=draft.entry!=='light';
-  details.hidden=!draft.lighting;brightness.hidden=!draft.constantLighting;hold.hidden=draft.lightMode==='constant';
-  sound.hidden=draft.lightMode!=='sound';motion.hidden=draft.lightMode!=='passage';
-  explanation.hidden=draft.lightMode==='constant';
-  explanation.textContent='触发后升到满亮度，再次触发会延长。'+(draft.lightMode==='sound'?
-   'dBFS 越接近 0 越响，忽略管家播放期间的声音。':
-   '本房间画面变化或其他机位确认有人正向本房间移动时触发。');
+  const triggered=draft.soundTrigger||passageTrigger;
+  details.hidden=!draft.lighting;brightness.hidden=!draft.constantLighting;hold.hidden=!triggered;
+  sound.hidden=!draft.soundTrigger;motion.hidden=!passageTrigger;
+  explanation.hidden=!triggered;
+  explanation.textContent='任一条件满足即升到满亮度，再次触发会延长。'+
+   (draft.soundTrigger?' dBFS 越接近 0 越响，忽略管家播放期间的声音。':'')+
+   (passageTrigger?' 本房间画面变化或其他机位确认有人正向本房间移动时触发。':'');
  }
  visibility();
  async function roomCameras(){
@@ -205,7 +208,9 @@ function nightAdvancedSettings(target={id:state.id,name:state.name,resources:sta
  drawRules();
  schedules.append(btn('添加启停时段',()=>{if(slots.length>=24)throw Error('最多24条时段');slots.push({enabled:true,when:'time',audio:false,video:false,start:'22:00',end:'07:00'});drawRules()}));
  const actions=el('div',undefined,'night-actions');actions.append(btn('保存',async()=>{
-  const value=NightMode.validate({...draft,captureRules:captureRules()});
+  // Keep the legacy mode meaningful on terminals that have not updated.
+  const lightMode=passageTrigger?'passage':draft.soundTrigger?'sound':'constant';
+  const value=NightMode.validate({...draft,lightMode,captureRules:captureRules()});
   if(value.enabled&&value.entry==='light'&&value.captureRules.some(r=>r.enabled&&r.when==='night'&&r.action==='off'&&['all','video'].includes(r.target))){
    throw Error('按光线进入夜间时，请保留房间监控；关闭唯一画面会失去光线判断。');
   }

@@ -45,6 +45,21 @@ test('a fresh trigger boosts constant lighting to full brightness for ten second
  const constantOnly={...config,lighting:true,lightMode:'constant',brightness:20};
  assert.equal(c.step(constantOnly,approach(120000),120000,6000,0).brightness,.2);
 });
+test('sound and passage can independently start and extend the same boost',()=>{
+ const cfg={...config,lighting:true,lightMode:'passage',soundTrigger:true};
+ const sound=at=>({audio:[{at,dbfs:-10}]});
+ const motion=at=>sample(at,10,{motion:.1});
+ for(const [start,extend] of [[sound,motion],[motion,sound]]){
+  const c=new night.Controller();
+  assert.equal(c.step(cfg,start(100000),100000,6000,0).brightness,1);
+  assert.equal(c.step(cfg,extend(108000),108000,6000,0).brightness,1);
+  assert.equal(c.step(cfg,{},117999,6000,0).brightness,1);
+  assert.equal(c.step(cfg,{},118000,6000,0).screen,'black');
+ }
+ const c=new night.Controller();
+ assert.equal(c.step({...cfg,soundTrigger:false},sound(100000),100000,6000,0).screen,'black');
+ assert.equal(c.step({...cfg,lightMode:'sound'},motion(101000),101000,6000,0).screen,'black');
+});
 test('capture time rules work without night enabled, off wins overlaps and manual state returns',()=>{
  const rules=[{enabled:true,when:'time',target:'all',action:'on',start:'22:00',end:'07:00'},
  {enabled:true,when:'time',target:'audio',action:'off',start:'23:00',end:'06:00'},
