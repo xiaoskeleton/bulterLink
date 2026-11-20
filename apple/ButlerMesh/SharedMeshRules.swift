@@ -64,4 +64,13 @@ final class SharedMeshRules {
     func majority(_ count: Int) -> Int {
         Int(rules.invokeMethod("majority", withArguments: [count]).toInt32())
     }
+
+    func dashboardLayout(_ current: Fields, _ change: Fields) throws -> Fields {
+        context.exception = nil
+        guard let result = rules.invokeMethod("dashboardLayout", withArguments: [current, change]),
+              context.exception == nil, let value = result.toDictionary() as? Fields else {
+            throw MeshError("设备排布无效")
+        }
+        return value
+    }
 }

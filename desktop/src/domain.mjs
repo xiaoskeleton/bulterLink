@@ -1,4 +1,5 @@
 import night from '../../app/src/main/assets/core/night-mode.js';
+import meshRules from '../../app/src/main/assets/core/mesh-rules.js';
 import {DevicePresentations} from './device-presentation.mjs';
 import {monitorRules,rulePath,stillnessPolicy} from './stillness-watch.mjs';
 import {archiveEventExcerpt} from './event-database.mjs';
@@ -16,6 +17,18 @@ export class Domain {
  constructor(node){this.n=node;this.inventory=node.store.meta('device-inventory',[]);this.inventoryAt=0;this.owners=new Map();this.loading=null;this.assetsCache=new ReadCache({bytes:16*1024*1024,entries:64,maxEntry:2*1024*1024});this.devicePresentations=new DevicePresentations(node)}
  terminalName(id,fallback=''){return this.s.value('terminal-labels/'+id)?.name||fallback||('终端 '+id.slice(0,8))}
  get s(){return this.n.store} get mesh(){return this.n.mesh}
+ dashboardLayout(){
+  const existing=this.s.meta('dashboard-layout-local',null);
+  if(existing)return existing;
+  const initial=this.s.value('config/dashboard_layout',{rooms:{}});
+  this.s.setMeta('dashboard-layout-local',initial);
+  return initial;
+ }
+ saveDashboardLayout(change){
+  const value=meshRules.dashboardLayout(this.dashboardLayout(),change);
+  this.s.setMeta('dashboard-layout-local',value);
+  return {value};
+ }
  roomId(id,legacy=this.n.inputs?.source?.(id)?.room||''){const explicit=this.s.value('room-assignments/'+id);if(explicit)return this.canonicalRoom(explicit.room_id||'');const cloud=this.s.value('room-cloud-devices/'+id);if(cloud)return this.canonicalRoom(cloud.room_id);return legacy?this.rooms().find(r=>r.name===legacy)?.id||'':''}
  room(id,legacy=this.n.inputs?.source?.(id)?.room||''){const roomId=this.roomId(id,legacy);return roomId?this.rooms().find(r=>r.id===roomId)?.name||legacy||'':legacy||''}
  canonicalRoom(id){const alias=this.s.value('room-aliases/'+id);if(alias?.room_id)return alias.room_id;const room=this.s.value('rooms/'+id);if(room?.origin==='legacy'){const candidates=[...new Set(Object.values(this.s.prefix('rooms/',500)).filter(r=>r.origin==='xiaomi'&&(r.name===room.name||this.s.value('room-labels/'+r.id)?.name===room.name)).map(r=>this.canonicalRoom(r.id)))];if(candidates.length===1)return candidates[0]}if(room?.origin!=='xiaomi')return id;return Object.values(this.s.prefix('rooms/',500)).filter(r=>r.origin==='xiaomi'&&r.region===room.region&&r.cloud_home_id===room.cloud_home_id&&r.cloud_room_id===room.cloud_room_id).map(r=>r.id).sort()[0]||id}
@@ -80,13 +93,13 @@ export class Domain {
  case 'relations.get':return this.s.eventDb.relations.get(b.id);
  case 'relations.save':{const row=this.s.eventDb.relations.plan(b);this.s.eventDb.relations.apply([row]);return row}
  case 'relations.delete':return this.s.eventDb.relations.remove(b.id);
- case 'state':return this.n.state(b.view);case 'mesh.devices':return{devices:this.terminals()};case 'devices':return this.devices(b.refresh);case 'device.presentation.adapt':return this.devicePresentations.adapt(b);case 'ha':return this.ha(b);case 'miio':return this.miio(b);
+ case 'state':{const value=this.n.state(b.view);if(!b.view||b.view==='总览')value.dashboard_layout=this.dashboardLayout();return value}case 'dashboard.layout.save':return this.saveDashboardLayout(b);case 'mesh.devices':return{devices:this.terminals()};case 'devices':return this.devices(b.refresh);case 'device.presentation.adapt':return this.devicePresentations.adapt(b);case 'ha':return this.ha(b);case 'miio':return this.miio(b);
  case 'rooms.list':return{rooms:this.rooms(),assignments:this.s.prefix('room-assignments/',2000),current_room_id:this.roomId(this.n.id),terminals:this.terminals()};
  case 'rooms.save':{const id=b.id||randomUUID();validId(id);const name=b.name?.trim();if(!name||name.length>40)throw Error('房间名称需1–40字');const old=this.s.value('rooms/'+id);if(old?.origin==='xiaomi')this.s.put('room-labels/'+id,{name});else this.s.put('rooms/'+id,{id,name,origin:'local'});return this.route('rooms.list')}
  case 'rooms.assign':{if(!b.target||b.target.includes('/')||b.target.length>150)throw Error('设备ID无效');if(b.room_id&&!this.rooms().some(r=>r.id===b.room_id))throw Error('房间不存在');const previous=this.roomId(b.target);this.s.put('room-assignments/'+b.target,{room_id:b.room_id||'',automatic:false});if(previous!==(b.room_id||''))this.n.record('terminal_room_changed',{target:b.target,from_room_id:previous,room_id:b.room_id||'',source:String(b.source||'api').slice(0,40)});return{saved:true}}
  case 'rooms.delete':{validId(b.id);if(b.move_to&&!this.rooms().some(r=>r.id===b.move_to)||b.move_to===b.id)throw Error('目标房间无效');for(const[k,v]of Object.entries(this.s.prefix('room-assignments/')))if(this.canonicalRoom(v.room_id)===b.id)this.s.put(k,{...v,room_id:b.move_to||''});this.s.put('rooms/'+b.id,null,{deleted:true});this.s.put('room-hidden/'+b.id,{hidden:true});return this.route('rooms.list')}
  case 'rooms.sync':{if(this.n.xiaomi.configured())return this.n.xiaomi.refreshRooms();const peer=this.mesh.live().find(p=>p.resources?.miio);if(!peer)throw Error('没有在线米家授权终端');return this.mesh.command(peer.id,op,b)}
- case 'config.read':return{key:b.key,value:this.s.value('config/'+b.key,{}),clock:this.s.op('config/'+b.key)?.clock||''};case 'configure':if(b.key==='night_mode'){for(const c of Object.values(b.value?.nodes||{}))night.validate(c)}return this.s.configure(b.key,b.value,b);
+ case 'config.read':return{key:b.key,value:this.s.value('config/'+b.key,{}),clock:this.s.op('config/'+b.key)?.clock||''};case 'configure':if(b.key==='dashboard_layout')throw Error('排布请保存至当前终端');if(b.key==='night_mode'){for(const c of Object.values(b.value?.nodes||{}))night.validate(c)}return this.s.configure(b.key,b.value,b);
  case 'put':{if(typeof b.key!=='string'||/^(?:private|secrets|vault)\//.test(b.key))throw Error('记录类型不可写');return b.key.startsWith('wiki/')?this.n.wikiWrites.submit({kind:'mutation',key:b.key,value:b.value,options:b,expected:this.s.op(b.key)?.clock||''}):this.s.put(b.key,b.value,b)}
  case 'wiki.index':case 'wiki.check':case 'wiki.maintain':{
   const leader=this.mesh.joined?this.mesh.leader:this.n.id;

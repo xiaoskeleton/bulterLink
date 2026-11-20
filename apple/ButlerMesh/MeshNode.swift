@@ -596,6 +596,13 @@ final class MeshNode {
         return terminals
     }
 
+    private func dashboardLayout() throws -> Fields {
+        if let saved = try store.metadata("dashboard-layout-local") { return saved }
+        let initial = try store.value("config/dashboard_layout") ?? ["rooms": Fields()]
+        try store.save("dashboard-layout-local", initial)
+        return initial
+    }
+
     private func state() throws -> Fields {
         if networkBlocked {
             return ["id": id, "running": false, "data": [:], "peers": [], "resources": [:],
@@ -664,7 +671,16 @@ final class MeshNode {
             try store.put("config/night_mode", saved, node: id)
             changed?()
             return ["saved": true]
-        case "state": return try state()
+        case "state":
+            var snapshot = try state()
+            if (data["view"] as? String ?? "总览") == "总览" {
+                snapshot["dashboard_layout"] = try dashboardLayout()
+            }
+            return snapshot
+        case "dashboard.layout.save":
+            let value = try rules.dashboardLayout(dashboardLayout(), data)
+            try store.save("dashboard-layout-local", value)
+            return ["value": value]
         case "mesh.devices": return ["devices": terminals()]
         case "rooms.list": return try rooms()
         case "system.start": try start(); return ["running": running]

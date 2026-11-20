@@ -5,6 +5,18 @@
       return Math.floor(size / 2) + 1;
     },
 
+    dashboardLayout(current, change) {
+      if (!change || !/^[a-zA-Z0-9_-]{1,100}$/.test(change.room_id || '')) throw Error('房间标识无效');
+      function ids(value) {
+        if (!Array.isArray(value) || value.length > 500 ||
+            value.some(id => typeof id !== 'string' || !id || id.length > 180)) throw Error('设备排布无效');
+        return Array.from(new Set(value));
+      }
+      const rooms = Object.assign(Object.create(null), current && current.rooms || {});
+      rooms[change.room_id] = {order: ids(change.order), hidden: ids(change.hidden)};
+      return {rooms};
+    },
+
     agentStageAllowed(stages, selected) {
       if (!Array.isArray(stages)) return false;
       return stages.indexOf(selected) !== -1 || (selected === 'task' &&

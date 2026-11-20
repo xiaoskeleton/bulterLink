@@ -12,14 +12,15 @@ function homeRoomView(s,rooms){let id=homeRoomViews.get(s.id);if(id===undefined)
 let homeRoomIdleContext=null,homeRoomIdleTimer;
 function scheduleHomeRoomReturn(){clearTimeout(homeRoomIdleTimer);const c=homeRoomIdleContext;if(!c)return;homeRoomIdleTimer=setTimeout(async()=>{if(current!=='总览'||!state||state.id!==c.id){homeRoomIdleContext=null;return}if(Date.now()<c.deadline||document.querySelector('.modal-layer')||c.busy){scheduleHomeRoomReturn();return}homeRoomViews.set(c.id,state.room_id||'');try{localStorage.setItem('xiaoyun.home-room.'+c.id,state.room_id||'')}catch{}homeRoomIdleContext=null;await render({snapshot:state})},Math.max(300,c.deadline-Date.now()))}
 function watchHomeRoomReturn(s,view){if(!s.room_id||view.id===s.room_id){clearTimeout(homeRoomIdleTimer);homeRoomIdleContext=null;return}const c=homeRoomIdleContext;if(!c||c.id!==s.id||c.view!==view.id||c.physical!==s.room_id){homeRoomIdleContext={id:s.id,view:view.id,physical:s.room_id,deadline:Date.now()+10000};scheduleHomeRoomReturn()}}
-function touchHomeRoomView(){if(current==='总览'&&homeRoomIdleContext){homeRoomIdleContext.deadline=Date.now()+10000;scheduleHomeRoomReturn()}}
+function touchHomeRoomView(){if(current==='总览'&&homeRoomIdleContext)homeRoomIdleContext.deadline=Date.now()+10000}
 for(const type of ['pointerdown','pointermove','keydown','wheel','touchstart'])document.addEventListener(type,touchHomeRoomView,{passive:true,capture:true});
 async function homeRoomPicker(){const s=state,d=modal('查看房间');d.classList.add('room-picker-dialog');try{const result=await api('rooms.list');if(!d.isConnected)return;const selected=homeRoomView(s,result.rooms||[]),grid=el('div',undefined,'room-choice-grid');for(const room of result.rooms||[]){const b=btn('',async()=>{homeRoomViews.set(s.id,room.id);try{localStorage.setItem('xiaoyun.home-room.'+s.id,room.id)}catch{}d.remove();lastSnapshotSignature='';await render({snapshot:state})},room.id===selected.id?'selected':'');b.dataset.roomId=room.id;b.setAttribute('aria-pressed',String(room.id===selected.id));const symbol=el('i');symbol.innerHTML=terminalIcon('room');b.append(symbol,el('span',room.name));if(room.id===s.room_id)b.append(el('small','本机所在','room-own-label'));grid.append(b)}d.append(grid);if(!grid.childNodes.length)d.append(el('p','还没有房间，可在房间管理中添加。','muted'))}catch(e){d.append(el('p',e.message,'muted'))}}
 async function terminalRoomPicker(){const d=modal('修改终端实际位置'),intro=el('p','仅在搬动终端时修改这里。切换浏览房间，请使用总控页的房间按钮。','muted');d.classList.add('room-picker-dialog');d.append(intro);try{const result=await api('rooms.list');if(!d.isConnected)return;const grid=el('div',undefined,'room-choice-grid');for(const room of result.rooms||[]){const b=btn('',async()=>{await api('rooms.assign',{target:state.id,room_id:room.id});state.room_id=room.id;state.room=room.name;d.remove();lastSnapshotSignature='';await render({snapshot:state})},room.id===state.room_id?'selected':'');b.dataset.roomId=room.id;b.setAttribute('aria-pressed',String(room.id===state.room_id));const symbol=el('i');symbol.innerHTML=terminalIcon('room');b.append(symbol,el('span',room.name));grid.append(b)}d.append(grid);if(!grid.childNodes.length)d.append(el('p','还没有房间，请先创建或从米家导入。','muted'));d.append(btn('管理房间',()=>{d.remove();terminalGo('房间')}))}catch(e){d.append(el('p',e.message,'muted'))}}
 function terminalKind(name){return /打印|printer/i.test(name)?'printer':/秤|scale/i.test(name)?'scale':/摄像|camera/i.test(name)?'camera':/投影/.test(name)?'projector':/电视|tv/i.test(name)?'tv':/净化|空气/.test(name)?'air':/台灯/.test(name)?'desk':/灯|照明/.test(name)?'lamp':/空调|暖/.test(name)?'climate':/窗帘/.test(name)?'curtain':/洗衣/.test(name)?'washer':'device'}
 function terminalArtByKind(kind){if(kind==='printer'||kind==='scale'){const shape=kind==='printer'?'<path d="M29 62V17h82v45" fill="#d9dfdf" stroke="#8e9a9e"/><path d="M16 49h108q5 0 5 6v52H11V55q0-6 5-6Z" fill="url(#product-metal)" stroke="#7e8e93"/><path d="M31 85h78v43H31z" fill="#ecf0ec" stroke="#bbc5c5"/><path d="M43 100h54m-54 8h54" stroke="#bec7c6"/><circle cx="113" cy="62" r="3" fill="#b9d98a"/>':'<rect x="19" y="20" width="102" height="106" rx="19" fill="url(#product-metal)" stroke="#a8b5b7"/><rect x="49" y="35" width="42" height="21" rx="3" fill="#485a61"/><path d="M31 72h20v32H31zM89 72h20v32H89z" fill="#adb9bb" opacity=".7"/>';return '<svg viewBox="0 0 140 140" class="product-vector" aria-hidden="true"><defs><linearGradient id="product-metal" x2="1" y2="1"><stop stop-color="#f1f4ee"/><stop offset=".5" stop-color="#d8dfde"/><stop offset="1" stop-color="#8d9d9e"/></linearGradient></defs>'+shape+'</svg>'}return '<span class="product-render product-'+kind+'" role="img" aria-label="设备类型示意"></span>'}
 async function terminalHome(main,s,knownDevices){
- main.classList.add('terminal-page');const [r,catalog]=await Promise.all([knownDevices||api('devices'),api('rooms.list')]),devices=r.devices||[];lastDevicesSignature=JSON.stringify(r);
+ main.classList.add('terminal-page');const [r,catalog]=await Promise.all([knownDevices||api('devices'),api('rooms.list')]),devices=r.devices||[];
+ main.dataset.devicesSignature=homeDashboardDevicesSignature(r);
  const view=homeRoomView(s,catalog.rooms||[]),room=view.name;
  const inRoom=d=>view.id&&d.room_id?d.room_id===view.id:!!room&&d.room===room;
  const shown=devices.filter(inRoom);
@@ -31,9 +32,13 @@ async function terminalHome(main,s,knownDevices){
  }
  const local=(s.terminals||[]).find(t=>t.id===s.id)||{id:s.id,self:true,online:s.running!==false,resources:s.resources||{}};const captureIcons=el('div',undefined,'home-capture-icons');for(const key of ['audio','video'])captureIcons.append(terminalCaptureIcon(s,local,key));metrics.append(captureIcons);if(cameras.length)metrics.append(homeRoomPreview(s,cameras));top.append(metrics,el('span',new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false}),'terminal-clock'));main.append(top);
  const layout=el('div',undefined,'control-layout'),primary=el('section',undefined,'control-primary'),grid=el('div',undefined,'control-devices');
- const arrangement=cfg('dashboard_layout').rooms?.[view.id]||{};
+ const mobile=!s.desktop&&['android','ios'].includes(s.resources?.platform);
+ const browsing=!!view.id&&view.id!==s.room_id;
+ if(mobile){layout.classList.add('home-mobile-layout');grid.classList.add('home-device-lane');}
+ layout.dataset.scrollKey='home-layout:'+view.id;grid.dataset.scrollKey='home-devices:'+view.id;
+ const arrangement=s.dashboard_layout?.rooms?.[view.id]||{};
  const {ordered,hidden}=homeDashboardArrangement(shown,arrangement);
- const arrange=shown.length&&view.id?homeDashboardLayoutButton(view,ordered,hidden):null;
+ const arrange=shown.length&&view.id&&!browsing?homeDashboardLayoutButton(view,ordered,hidden):null;
  watchHomeRoomReturn(s,view);
  const visible=ordered.filter(device=>!hidden.has(homeDashboardDeviceId(device)));
  if(arrange)homeDashboardDrag(grid,view,ordered,hidden,visible,arrange);
@@ -45,10 +50,87 @@ async function terminalHome(main,s,knownDevices){
  }
  if(!shown.length){const empty=el('section',undefined,'control-empty');empty.append(el('h3',room?'这个房间还没有设备':'先设置这台终端所在的房间'),el('p',room?'在设备和房间设置中，将家电关联到'+room+'。':'设置位置后，这里会展示同一房间的家电。'),btn(room?'管理设备':'设置房间',()=>room?terminalGo('设备'):terminalRoomPicker()));grid.append(empty)}
  primary.append(grid);layout.append(primary);main.append(layout);
- if(arrange){grid.classList.add('has-dashboard-arrange');main.append(arrange);}
- if(view.id&&view.id!==s.room_id){const footer=el('div',undefined,'home-room-footer'),move=btn('切换当前设备到该房间',async()=>{const context=homeRoomIdleContext;if(context)context.busy=true;try{await api('rooms.assign',{target:s.id,room_id:view.id,source:'home_move'});homeRoomViews.set(s.id,view.id);try{localStorage.setItem('xiaoyun.home-room.'+s.id,view.id)}catch{}state=await api('state',{view:'总览'});if(current==='总览')await render({snapshot:state})}finally{if(context)context.busy=false}},'home-room-move');move.title='将'+(s.name||s.resources?.name||'当前终端')+'的实际位置设为'+room;footer.append(move);main.append(footer)}
+ const bottom=el('div',undefined,'home-dashboard-bottom'+(mobile?' home-mobile-bottom':''));
+ if(mobile&&visible.length)bottom.append(homeDashboardThumbnails(grid,visible,view.id));
+ const action=browsing?homeDashboardMoveButton(s,view):arrange;
+ if(action){grid.classList.add('has-dashboard-arrange');bottom.append(action);}
+ if(bottom.children.length)main.append(bottom);
+}
+function homeDashboardMoveButton(s,view){
+ const move=btn('切换当前设备到该房间',async()=>{
+  const context=homeRoomIdleContext;if(context)context.busy=true;
+  try{
+   await api('rooms.assign',{target:s.id,room_id:view.id,source:'home_move'});
+   homeRoomViews.set(s.id,view.id);
+   try{localStorage.setItem('xiaoyun.home-room.'+s.id,view.id)}catch{}
+   state=await api('state',{view:'总览'});if(current==='总览')await render({snapshot:state});
+  }finally{if(context)context.busy=false}
+ },'dashboard-arrange home-room-move');
+ move.title='将'+(s.name||s.resources?.name||'当前终端')+'的实际位置设为'+view.name;
+ return move;
+}
+function homeDashboardThumbnails(grid,devices,roomId){
+ const strip=el('div',undefined,'home-device-thumbnails');
+ strip.setAttribute('role','navigation');strip.setAttribute('aria-label','设备预览导航');
+ strip.dataset.scrollKey='home-thumbnails:'+roomId;
+ const tiles=[...grid.querySelectorAll('.home-device')];
+ const buttons=devices.map((device,index)=>{
+  const name=device.name||homeDashboardDeviceId(device);
+  const jump=btn('',()=>{
+   const offset=tiles[index].getBoundingClientRect().left-grid.getBoundingClientRect().left+grid.scrollLeft;
+   grid.scrollTo({left:offset,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+  },'home-device-thumbnail');
+  jump.type='button';jump.title=name;jump.setAttribute('aria-label','定位到 '+name);
+  const tileArt=tiles[index].querySelector('.device-art');
+  jump.innerHTML=tileArt?.innerHTML||terminalIcon('terminal');
+  strip.append(jump);return jump;
+ });
+ let frame=0,firstVisible=-1,lastVisible=-1;
+ function update(){
+  frame=0;
+  if(!strip.isConnected||!strip.clientWidth||!tiles.length)return;
+  const view=grid.getBoundingClientRect(),start=tiles[0].getBoundingClientRect();
+  const stride=(tiles[1]?.getBoundingClientRect().left??start.right)-start.left;
+  if(stride<=0)return;
+  const threshold=Math.min(24,start.width/2);
+  const first=Math.max(0,Math.ceil((view.left+threshold-start.right)/stride));
+  const last=Math.min(tiles.length-1,Math.floor((view.right-threshold-start.left)/stride));
+  if(first===firstVisible&&last===lastVisible)return;
+  firstVisible=first;lastVisible=last;
+  buttons.forEach((button,i)=>{
+   button.dataset.inView=String(first>=0&&i>=first&&i<=last);
+   if(i===first)button.setAttribute('aria-current','true');else button.removeAttribute('aria-current');
+  });
+  if(first>=0){
+   const bounds=strip.getBoundingClientRect(),thumb=buttons[first].getBoundingClientRect();
+   if(thumb.left<bounds.left)strip.scrollLeft+=thumb.left-bounds.left;
+   else if(thumb.right>bounds.right)strip.scrollLeft+=thumb.right-bounds.right;
+  }
+ }
+ const queue=()=>{if(!frame)frame=requestAnimationFrame(update)};
+ grid.addEventListener('scroll',queue,{passive:true});
+ const resize=new ResizeObserver(()=>{if(grid.isConnected)queue();else resize.disconnect()});
+ resize.observe(grid);
+ queue();return strip;
 }
 function homeDashboardDeviceId(device){return device.did||device.id}
+function homeDashboardTerminalState(t){
+ const r=t.resources||{},capture=r.capture||{};
+ return [t.id,t.name,t.room,t.room_id,t.self,t.online,t.external,r.api_version,r.camera,r.preview,r.audio_input,r.enabled,
+  r.recording,r.microphone_active,r.capture_desired,capture.running,capture.camera,capture.background];
+}
+function homeDashboardSnapshotSignature(s){
+ return JSON.stringify([s.id,s.name,s.running,s.room,s.room_id,s.microphone,!!s.syncing,s.dashboard_layout,
+  (s.terminals||[]).map(homeDashboardTerminalState),
+  ...['terminal_capture','device_cards','appearance','voice','household'].map(key=>s.data?.['config/'+key])]);
+}
+function homeDashboardDevicesSignature(result){
+ return JSON.stringify((result.devices||[]).map(d=>[d.id,d.did,d.name,d.model,d.room,d.room_id,d.source,d.state,d.connectivity,
+  d.power_state,d.state_status,d.spec_type,d.device_type,d.device_class,
+  d.terminal?homeDashboardTerminalState(d.terminal):d.source==='ha'?DevicePresentation.haControls(d):[
+   (d.common_fields||[]).map(f=>[f.siid,f.piid,f.key,f.label,f.format,f.code,f.value,f.unit,f.range,f.access,f.value_list]),d.spec_actions
+  ]]));
+}
 function homeDashboardArrangement(devices,settings){
  const ranks=new Map((settings.order||[]).map((id,index)=>[id,index]));
  const terminal=d=>householdDeviceGroup(d)===2;
@@ -56,9 +138,8 @@ function homeDashboardArrangement(devices,settings){
   hidden:new Set(settings.hidden||[])};
 }
 async function saveHomeDashboardLayout(view,order,hidden){
- const value={order:order.map(homeDashboardDeviceId),hidden:[...hidden]};
- const result=await api('configure',{key:'dashboard_layout',patch:true,value:{rooms:{[view.id]:value}}});
- state.data['config/dashboard_layout']=result.value||{rooms:{...cfg('dashboard_layout').rooms,[view.id]:value}};
+ const result=await api('dashboard.layout.save',{room_id:view.id,order:order.map(homeDashboardDeviceId),hidden:[...hidden]});
+ state.dashboard_layout=result.value;
 }
 let homeDashboardDragBusy=false;
 function homeDashboardDrag(grid,view,ordered,hidden,visible,arrange){
@@ -98,10 +179,15 @@ function homeDashboardDrag(grid,view,ordered,hidden,visible,arrange){
  function scrollDuringDrag(){
   const point=drag?.point;
   if(!point||!grid.isConnected)return;
-  const bounds=grid.getBoundingClientRect(),edge=Math.min(42,bounds.height/4);
+  const horizontal=grid.classList.contains('home-device-lane')&&matchMedia('(orientation:landscape)').matches;
+  const bounds=grid.getBoundingClientRect(),edge=Math.min(42,(horizontal?bounds.width:bounds.height)/4);
   if(point.clientX>=bounds.left&&point.clientX<=bounds.right&&point.clientY>=bounds.top&&point.clientY<=bounds.bottom&&!trash.classList.contains('is-target')){
-   const direction=point.clientY<bounds.top+edge?-1:point.clientY>bounds.bottom-edge?1:0;
-   if(direction){grid.scrollTop+=direction*9;updateDrop(point)}
+   const position=horizontal?point.clientX:point.clientY,start=horizontal?bounds.left:bounds.top,end=horizontal?bounds.right:bounds.bottom;
+   const direction=position<start+edge?-1:position>end-edge?1:0;
+   if(direction){
+    if(horizontal)grid.scrollLeft+=direction*9;else grid.scrollTop+=direction*9;
+    updateDrop(point);
+   }
   }
   scrollFrame=requestAnimationFrame(scrollDuringDrag);
  }

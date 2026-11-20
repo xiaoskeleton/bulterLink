@@ -83,7 +83,7 @@ else if(current==='组网'){renderMeshPanel(main,s)}
 else if(current==='监控'){monitorWorkspace(main,s)}
 else if(current==='模型'){await modelResourcesPage(main,s)}
 else if(current==='设置')settingsPage(main,s);
-}catch(e){if(token===generation)main.append(card('暂未就绪',e.message))}finally{if(token===generation&&!(options.preserve&&homeDashboardDragBusy)&&!main.dataset.keepExisting){const preserved=options.preserve?capturePageScroll(root):[];const enteringErrors=current==='错误日志'&&root.dataset.page!==current;if(options.preserve&&root.dataset.page===current)window.preserveDesktopVideo?.(root,main);root.dataset.page=current;root.replaceChildren(...main.childNodes);mountErrorUnread(enteringErrors);paintJoinBadges(state);if(options.preserve)restorePageScroll(root,preserved);lastSnapshotSignature=viewSignature(state)}}}
+}catch(e){if(token===generation)main.append(card('暂未就绪',e.message))}finally{if(token===generation&&!(options.preserve&&(homeDashboardDragBusy||current==='总览'&&pageRefreshHeld()))&&!main.dataset.keepExisting){const preserved=options.preserve?capturePageScroll(root):[];const enteringErrors=current==='错误日志'&&root.dataset.page!==current;if(options.preserve&&root.dataset.page===current)window.preserveDesktopVideo?.(root,main);root.dataset.page=current;root.replaceChildren(...main.childNodes);mountErrorUnread(enteringErrors);paintJoinBadges(state);if(options.preserve)restorePageScroll(root,preserved);if(main.dataset.devicesSignature!==undefined)lastDevicesSignature=main.dataset.devicesSignature;lastSnapshotSignature=viewSignature(state)}}}
 
 async function ttsPanel(d){try{if(cfg('pipeline').stages?.tts?.some(r=>r.kind==='cloud')){const c=cfg('tts'),voice=el('select');for(const[v,label]of[['longanlingxin_v3.1','灵心 · 自然温柔'],['longanfengyue_v3.1','风月 · 轻柔舒缓']]){const o=el('option',label);o.value=v;voice.append(o)}voice.value=c.qwenVoice||'longanlingxin_v3.1';const speed=field(d,'播报速度',c.speed||1.6,'range');speed.min='.5';speed.max='2';speed.step='.05';const value=el('span',speed.value+'倍','muted');speed.oninput=()=>value.textContent=speed.value+'倍';d.append(el('label','千问音色'),voice,value,el('p','“好的”“稍等，我来查查”“稍等，我思考一下”首次合成后固定复用。更换模型或音色后重新生成。','muted'),btn('保存音色与语速',async()=>{await api('configure',{key:'tts',patch:true,value:{qwenVoice:voice.value,speed:+speed.value}});notify('音色与语速已保存')},'primary'),btn('试听当前声音',()=>api('speak',{text:'好的。'})));return}
  const r=await api('models.list'),packs=r.packs.filter(p=>p.kind.startsWith('tts-'));
@@ -100,9 +100,43 @@ async function ttsPanel(d){try{if(cfg('pipeline').stages?.tts?.some(r=>r.kind===
 function standby(){const mode=cfg('standby').mode||'black';if(mode==='none')return;const d=$('#standby');d.className=mode==='scenery'?'scenery':'';d.replaceChildren();if(mode==='eyes'){const eyes=el('div',undefined,'eyes');eyes.append(el('div',undefined,'eye'),el('div',undefined,'eye'));d.append(eyes)}d.hidden=false;d.onclick=()=>{d.hidden=true;lastTouch=Date.now()}}
 
 let refreshBusy=false,refreshTimer,lastSnapshotSignature='',lastDevicesSignature='';
-function viewSignature(s){if(s?.network_environment)return "network:"+s.network_environment.revision;if(!s)return '';if(['操作记录','物品','事件'].includes(current))return JSON.stringify({page:current,running:s.running});if(window.desktopViewSignature)return window.desktopViewSignature(s,current);return JSON.stringify({page:current,running:s.running,room:s.room,resources:s.resources,terminals:s.terminals?.map(t=>({id:t.id,online:t.online,trusted:t.trusted,resources:t.resources})),cluster:s.cluster,count:['总览','事件','人员','房间','操作记录','设备','对话','Wiki','提醒'].includes(current)?s.operationCount:undefined,peers:(s.peers||[]).map(p=>({id:p.id,name:p.name,trusted:p.trusted,resources:p.resources})).sort((a,b)=>(a.id||a.name||'').localeCompare(b.id||b.name||''))})}
+function viewSignature(s){if(s?.network_environment)return "network:"+s.network_environment.revision;if(!s)return '';if(current==='总览')return homeDashboardSnapshotSignature(s);if(['操作记录','物品','事件'].includes(current))return JSON.stringify({page:current,running:s.running});if(window.desktopViewSignature)return window.desktopViewSignature(s,current);return JSON.stringify({page:current,running:s.running,room:s.room,resources:s.resources,terminals:s.terminals?.map(t=>({id:t.id,online:t.online,trusted:t.trusted,resources:t.resources})),cluster:s.cluster,count:['总览','事件','人员','房间','操作记录','设备','对话','Wiki','提醒'].includes(current)?s.operationCount:undefined,peers:(s.peers||[]).map(p=>({id:p.id,name:p.name,trusted:p.trusted,resources:p.resources})).sort((a,b)=>(a.id||a.name||'').localeCompare(b.id||b.name||''))})}
 function scheduleRefresh(){clearTimeout(refreshTimer);refreshTimer=setTimeout(refresh,250)}
-async function refresh(){if(homeDashboardDragBusy||Date.now()<(window.pageScrollingUntil||0))return;if(!document.hidden&&(current==='信息流'||document.querySelector('.model-limit-editor'))){await refreshModelQuota();if(document.querySelector('.model-limit-editor'))return}if(refreshBusy||document.hidden||!['总览','设备','事件','房间','操作记录','组网','设置','人员','信息流','模型','模型消耗','对话','提醒'].includes(current)||document.activeElement.matches('input,textarea,select')||document.querySelector('.drawer,.modal-layer')||(current==='对话'&&document.querySelector('main details[open]')))return;refreshBusy=true;try{if(current==='模型消耗'){await window.refreshUsageCharts?.();return}const page=current,s=await api('state',{view:page});if(current!==page)return;paintJoinBadges(s);if(page==='组网')paintJoinRequests(s);if(current==='对话'&&document.querySelector('main details[open]')){state=s;return}if(current==='操作记录')window.refreshOperationTable?.();let devices,deviceChanged=false;if(['设备','总览'].includes(current)&&s.running!==false){devices=await api('devices');const sig=JSON.stringify(devices);deviceChanged=sig!==lastDevicesSignature;lastDevicesSignature=sig}if(viewSignature(s)!==lastSnapshotSignature||deviceChanged)await render({snapshot:s,devices,preserve:true});else state=s}catch(e){notify(e.message,false,'global','error')}finally{refreshBusy=false}}
+async function refresh(){
+ if(pageRefreshHeld())return;
+ if(!document.hidden&&(current==='信息流'||document.querySelector('.model-limit-editor'))){
+  await refreshModelQuota();if(document.querySelector('.model-limit-editor'))return;
+ }
+ if(refreshBusy||document.hidden||!['总览','设备','事件','房间','操作记录','组网','设置','人员','信息流','模型','模型消耗','对话','提醒'].includes(current)||
+  document.activeElement.matches('input,textarea,select')||document.querySelector('.drawer,.modal-layer')||
+  (current==='对话'&&document.querySelector('main details[open]')))return;
+ refreshBusy=true;
+ try{
+  if(current==='模型消耗'){await window.refreshUsageCharts?.();return}
+  const page=current,s=await api('state',{view:page});
+  if(current!==page||page==='总览'&&pageRefreshHeld())return;
+  paintJoinBadges(s);if(page==='组网')paintJoinRequests(s);
+  if(current==='对话'&&document.querySelector('main details[open]')){state=s;return}
+  if(current==='操作记录')window.refreshOperationTable?.();
+  let devices,deviceChanged=false;
+  if(['设备','总览'].includes(page)&&s.running!==false){
+   devices=await api('devices');
+   if(current!==page||page==='总览'&&pageRefreshHeld())return;
+   const signature=page==='总览'?homeDashboardDevicesSignature(devices):JSON.stringify(devices);
+   deviceChanged=signature!==lastDevicesSignature;
+   if(page!=='总览')lastDevicesSignature=signature;
+  }
+  if(viewSignature(s)!==lastSnapshotSignature||deviceChanged)await render({snapshot:s,devices,preserve:true});
+  else{
+   state=s;
+   const clock=page==='总览'&&$('main .terminal-clock');
+   if(clock){
+    const time=new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
+    if(clock.textContent!==time)clock.textContent=time;
+   }
+  }
+ }catch(e){notify(e.message,false,'global','error')}finally{refreshBusy=false}
+}
 document.addEventListener('pointerdown',()=>lastTouch=Date.now());let subtitleTimer,listeningDeadline=0,dialogueThinking=false,subtitleUntil=0,assistantTurnSpoken=false,subtitlePlaybackJob=null;
 function subtitle(kind,text,ttl=6500){clearTimeout(subtitleTimer);const node=$('#subtitle');if(kind==='thinking'&&(subtitlePlaybackJob!==null||assistantTurnSpoken))return;node.dataset.kind=kind;
  if(Array.isArray(text))node.replaceChildren(...text.map(line=>el('div',line,'subtitle-line')));

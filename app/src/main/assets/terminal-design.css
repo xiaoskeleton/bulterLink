@@ -85,7 +85,6 @@ nav strong{font-weight:400}nav button{font-weight:400}nav button.active:before{d
 @media(max-height:560px){.terminal-statusbar .terminal-location{min-height:34px;padding:6px 9px;font-size:15px;max-inline-size:200px}.terminal-statusbar{gap:8px}.terminal-location>svg{width:17px;height:17px;flex-basis:17px}}
 @media(max-width:600px){.terminal-statusbar .terminal-location{max-inline-size:calc(100vw - 110px);font-size:15px}.terminal-statusbar .terminal-top-metrics{flex-basis:100%;justify-content:flex-start;gap:12px}.terminal-clock{display:none}}
 
-.home-room-footer{flex:none;display:flex;justify-content:center;padding:4px 0 2px}.home-room-move{min-height:28px;padding:4px 12px;border:1px solid color-mix(in srgb,var(--border) 60%,transparent);background:transparent;color:var(--muted);font-size:11px;border-radius:8px}.home-room-move:hover{color:var(--accent)}
 main[data-page="设备"]{overflow:hidden}main[data-page="设备"]>.devices-workspace{height:100%;min-height:0;display:flex;flex-direction:column;gap:12px}.devices-toolbar{display:flex;align-items:flex-start;gap:12px;flex:none;min-width:0;padding:0 0 10px;border-bottom:1px solid var(--border)}.devices-toolbar>.room-quick-nav{position:static;top:auto;flex:1;min-width:0;display:flex;flex-wrap:wrap;overflow:visible;align-content:flex-start;padding:4px;margin:0;border:1px solid color-mix(in srgb,var(--border) 65%,transparent);border-radius:12px;background:color-mix(in srgb,var(--surface) 60%,transparent);gap:4px;scrollbar-width:none}.devices-toolbar .room-jump{position:relative;display:inline-flex;align-items:center;gap:8px;flex:none;white-space:nowrap;min-height:38px;padding:8px 13px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--muted);font-size:13px;font-weight:400}.room-jump i{display:grid;place-items:center;color:var(--muted)}.room-jump svg{width:17px;height:17px}.devices-toolbar .room-jump[aria-current=true]{color:var(--ink);background:var(--surface2);border-color:color-mix(in srgb,var(--accent) 30%,transparent)}.room-jump[aria-current=true] i{color:var(--accent)}.device-account-button{display:flex;align-items:center;gap:7px;flex:none;min-height:40px;padding:8px 12px;font-size:12px}.device-account-button svg{width:18px;height:18px;color:var(--accent)}main[data-page="设备"] .device-room-list{position:relative;flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding:4px 3px 20px;scroll-padding-top:4px}.device-room-list .device-room-section{scroll-margin-top:4px}
 @media(max-width:600px){.device-account-button{width:36px;padding:8px;min-height:36px;justify-content:center}.device-account-button span{display:none}.devices-toolbar{gap:7px}.devices-toolbar .room-jump{font-size:12px;min-height:34px;padding:7px 10px;gap:6px}}
 @media(max-height:560px){main[data-page="设备"]>.devices-workspace{gap:8px}.devices-toolbar{padding-bottom:7px}.devices-toolbar .room-jump{min-height:32px;padding:5px 10px;font-size:12px}}
@@ -195,3 +194,21 @@ main[data-page="设备"]{display:flex;flex-direction:column}main[data-page="设�
 .local-model-group>.model-resource-grid{padding:4px 11px 11px}
 .local-model-priority-form label{display:grid;gap:7px}
 .local-model-priority-form select{width:100%}
+.home-dashboard-bottom{display:contents}
+.home-device-thumbnails{display:none}
+@media (orientation:landscape){
+ main[data-page="总览"] .home-mobile-layout{display:flex;overflow:hidden;min-width:0}
+ main[data-page="总览"] .home-mobile-layout .control-primary{display:flex;flex:1;min-width:0;min-height:0;height:100%}
+ main[data-page="总览"] .control-devices.home-device-lane{display:grid;grid-auto-flow:column;grid-template-columns:none;grid-template-rows:minmax(0,1fr);grid-auto-columns:clamp(154px,27vw,230px);grid-auto-rows:auto;align-content:stretch;gap:10px;width:100%;overflow-x:auto;overflow-y:hidden;overscroll-behavior-inline:contain;scrollbar-width:none;padding:0;position:relative}
+ main[data-page="总览"] .home-device-lane::-webkit-scrollbar,.home-device-thumbnails::-webkit-scrollbar{display:none}
+ main[data-page="总览"] .home-device-lane>.home-device{min-height:0;min-width:0;height:100%;box-sizing:border-box}
+ .home-device-lane>:is(.control-empty,.dashboard-layout-empty){width:min(70vw,420px)}
+ .home-dashboard-bottom.home-mobile-bottom{display:flex;align-items:center;gap:8px;flex:none;min-width:0;padding-bottom:env(safe-area-inset-bottom)}
+ .home-mobile-bottom .dashboard-arrange{position:static;flex:none;margin:0 0 0 auto;min-height:34px;padding:4px 10px;box-shadow:none}
+ .home-mobile-bottom .home-device-thumbnails{display:flex;align-items:center;justify-content:flex-start;gap:5px;flex:1;min-width:0;overflow-x:auto;overflow-y:hidden;overscroll-behavior-inline:contain;scrollbar-width:none;padding:2px 0}
+ .home-mobile-bottom .home-device-thumbnail{display:grid;place-items:center;flex:0 0 34px;width:34px;height:34px;min-height:34px;margin:0;padding:4px;box-sizing:border-box;border:1px solid var(--border);border-radius:6px;background:var(--surface);box-shadow:none;opacity:.62}
+ .home-mobile-bottom .home-device-thumbnail[data-in-view=true]{border-color:color-mix(in srgb,var(--accent) 55%,var(--border));background:var(--surface2);opacity:1}
+ .home-mobile-bottom .home-device-thumbnail[aria-current=true]{border-color:var(--accent)}
+ .home-device-thumbnail :is(.product-render,.product-vector,svg){width:100%;height:100%;margin:0;filter:none}
+ .home-device-thumbnail .product-device:after{inset:6px}
+}
