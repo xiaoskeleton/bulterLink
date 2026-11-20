@@ -1,16 +1,17 @@
 (function(){
- var defaults={enabled:false,entry:'time',start:'22:00',end:'07:00',darkThreshold:25,darkSeconds:60,screenOff:true,idleSeconds:30,lighting:false,lightMode:'sound',brightness:35,holdSeconds:45,soundThreshold:-30,motionThreshold:.04,captureRules:[]};
+ var defaults={enabled:false,entry:'time',start:'22:00',end:'07:00',darkThreshold:25,darkSeconds:60,screenOff:true,idleSeconds:30,lighting:false,lightMode:'sound',brightness:35,holdSeconds:10,soundThreshold:-30,motionThreshold:.04,captureRules:[]};
  function number(v,min,max){return typeof v==='number'&&isFinite(v)&&v>=min&&v<=max;}
  function oneOf(values,value){return values.indexOf(value)>=0;}
  function validate(c){
   if(!c||typeof c!=='object'||Array.isArray(c))throw Error('夜间设置无效');
   var v={},k;Object.keys(defaults).forEach(function(key){v[key]=defaults[key];});Object.keys(c).forEach(function(key){v[key]=c[key];});
   if(!oneOf(['time','light'],v.entry)||!oneOf(['constant','sound','passage'],v.lightMode))throw Error('夜间模式选项无效');
+  if(v.constantLighting===undefined)v.constantLighting=v.lightMode==='constant';
   ['start','end'].forEach(function(key){if(!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(v[key]))throw Error('请填写有效时间');});
   if(v.start===v.end)throw Error('夜间开始和结束时间不能相同');
   var limits=[['darkThreshold',1,90],['darkSeconds',10,1800],['idleSeconds',5,1800],['brightness',1,100],['holdSeconds',5,1800],['soundThreshold',-80,0],['motionThreshold',.001,1]];
   limits.forEach(function(row){if(!number(v[row[0]],row[1],row[2]))throw Error('夜间模式数值超出范围：'+row[0]);});
-  ['enabled','screenOff','lighting'].forEach(function(key){if(typeof v[key]!=='boolean')throw Error('夜间模式开关无效');});
+  ['enabled','screenOff','lighting','constantLighting'].forEach(function(key){if(typeof v[key]!=='boolean')throw Error('夜间模式开关无效');});
   if(!Array.isArray(v.captureRules)||v.captureRules.length>24)throw Error('最多配置24条音视频时段');
   v.captureRules.forEach(function(r){
    if(!r||typeof r.enabled!=='boolean'||!oneOf(['time','night'],r.when)||!oneOf(['audio','video','all'],r.target)||!oneOf(['on','off'],r.action))throw Error('音视频时段无效');
@@ -46,12 +47,18 @@
   }else{this.darkSince=0;this.brightSince=0;}
   var night=c.enabled&&(c.entry==='time'?timeWindow(c.start,c.end,minute):this.byLight);
   if(night!==this.lastNight){this.until=0;this.lastNight=night;}
-  var sound=(signals.audio||[]).some(function(v){return now-v.at<2500&&v.at<=now+2000&&!v.playback&&v.dbfs>=c.soundThreshold;});
-  var movement=usable.some(function(v){return v.motion>=c.motionThreshold;});
-  var approach=(signals.approaches||[]).some(function(v){return now-v.at<15000&&v.at<=now+2000&&v.confidence>=.9;});
-  if(night&&c.lighting&&((c.lightMode==='sound'&&sound)||(c.lightMode==='passage'&&(movement||approach))))this.until=now+c.holdSeconds*1000;
-  var light=night&&c.lighting&&(c.lightMode==='constant'||this.until>now),idle=idleMs>=c.idleSeconds*1000;
-  return{night:night,screen:night&&idle?(light?'white':c.screenOff?'black':'normal'):'normal',brightness:c.brightness/100,
+  var triggers=[];
+  if(night&&c.lighting&&c.lightMode==='sound')triggers=(signals.audio||[]).filter(function(v){
+   return now-v.at<2500&&v.at<=now+2000&&!v.playback&&v.dbfs>=c.soundThreshold;
+  });
+  if(night&&c.lighting&&c.lightMode==='passage'){
+   var movement=usable.filter(function(v){return v.motion>=c.motionThreshold;});
+   var approach=(signals.approaches||[]).filter(function(v){return now-v.at<15000&&v.at<=now+2000&&v.confidence>=.9;});
+   triggers=movement.concat(approach);
+  }
+  for(var i=0;i<triggers.length;i++)this.until=Math.max(this.until,Math.min(now,triggers[i].at)+c.holdSeconds*1000);
+  var boosted=this.until>now,light=night&&c.lighting&&(c.constantLighting||boosted),idle=idleMs>=c.idleSeconds*1000;
+  return{night:night,screen:night&&idle?(light?'white':c.screenOff?'black':'normal'):'normal',brightness:boosted?1:c.brightness/100,
    monitoring:cameras.length,usable:usable.length,dark_for_ms:this.darkSince?now-this.darkSince:0};
  };
  function capture(raw,night,manual,minute){

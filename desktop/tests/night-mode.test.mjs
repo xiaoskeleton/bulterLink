@@ -32,6 +32,19 @@ test('screen lighting holds and expires, ignores playback sound and accepts conf
  assert.equal(c.step(passage,{approaches:[{at:107000,confidence:.89}]},107000,6000,0).screen,'black');
  assert.equal(c.step(passage,{approaches:[{at:108000,confidence:.95}]},108000,6000,0).screen,'white');
 });
+test('a fresh trigger boosts constant lighting to full brightness for ten seconds',()=>{
+ const c=new night.Controller(),cfg={...config,lighting:true,constantLighting:true,lightMode:'passage',brightness:25};
+ const approach=at=>({approaches:[{at,confidence:.95}]});
+ assert.equal(c.step(cfg,{},100000,6000,0).brightness,.25);
+ assert.equal(c.step(cfg,approach(101000),101000,6000,0).brightness,1);
+ assert.equal(c.step(cfg,approach(109000),109000,6000,0).brightness,1);
+ assert.equal(c.step(cfg,approach(109000),118999,6000,0).brightness,1);
+ const expired=c.step(cfg,approach(109000),119000,6000,0);
+ assert.equal(expired.screen,'white');
+ assert.equal(expired.brightness,.25);
+ const constantOnly={...config,lighting:true,lightMode:'constant',brightness:20};
+ assert.equal(c.step(constantOnly,approach(120000),120000,6000,0).brightness,.2);
+});
 test('capture time rules work without night enabled, off wins overlaps and manual state returns',()=>{
  const rules=[{enabled:true,when:'time',target:'all',action:'on',start:'22:00',end:'07:00'},
  {enabled:true,when:'time',target:'audio',action:'off',start:'23:00',end:'06:00'},

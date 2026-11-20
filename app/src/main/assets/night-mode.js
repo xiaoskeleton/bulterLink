@@ -48,7 +48,12 @@ async function nightTick(){
  finally{nightBusy=false}
 }
 const normalStandby=standby;
-standby=function(){const c=nightSignalsSnapshot?.config;if(nightModeState.night&&(c?.screenOff||c?.lighting))return;normalStandby()};
+standby=function(){
+ const c=nightSignalsSnapshot?.config;
+ const lighting=c?.lighting&&(c.constantLighting!==false||c.lightMode!=='constant');
+ if(nightModeState.night&&(c?.screenOff||lighting))return;
+ normalStandby();
+};
 setInterval(nightTick,500);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)nightRestore();else nightLastPoll=0});
 window.addEventListener('pagehide',nightRestore);
@@ -109,19 +114,21 @@ function nightAdvancedSettings(target={id:state.id,name:state.name,resources:sta
  const light=section('屏幕照明');
  toggle(light,'启用自动照明','lighting');
  const details=el('div');light.append(details);
- choice(details,'触发方式','lightMode',[['constant','持续照明'],['sound','声音触发'],['passage','经过触发']]);
- input(details,'白屏亮度（%）','brightness',1,100);
- const hold=input(details,'每次照明保持（秒）','holdSeconds',5,1800);
+ toggle(details,'夜间常亮','constantLighting');
+ const brightness=input(details,'常亮亮度（%）','brightness',1,100);
+ choice(details,'触发照明','lightMode',[['constant','关闭'],['sound','声音触发'],['passage','经过触发']]);
+ const hold=input(details,'触发照明时长（秒）','holdSeconds',5,1800);
  const sound=input(details,'声音阈值（dBFS）','soundThreshold',-80,0);
  const motion=input(details,'画面变化阈值（比例）','motionThreshold',.001,1);
  const explanation=el('p','','form-help');details.append(explanation);
  function visibility(){
   time.hidden=draft.entry!=='time';dark.hidden=draft.entry!=='light';
-  details.hidden=!draft.lighting;hold.hidden=draft.lightMode==='constant';
+  details.hidden=!draft.lighting;brightness.hidden=!draft.constantLighting;hold.hidden=draft.lightMode==='constant';
   sound.hidden=draft.lightMode!=='sound';motion.hidden=draft.lightMode!=='passage';
-  explanation.textContent=draft.lightMode==='constant'?'夜间待机改为白屏常亮。':
-   draft.lightMode==='sound'?'dBFS 是相对声强，越接近 0 越响。复用本房间已开启的收音，忽略管家播放期间的声音。':
-   '本房间监控画面变化或其他机位明确识别到有人正向本房间移动时亮屏。';
+  explanation.hidden=draft.lightMode==='constant';
+  explanation.textContent='触发后升到满亮度，再次触发会延长。'+(draft.lightMode==='sound'?
+   'dBFS 越接近 0 越响，忽略管家播放期间的声音。':
+   '本房间画面变化或其他机位确认有人正向本房间移动时触发。');
  }
  visibility();
  async function roomCameras(){
