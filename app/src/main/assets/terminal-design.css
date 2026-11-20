@@ -243,3 +243,18 @@ main[data-page="组网"] .terminal-room-list{position:relative;flex:1;min-height
 .room-picker-manage svg{width:15px;height:15px}
 .room-picker-body{min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;padding:0 2px 4px}
 @media(max-width:400px){.terminal-room-picker>.dialog-heading{gap:6px}.terminal-room-picker>.dialog-heading h2{font-size:15px}.room-picker-heading-actions{gap:4px}}
+/* Preserve touch targets while reducing the space around handheld headings. */
+.handheld-terminal .modal-layer>.center-dialog.drawer{padding-block:9px 12px}
+.handheld-terminal .center-dialog .dialog-heading{top:-9px;min-height:0;padding-block:0 5px;margin-bottom:7px;gap:7px}
+.handheld-terminal .center-dialog .dialog-heading h2{min-width:0;font-size:15px;line-height:1.3;letter-spacing:0}
+.handheld-terminal .center-dialog .dialog-heading .drawer-close{flex:none;width:34px;height:34px;min-height:34px}
+.handheld-terminal .terminal-detail-dialog>.dialog-heading{top:auto;margin-bottom:3px}
+.handheld-terminal .center-dialog .room-picker-heading-actions button.room-picker-manage{min-height:34px}
+.handheld-terminal main>.section-tabs{gap:2px 5px;padding-block:1px 3px;margin-bottom:5px}
+.handheld-terminal main>.section-tabs button{min-height:34px;padding-block:5px}
+.handheld-terminal .terminal-room-toolbar{padding-bottom:4px}
+.handheld-terminal :is(.page-heading,.monitor-heading){gap:8px;margin-block:0 8px}
+.handheld-terminal :is(.page-heading,.monitor-heading) h2{font-size:16px;line-height:1.3}
+.handheld-terminal :is(.page-heading,.monitor-heading) p{margin-top:2px;font-size:11px}
+.handheld-terminal main[data-page="总览"] .terminal-statusbar{min-height:0;gap:4px 8px;padding-block:1px 4px;margin-bottom:3px}
+.handheld-terminal .terminal-statusbar .terminal-location{min-height:36px;font-size:14px;padding-block:4px}

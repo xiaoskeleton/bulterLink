@@ -59,6 +59,7 @@ async function terminalRoomPicker(){
 }
 function terminalKind(name){return /打印|printer/i.test(name)?'printer':/秤|scale/i.test(name)?'scale':/摄像|camera/i.test(name)?'camera':/投影/.test(name)?'projector':/电视|tv/i.test(name)?'tv':/净化|空气/.test(name)?'air':/台灯/.test(name)?'desk':/灯|照明/.test(name)?'lamp':/空调|暖/.test(name)?'climate':/窗帘/.test(name)?'curtain':/洗衣/.test(name)?'washer':'device'}
 function terminalArtByKind(kind){if(kind==='printer'||kind==='scale'){const shape=kind==='printer'?'<path d="M29 62V17h82v45" fill="#d9dfdf" stroke="#8e9a9e"/><path d="M16 49h108q5 0 5 6v52H11V55q0-6 5-6Z" fill="url(#product-metal)" stroke="#7e8e93"/><path d="M31 85h78v43H31z" fill="#ecf0ec" stroke="#bbc5c5"/><path d="M43 100h54m-54 8h54" stroke="#bec7c6"/><circle cx="113" cy="62" r="3" fill="#b9d98a"/>':'<rect x="19" y="20" width="102" height="106" rx="19" fill="url(#product-metal)" stroke="#a8b5b7"/><rect x="49" y="35" width="42" height="21" rx="3" fill="#485a61"/><path d="M31 72h20v32H31zM89 72h20v32H89z" fill="#adb9bb" opacity=".7"/>';return '<svg viewBox="0 0 140 140" class="product-vector" aria-hidden="true"><defs><linearGradient id="product-metal" x2="1" y2="1"><stop stop-color="#f1f4ee"/><stop offset=".5" stop-color="#d8dfde"/><stop offset="1" stop-color="#8d9d9e"/></linearGradient></defs>'+shape+'</svg>'}return '<span class="product-render product-'+kind+'" role="img" aria-label="设备类型示意"></span>'}
+function isHandheldTerminal(s){return !s.desktop&&['android','ios'].includes(s.resources?.platform)}
 async function terminalHome(main,s,knownDevices){
  main.classList.add('terminal-page');const [r,catalog]=await Promise.all([knownDevices||api('devices'),api('rooms.list')]),devices=r.devices||[];
  main.dataset.devicesSignature=homeDashboardDevicesSignature(r);
@@ -76,7 +77,7 @@ async function terminalHome(main,s,knownDevices){
  }
  const local=(s.terminals||[]).find(t=>t.id===s.id)||{id:s.id,self:true,online:s.running!==false,resources:s.resources||{}};const captureIcons=el('div',undefined,'home-capture-icons');for(const key of ['audio','video'])captureIcons.append(terminalCaptureIcon(s,local,key));metrics.append(captureIcons);if(cameras.length)metrics.append(homeRoomPreview(s,cameras));top.append(metrics,el('span',new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false}),'terminal-clock'));main.append(top);
  const layout=el('div',undefined,'control-layout'),primary=el('section',undefined,'control-primary'),grid=el('div',undefined,'control-devices');
- const mobile=!s.desktop&&['android','ios'].includes(s.resources?.platform);
+ const mobile=isHandheldTerminal(s);
  if(mobile){layout.classList.add('home-mobile-layout');grid.classList.add('home-device-lane');}
  layout.dataset.scrollKey='home-layout:'+view.id;grid.dataset.scrollKey='home-devices:'+view.id;
  const {ordered,hidden}=homeDashboardArrangement(shown,arrangement);
