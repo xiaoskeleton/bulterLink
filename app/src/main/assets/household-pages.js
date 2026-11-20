@@ -87,9 +87,11 @@ function terminalDeviceDetails(device){
   danger.append(remove);panel.append(danger);
  });
  if(!t.external||terminalCanTranscribe(t))addTab('transcript','文字转录',panel=>renderTerminalTranscriptHistory(panel,device.id));
+ if(hasVideo||nightSettingsAvailable({...t,id:device.id},state)){
+  addTab('advanced','高级设置',panel=>terminalAdvancedSettings(panel,state,{...t,id:device.id,name:device.name},hasVideo));
+ }
  if(hasVideo){
   addTab('baseline','场景基准',panel=>appendCameraBaseline(panel,state,device.id));
-  addTab('advanced','高级设置',panel=>monitorCameraAdvanced(panel,state,device.id));
   if(t.online)addTab('recordings','录像',panel=>renderTerminalRecordings(panel,device.id));
  }
  addEntityTabs(addTab,t.external?'device':'terminal',device.id,device.name);

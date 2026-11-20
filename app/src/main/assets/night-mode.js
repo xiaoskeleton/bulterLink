@@ -54,15 +54,32 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)nightRestor
 window.addEventListener('pagehide',nightRestore);
 const nightPreviousEvent=window.homeEvent;
 window.homeEvent=e=>{nightPreviousEvent(e);if(e.type==='system_stopped'||e.type==='network_environment')nightRestore();if(e.type==='changed'&&e.key==='config/night_mode')nightLastPoll=0;};
-function nightAdvancedSettings(){
- if(!state?.resources?.night_screen)return;
- const d=modal('高级设置');d.classList.add('night-advanced-dialog');
- const current=NightMode.validate(cfg('night_mode').nodes?.[state.id]||{});
+function nightSettingsAvailable(target,s){
+ const r=target?.resources;
+ return !!target&&!target.external&&(r?.night_screen===true||['android','ios'].includes(r?.platform)||
+  (!r?.platform&&Object.hasOwn(s.data?.['config/night_mode']?.nodes||{},target.id)));
+}
+function nightRoomCameras(s,target,now=Date.now()){
+ const room=s.terminals?.find(t=>t.id===target.id)?.room_id||target.room_id;
+ if(!room)return [];
+ const cameras=new Map();
+ for(const t of s.terminals||[]){
+  if(!t.online)continue;
+  const r=t.resources||{};
+  for(const camera of r.night_inputs?.cameras||[]){
+   if(camera.room_id===room&&camera.monitoring!==false&&camera.at<=now+2000&&now-camera.at<6000)cameras.set(camera.id,camera);
+  }
+  if(!r.night_inputs&&t.room_id===room&&r.recording&&!cameras.has(t.id))cameras.set(t.id,{id:t.id});
+ }
+ return [...cameras.values()];
+}
+function nightAdvancedSettings(target={id:state.id,name:state.name,resources:state.resources},panel,cameraSettings){
+ if(!nightSettingsAvailable(target,state))return;
+ const own=target.id===state.id;
+ const d=panel||modal('高级设置');d.classList.add('night-advanced-dialog');
+ const current=NightMode.validate(cfg('night_mode').nodes?.[target.id]||{});
  const draft={...current};
- const heading=el('div',undefined,'night-heading');
- heading.append(el('small','仅应用于 '+(state.name||'当前终端')));
- d.append(heading);
- const tabs=el('div',undefined,'section-tabs night-tabs');d.append(tabs);
+ const tabs=el('div',undefined,'night-tabs');tabs.setAttribute('role','group');tabs.setAttribute('aria-label','高级设置分类');d.append(tabs);
  const form=el('div',undefined,'night-settings');d.append(form);
  const section=(title)=>{const box=el('section',undefined,'night-settings-section');box.append(el('h3',title));form.append(box);return box;};
  const toggle=(box,label,key)=>appendSwitch(box,label,draft[key],v=>{draft[key]=v;visibility()});
@@ -79,7 +96,7 @@ function nightAdvancedSettings(){
  };
  const enabled=section('进入夜间');
  toggle(enabled,'启用夜间模式','enabled');
- const entry=choice(enabled,'进入方式','entry',[['time','按时间'],['light','按房间光线']]);
+ choice(enabled,'进入方式','entry',[['time','按时间'],['light','按房间光线']]);
  const time=el('div',undefined,'night-form-grid');enabled.append(time);
  input(time,'开始时间','start',0,0,'time');input(time,'结束时间','end',0,0,'time');
  const dark=el('div',undefined,'night-form-grid');enabled.append(dark);
@@ -107,62 +124,89 @@ function nightAdvancedSettings(){
    '本房间监控画面变化或其他机位明确识别到有人正向本房间移动时亮屏。';
  }
  visibility();
- api('night.status').then(signals=>{
+ async function roomCameras(){
+  if(!own)return nightRoomCameras(state,target);
+  const signals=await api('night.status');
+  const now=Date.now();
+  return (signals.cameras||[]).filter(v=>v.monitoring!==false&&v.at<=now+2000&&now-v.at<6000);
+ }
+ roomCameras().then(cams=>{
   if(!d.isConnected)return;
-  const now=Date.now(),cams=(signals.cameras||[]).filter(v=>now-v.at<6000);
-  availability.textContent=cams.length?'房间监控已开启 · 当前画面亮度 '+Math.round(Math.max(...cams.map(c=>c.light)))+' / 100'+(cams.some(c=>c.uncertain||c.blocked)?' · 存在遮挡或光线不确定，暂停低光计时':''):
-   '按光线进入需要当前房间开启监控；画面过期、疑似遮挡时暂停判断。';
-  entry.querySelector('option[value=light]').disabled=!cams.length;
+  const levels=cams.map(c=>c.light).filter(Number.isFinite);
+  availability.textContent=cams.length?'房间监控已开启'+(levels.length?' · 当前画面亮度 '+Math.round(Math.max(...levels))+' / 100':'')+(cams.some(c=>c.uncertain||c.blocked)?' · 存在遮挡或光线不确定，暂停低光计时':''):
+   '可以先保存光线设置。房间监控开启并提供有效画面后，才按光线判断。';
  }).catch(()=>availability.textContent='暂时无法读取房间监控状态');
  const schedules=section('音视频自动启停');
- const panels=[enabled,screen,light];
- for(const [key,label]of [['night','夜间模式'],['capture','音视频启停']]){
-  const tab=btn(label,()=>{for(const p of panels)p.hidden=key!=='night';schedules.hidden=key!=='capture';tabs.querySelectorAll('button').forEach(b=>b.classList.toggle('selected',b===tab))});
-  tab.classList.toggle('selected',key==='night');tabs.append(tab);
+ const camera=cameraSettings&&el('div');
+ if(camera){camera.hidden=true;d.append(camera)}
+ const panels={night:[enabled,screen,light],capture:[schedules],camera:camera?[camera]:[]};
+ for(const [key,label]of [['night','夜间模式'],['capture','音视频启停'],...(camera?[['camera','摄像头灵敏度']]:[])]){
+  const tab=btn(label,()=>{
+   for(const [name,sections]of Object.entries(panels))for(const p of sections)p.hidden=key!==name;
+   form.hidden=key==='camera';actions.hidden=key==='camera';
+   if(key==='camera'&&!camera.hasChildNodes())cameraSettings(camera);
+   tabs.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b===tab)));
+  });
+  tab.setAttribute('aria-pressed',String(key==='night'));tabs.append(tab);
  }
  schedules.hidden=true;
  schedules.append(el('p','按本终端时间执行；重叠时关闭优先，结束后恢复手动设置。','form-help'));
- draft.captureRules=current.captureRules.map(r=>({...r}));
+ const slots=[];
+ for(const {target:channel,action,...timing}of current.captureRules){
+  const slot={...timing,audio:channel==='video'?null:action==='on',video:channel==='audio'?null:action==='on'};
+  const previous=slots.at(-1);
+  if(previous&&previous.enabled===slot.enabled&&previous.when===slot.when&&previous.start===slot.start&&previous.end===slot.end&&
+   (previous.audio===null&&slot.video===null||previous.video===null&&slot.audio===null)){
+   previous.audio??=slot.audio;previous.video??=slot.video;
+  }else slots.push(slot);
+ }
+ const captureRules=()=>slots.flatMap(({audio,video,...slot})=>{
+  if(audio!==null&&audio===video)return [{...slot,target:'all',action:audio?'on':'off'}];
+  return Object.entries({audio,video}).filter(([,value])=>value!==null)
+   .map(([target,value])=>({...slot,target,action:value?'on':'off'}));
+ });
  const rules=el('div',undefined,'night-capture-rules');schedules.append(rules);
  function drawRules(){
   rules.replaceChildren();
-  draft.captureRules.forEach((rule,index)=>{
+  slots.forEach((rule,index)=>{
    const row=el('section',undefined,'night-rule');
    const title=el('div',undefined,'night-rule-title');
-   title.append(el('strong','时段 '+(index+1)),btn('删除',()=>{draft.captureRules.splice(index,1);drawRules()},'quiet'));
+   title.append(el('strong','时段 '+(index+1)),btn('删除',()=>{slots.splice(index,1);drawRules()},'quiet'));
    row.append(title);appendSwitch(row,'启用此时段',rule.enabled,v=>rule.enabled=v);
-   const grid=el('div',undefined,'night-form-grid');row.append(grid);
-   function select(label,key,values){
-    const line=el('label',undefined,'night-field'),input=el('select');line.append(el('span',label),input);
-    for(const [value,text]of values){const o=el('option',text);o.value=value;input.append(o)}
-    input.value=rule[key];input.onchange=()=>{rule[key]=input.value;times.hidden=rule.when!=='time'};grid.append(line);
-   }
    const times=el('div',undefined,'night-form-grid');
-   select('生效条件','when',[['time','指定时间段'],['night','夜间模式期间']]);
-   select('采集范围','target',[['all','音频和视频'],['audio','仅音频'],['video','仅视频']]);
-   select('操作','action',[['on','开启'],['off','关闭']]);
+   const condition=el('label',undefined,'night-field'),select=el('select');
+   for(const [value,label]of [['time','指定时间段'],['night','夜间模式期间']]){
+    const option=el('option',label);option.value=value;select.append(option);
+   }
+   select.value=rule.when;select.onchange=()=>{rule.when=select.value;times.hidden=rule.when!=='time'};
+   condition.append(el('span','生效条件'),select);row.append(condition);
    times.hidden=rule.when!=='time';
    for(const [key,label]of [['start','开始'],['end','结束']]){
     const line=el('label',undefined,'night-field'),input=el('input');input.type='time';input.value=rule[key]||'22:00';
     input.oninput=()=>rule[key]=input.value;line.append(el('span',label),input);times.append(line);
    }
-   row.append(times);rules.append(row);
+   const channels=el('div',undefined,'night-channels');
+   for(const [key,label]of [['audio','音频'],['video','视频']]){
+    const channel=el('div',undefined,'night-channel');
+    const status=el('small',rule[key]===null?'保持原状':rule[key]?'开启':'关闭','muted');
+    appendSwitch(channel,label,rule[key]===true,value=>{rule[key]=value;status.textContent=value?'开启':'关闭'});
+    channel.querySelector('.typed-control span').append(status);channels.append(channel);
+   }
+   row.append(times,channels);rules.append(row);
   });
  }
  drawRules();
- schedules.append(btn('添加启停时段',()=>{if(draft.captureRules.length>=24)throw Error('最多24条时段');draft.captureRules.push({enabled:true,when:'time',target:'all',action:'off',start:'22:00',end:'07:00'});drawRules()}));
+ schedules.append(btn('添加启停时段',()=>{if(slots.length>=24)throw Error('最多24条时段');slots.push({enabled:true,when:'time',audio:false,video:false,start:'22:00',end:'07:00'});drawRules()}));
  const actions=el('div',undefined,'night-actions');actions.append(btn('保存',async()=>{
-  const value=NightMode.validate(draft);
+  const value=NightMode.validate({...draft,captureRules:captureRules()});
   if(value.enabled&&value.entry==='light'&&value.captureRules.some(r=>r.enabled&&r.when==='night'&&r.action==='off'&&['all','video'].includes(r.target))){
    throw Error('按光线进入夜间时，请保留房间监控；关闭唯一画面会失去光线判断。');
   }
-  if(value.enabled&&value.entry==='light'){
-   const signal=await api('night.status');
-   if(!(signal.cameras||[]).some(v=>Date.now()-v.at<6000))throw Error('请先开启当前房间的监控。');
-  }
-  const nodes={...(cfg('night_mode').nodes||{}),[state.id]:value};
-  await api('configure',{key:'night_mode',value:{nodes}});
-  state.data['config/night_mode']={nodes};nightLastPoll=0;
-  d.remove();notify('夜间模式已保存');
+  await api('configure',{key:'night_mode',value:{nodes:{[target.id]:value}},base:null,patch:true});
+  const previous=cfg('night_mode');
+  state.data['config/night_mode']={...previous,nodes:{...previous.nodes,[target.id]:value}};
+  if(own)nightLastPoll=0;
+  if(!panel)d.remove();
+  notify('高级设置已保存');
  },'primary'));d.append(actions);
 }
