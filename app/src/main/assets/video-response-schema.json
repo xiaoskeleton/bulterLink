@@ -7,17 +7,49 @@
       "maxItems": 6,
       "items": {
         "type": "object",
-        "required": ["name", "concern", "horizon", "state", "confidence", "direct"],
+        "required": [
+          "name",
+          "concern",
+          "horizon",
+          "state",
+          "confidence",
+          "direct"
+        ],
         "properties": {
-          "name": {"type": "string"},
-          "concern": {"type": "string"},
-          "horizon": {"enum": ["urgent", "soon", "later"]},
-          "state": {"enum": ["observed", "resolved"]},
-          "object_id": {"type": "string"},
-          "task_id": {"type": "string"},
-          "member_id": {"type": "string"},
-          "confidence": {"type": "number"},
-          "direct": {"type": "boolean"}
+          "name": {
+            "type": "string"
+          },
+          "concern": {
+            "type": "string"
+          },
+          "horizon": {
+            "enum": [
+              "urgent",
+              "soon",
+              "later"
+            ]
+          },
+          "state": {
+            "enum": [
+              "observed",
+              "resolved"
+            ]
+          },
+          "object_id": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "member_id": {
+            "type": "string"
+          },
+          "confidence": {
+            "type": "number"
+          },
+          "direct": {
+            "type": "boolean"
+          }
         },
         "additionalProperties": false
       }
@@ -27,15 +59,39 @@
       "maxItems": 1,
       "items": {
         "type": "object",
-        "required": ["member_id", "target_name", "action", "confidence", "direct", "staged"],
+        "required": [
+          "member_id",
+          "target_name",
+          "action",
+          "confidence",
+          "direct",
+          "staged"
+        ],
         "properties": {
-          "member_id": {"type": "string"},
-          "target_name": {"type": "string"},
-          "target_id": {"type": "string"},
-          "action": {"enum": ["light_on", "light_off"]},
-          "confidence": {"type": "number"},
-          "direct": {"type": "boolean"},
-          "staged": {"type": "boolean"}
+          "member_id": {
+            "type": "string"
+          },
+          "target_name": {
+            "type": "string"
+          },
+          "target_id": {
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "light_on",
+              "light_off"
+            ]
+          },
+          "confidence": {
+            "type": "number"
+          },
+          "direct": {
+            "type": "boolean"
+          },
+          "staged": {
+            "type": "boolean"
+          }
         },
         "additionalProperties": false
       }
@@ -155,12 +211,46 @@
         "type": "string"
       },
       "maxItems": 4
+    },
+    "room_approaches": {
+      "type": "array",
+      "maxItems": 4,
+      "description": "仅在现有观察要求中启用了跨房间照明时，依据连续画面和已知房间关系，明确正在走向某房间的人；证据不足时省略。",
+      "items": {
+        "type": "object",
+        "required": [
+          "destination_room_id",
+          "confidence"
+        ],
+        "properties": {
+          "destination_room_id": {
+            "type": "string"
+          },
+          "member_id": {
+            "type": "string"
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "additionalProperties": false
+      }
     }
   },
   "additionalProperties": false,
   "anyOf": [
-    {"required": ["household_signals"]},
-    {"required": ["control_gestures"]},
+    {
+      "required": [
+        "household_signals"
+      ]
+    },
+    {
+      "required": [
+        "control_gestures"
+      ]
+    },
     {
       "required": [
         "no_change"
@@ -506,7 +596,12 @@
         },
         "head_view": {
           "description": "现场真人仅在完整头部可见时填写；bbox_2d 框头顶到下巴。背影、出画、明显遮挡或朝向不明时省略。",
-          "enum": ["front", "three_quarter", "side", "rear_oblique"]
+          "enum": [
+            "front",
+            "three_quarter",
+            "side",
+            "rear_oblique"
+          ]
         },
         "member_identity": {
           "enum": [

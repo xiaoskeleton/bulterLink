@@ -1,0 +1,39 @@
+#standby.night-white{background:#fff!important;display:block}
+#standby.night-black{background:#000!important;display:block}
+#standby.night-white[hidden],#standby.night-black[hidden]{display:none!important}
+.night-heading{display:flex;align-items:center;gap:12px;margin:0 0 18px;font-size:19px}
+.night-heading>svg{width:28px;height:28px;color:var(--accent)}
+.night-heading small{margin-left:auto;font-size:12px;color:var(--muted)}
+.night-settings{display:grid;gap:14px}
+.night-settings-section{padding:16px;border:1px solid var(--border);border-radius:16px;background:var(--panel)}
+.night-settings-section h3{font-size:15px;margin:0 0 12px}
+.night-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.night-field{display:grid;grid-template-columns:minmax(0,1fr) minmax(95px,42%);gap:12px;align-items:center;margin:10px 0;color:var(--text);font-size:13px}
+.night-form-grid .night-field{grid-template-columns:1fr}
+.night-field input,.night-field select{box-sizing:border-box;width:100%;min-width:0;margin:0;min-height:40px}
+.night-settings [hidden]{display:none!important}
+.night-actions{display:flex;justify-content:flex-end;padding-top:16px;position:sticky;bottom:0;background:var(--panel)}
+@media(max-width:500px){.night-form-grid{grid-template-columns:1fr}.night-heading{flex-wrap:wrap}.night-heading small{margin-left:0}}
+.night-capture-rules{display:grid;gap:12px;margin:12px 0}
+.night-rule{padding:14px;border:1px solid var(--border);border-radius:12px}
+.night-rule-title{display:flex;align-items:center;justify-content:space-between}
+.night-rule-title button{margin:0;padding:5px 10px;min-height:32px}
+#standby.night-white{display:grid;place-items:center}
+#standby .night-flashlight{color:#aeb4bb;pointer-events:none}
+#standby .night-flashlight svg{width:58px;height:58px;opacity:.65}
+.center-dialog.night-advanced-dialog .night-field{display:grid;grid-template-columns:minmax(0,1fr) minmax(100px,42%);align-items:center;gap:10px;margin:8px 0;font-size:13px}
+.center-dialog.night-advanced-dialog .night-form-grid .night-field{grid-template-columns:1fr;gap:5px}
+.center-dialog.night-advanced-dialog .night-field input,.center-dialog.night-advanced-dialog .night-field select{min-height:38px;padding:7px 10px;font-size:14px;margin:0;width:100%}
+.center-dialog.night-advanced-dialog .night-settings-section{padding:12px}
+.center-dialog.night-advanced-dialog .night-settings-section h3{font-size:14px;margin:0 0 8px}
+.center-dialog.night-advanced-dialog .night-heading{font-size:16px;margin-bottom:10px}
+.center-dialog.night-advanced-dialog .night-tabs{margin:0 0 12px}
+.center-dialog.night-advanced-dialog .night-actions{background:var(--panel,#162e3d);z-index:2;padding:10px 0 0}
+.center-dialog.night-advanced-dialog .night-actions button{margin:0}
+.center-dialog.night-advanced-dialog .form-help{font-size:12px;line-height:1.5;margin:8px 0 0}
+.center-dialog.night-advanced-dialog{padding:16px 18px;max-height:94vh}
+.center-dialog.night-advanced-dialog>.dialog-heading{margin-bottom:8px;padding-bottom:8px;min-height:34px}
+.center-dialog.night-advanced-dialog>.dialog-heading h2{font-size:19px}
+.center-dialog.night-advanced-dialog>.dialog-heading .drawer-close{width:32px;height:32px;min-height:32px;font-size:22px}
+.center-dialog.night-advanced-dialog>.night-heading{margin:0 0 8px;font-size:12px}
+.center-dialog.night-advanced-dialog .night-heading small{margin-left:0}

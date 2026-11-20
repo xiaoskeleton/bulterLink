@@ -3,6 +3,7 @@ import CryptoKit
 import UIKit
 import Foundation
 import Network
+import UIKit
 
 @MainActor
 final class MeshNode {
@@ -41,6 +42,76 @@ final class MeshNode {
     private var networkPath: NWPath?
     private var networkStatus: Fields = ["phase": "checking", "revision": 0]
     private var requested = false
+    private var nightCaptureBusy = false
+    private var originalBrightness: CGFloat?
+    private var originalIdleTimer: Bool?
+    private var nightIlluminated = false
+    private func restoreNightScreen() {
+        if let originalBrightness { UIScreen.main.brightness = originalBrightness }
+        if let originalIdleTimer { UIApplication.shared.isIdleTimerDisabled = originalIdleTimer }
+        nightIlluminated = false
+        originalBrightness = nil
+        originalIdleTimer = nil
+    }
+    private func nightConfig() throws -> Fields {
+        let config = try store.value("config/night_mode") ?? [:]
+        return (config["nodes"] as? [String: Fields])?[id] ?? [:]
+    }
+    private func nightInputs() -> Fields {
+        func attach(_ value: Fields?) -> [Fields] {
+            guard var value else { return [] }
+            value["id"] = id; value["room_id"] = roomID()
+            return [value]
+        }
+        return ["cameras": attach(media.nightCamera), "audio": attach(media.nightAudio)]
+    }
+    private func nightSignals() throws -> Fields {
+        let room = roomID()
+        var camera: [Fields] = [], audio: [Fields] = []
+        let sources = [nightInputs()] + live.compactMap { $0.1.resources["night_inputs"] as? Fields }
+        for source in sources {
+            camera += (source["cameras"] as? [Fields] ?? []).filter { !room.isEmpty && $0["room_id"] as? String == room }
+            audio += (source["audio"] as? [Fields] ?? []).filter { !room.isEmpty && $0["room_id"] as? String == room }
+        }
+        var approaches: [Fields] = []
+        let config = try nightConfig()
+        if !room.isEmpty && config["enabled"] as? Bool == true && config["lighting"] as? Bool == true && config["lightMode"] as? String == "passage" {
+            let observations = try store.prefix("observations/latest/", limit: 128)
+            for case let observation as Fields in observations.values {
+                let at = (observation["time_ms"] as? NSNumber)?.int64Value ?? 0
+                guard now() - at < 15000, let analysis = observation["analysis"] as? Fields else { continue }
+                for var approach in analysis["room_approaches"] as? [Fields] ?? [] {
+                    if approach["destination_room_id"] as? String == room {
+                        approach["at"] = at; approaches.append(approach)
+                    }
+                }
+            }
+        }
+        return ["self_illuminated": nightIlluminated, "config": try nightConfig(), "room_id": room, "cameras": camera, "audio": audio, "approaches": approaches]
+    }
+    private func nightMinute() -> Int {
+        let components = Calendar.current.dateComponents([.hour, .minute], from: Date())
+        return (components.hour ?? 0) * 60 + (components.minute ?? 0)
+    }
+    private func nightTick() {
+        guard running, !nightCaptureBusy else { return }
+        do {
+            let config = try nightConfig()
+            let result = try rules.night("step", [config, try nightSignals(), now(), 0, nightMinute()])
+            let manual = try store.metadata("capture") ?? ["audio": false, "video": false]
+            let desired = try rules.night("capture", [config, result["night"] ?? false, manual, nightMinute()])
+            let audio = desired["audio"] as? Bool == true, video = desired["video"] as? Bool == true
+            if media.desired["audio"] as? Bool == audio && media.desired["video"] as? Bool == video { return }
+            nightCaptureBusy = true
+            let current = generation
+            Task {
+                defer { nightCaptureBusy = false }
+                guard running, generation == current else { return }
+                do { try await media.apply(video: video, audio: audio) }
+                catch { self.error = error.localizedDescription }
+            }
+        } catch { self.error = error.localizedDescription }
+    }
     var changed: (() -> Void)?
     var networkChanged: (() -> Void)?
     var notifyUI: ((Fields) -> Void)?
@@ -210,6 +281,7 @@ final class MeshNode {
     }
 
     private func stopMesh() {
+        restoreNightScreen()
         guard running else { return }
         generation += 1
         mediaRestore?.cancel()
@@ -253,6 +325,7 @@ final class MeshNode {
     }
 
     private func tick() {
+        nightTick()
         guard let family else { return }
         let current = generation
         for url in peers.keys where busy.count < 12 && !busy.contains(url) {
@@ -493,7 +566,7 @@ final class MeshNode {
     }
 
     private func resources() -> Fields {
-        let own: Fields = ["node_id": id, "platform": "ios", "name": name, "service_running": running,
+        let own: Fields = ["night_screen": true, "night_inputs": nightInputs(), "node_id": id, "platform": "ios", "name": name, "service_running": running,
                            "capacity": ["score": 0], "agent": false, "room_id": roomID(), "voice_claim_vote": false,
                            "video_enabled": videoConfig()["enabled"] ?? false]
         return own.merging(media.resources) { _, new in new }
@@ -567,6 +640,30 @@ final class MeshNode {
             throw MeshError("家庭服务已暂停，请先确认网络。")
         }
         switch operation {
+        case "night.status": return try nightSignals()
+        case "night.screen":
+            guard running, let value = data["brightness"] as? Double, value.isFinite, value >= -1, value <= 1 else {
+                throw MeshError("无效的屏幕亮度")
+            }
+            if value < 0 { restoreNightScreen() }
+            else {
+                if originalBrightness == nil { originalBrightness = UIScreen.main.brightness }
+                if originalIdleTimer == nil { originalIdleTimer = UIApplication.shared.isIdleTimerDisabled }
+                UIApplication.shared.isIdleTimerDisabled = true
+                nightIlluminated = value > 0
+                UIScreen.main.brightness = CGFloat(max(0.01, value))
+            }
+            return ["applied": true]
+        case "configure" where data["key"] as? String == "night_mode":
+            guard let value = data["value"] as? Fields, let nodes = value["nodes"] as? [String: Fields], nodes.count <= 128 else { throw MeshError("夜间配置无效") }
+            for config in nodes.values { _ = try rules.night("validate", [config]) }
+            var saved = try store.value("config/night_mode") ?? [:]
+            var all = saved["nodes"] as? [String: Fields] ?? [:]
+            for (key, config) in nodes { all[key] = config }
+            saved["nodes"] = all
+            try store.put("config/night_mode", saved, node: id)
+            changed?()
+            return ["saved": true]
         case "state": return try state()
         case "mesh.devices": return ["devices": terminals()]
         case "rooms.list": return try rooms()
@@ -606,13 +703,13 @@ final class MeshNode {
             return ["saved": true]
         case "terminal.capture" where targetsSelf(data):
             guard running else { throw MeshError("请先启动家庭终端") }
-            let previous = media.desired
+            let previous = try store.metadata("capture") ?? media.desired
             let audio = data["audio"] as? Bool ?? previous["audio"] as? Bool ?? false
             let video = data["video"] as? Bool ?? previous["video"] as? Bool ?? false
-            try await media.apply(video: video, audio: audio)
-            guard running, media.desired["video"] as? Bool == video, media.desired["audio"] as? Bool == audio else {
-                throw MeshError("采集设置已被更新，请重试")
-            }
+            let config = try nightConfig()
+            let night = try rules.night("step", [config, try nightSignals(), now(), 0, nightMinute()])
+            let effective = try rules.night("capture", [config, night["night"] ?? false, ["audio": audio, "video": video], nightMinute()])
+            try await media.apply(video: effective["video"] as? Bool == true, audio: effective["audio"] as? Bool == true)
             try store.save("capture", ["audio": audio, "video": video])
             return ["requested": true, "device": id, "desired": media.desired, "foreground": true]
         case "microphone.start", "microphone.stop":

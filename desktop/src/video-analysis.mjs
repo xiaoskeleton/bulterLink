@@ -13,7 +13,7 @@ export function briefPreviousAnalysis(analysis){
   sightings:select(analysis.sightings,['name','kind','member_id','position'],8)};
 }
 export function isUnchangedObservation(analysis){
- if(analysis?.household_signals?.length||analysis?.control_gestures?.length)return false;
+ if(analysis?.room_approaches?.length||analysis?.household_signals?.length||analysis?.control_gestures?.length)return false;
  return analysis?.no_change===true&&
   !['changes','event_operations','risks','baseline_updates'].some(key=>analysis[key]?.length)&&
   !analysis.rule_matches?.some(match=>match&&match.matches!==false)&&

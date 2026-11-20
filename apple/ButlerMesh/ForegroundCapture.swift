@@ -7,6 +7,7 @@ struct CaptureFrame: Sendable {
     let jpeg: Data
     let time: Int64
     let difference: Double
+    var luma: [UInt8] = []
 }
 
 struct CaptureAudio: Sendable {
@@ -204,7 +205,7 @@ final class ForegroundCapture: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         let delta = previousLuma.count == luma.count ?
             Double(zip(previousLuma, luma).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }) / (768 * 255) : 0
         previousLuma = luma
-        frame(.init(jpeg: jpeg, time: now, difference: delta))
+        frame(.init(jpeg: jpeg, time: now, difference: delta, luma: luma))
     }
 
     private func convert(_ input: AVAudioPCMBuffer, ended: Int64) {

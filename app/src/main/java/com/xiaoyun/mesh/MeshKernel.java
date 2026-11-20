@@ -41,6 +41,18 @@ final class MeshKernel {
         }
     }
 
+    synchronized String night(String source, String operation, String args) {
+        Context context = enter();
+        try {
+            if (!ScriptableObject.hasProperty(scope, "NightMode")) {
+                context.evaluateString(scope, source, "core/night-mode.js", 1, null);
+                context.evaluateString(scope, "var nightController = new NightMode.Controller();", "night-controller", 1, null);
+            }
+            Function function = function(context, "(function(op,args){var a=JSON.parse(args);return JSON.stringify(op==='step'?nightController.step.apply(nightController,a):NightMode[op].apply(NightMode,a));})");
+            return Context.toString(function.call(context, scope, scope, new Object[]{operation,args}));
+        } finally { Context.exit(); }
+    }
+
     synchronized String call(String rule, String jsonArgs) {
         Context context = enter();
         try {

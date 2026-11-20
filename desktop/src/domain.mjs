@@ -1,3 +1,4 @@
+import night from '../../app/src/main/assets/core/night-mode.js';
 import {monitorRules,rulePath,stillnessPolicy} from './stillness-watch.mjs';
 import {archiveEventExcerpt} from './event-database.mjs';
 import {manageObservedMember} from './observed-members.mjs';
@@ -84,7 +85,7 @@ export class Domain {
  case 'rooms.assign':{if(!b.target||b.target.includes('/')||b.target.length>150)throw Error('设备ID无效');if(b.room_id&&!this.rooms().some(r=>r.id===b.room_id))throw Error('房间不存在');const previous=this.roomId(b.target);this.s.put('room-assignments/'+b.target,{room_id:b.room_id||'',automatic:false});if(previous!==(b.room_id||''))this.n.record('terminal_room_changed',{target:b.target,from_room_id:previous,room_id:b.room_id||'',source:String(b.source||'api').slice(0,40)});return{saved:true}}
  case 'rooms.delete':{validId(b.id);if(b.move_to&&!this.rooms().some(r=>r.id===b.move_to)||b.move_to===b.id)throw Error('目标房间无效');for(const[k,v]of Object.entries(this.s.prefix('room-assignments/')))if(this.canonicalRoom(v.room_id)===b.id)this.s.put(k,{...v,room_id:b.move_to||''});this.s.put('rooms/'+b.id,null,{deleted:true});this.s.put('room-hidden/'+b.id,{hidden:true});return this.route('rooms.list')}
  case 'rooms.sync':{if(this.n.xiaomi.configured())return this.n.xiaomi.refreshRooms();const peer=this.mesh.live().find(p=>p.resources?.miio);if(!peer)throw Error('没有在线米家授权终端');return this.mesh.command(peer.id,op,b)}
- case 'config.read':return{key:b.key,value:this.s.value('config/'+b.key,{}),clock:this.s.op('config/'+b.key)?.clock||''};case 'configure':return this.s.configure(b.key,b.value,b);
+ case 'config.read':return{key:b.key,value:this.s.value('config/'+b.key,{}),clock:this.s.op('config/'+b.key)?.clock||''};case 'configure':if(b.key==='night_mode'){for(const c of Object.values(b.value?.nodes||{}))night.validate(c)}return this.s.configure(b.key,b.value,b);
  case 'put':{if(typeof b.key!=='string'||/^(?:private|secrets|vault)\//.test(b.key))throw Error('记录类型不可写');return b.key.startsWith('wiki/')?this.n.wikiWrites.submit({kind:'mutation',key:b.key,value:b.value,options:b,expected:this.s.op(b.key)?.clock||''}):this.s.put(b.key,b.value,b)}
  case 'wiki.index':case 'wiki.check':case 'wiki.maintain':{
   const leader=this.mesh.joined?this.mesh.leader:this.n.id;

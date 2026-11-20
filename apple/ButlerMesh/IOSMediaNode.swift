@@ -31,6 +31,8 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
     private var bootstrapped = false
     private var audioQueue: [CaptureAudio] = []
     private var audioBusy = false
+    private(set) var nightCamera: Fields?
+    private(set) var nightAudio: Fields?
     private var buffer = Data()
     private var preRoll = Data()
     private var start: Int64 = 0
@@ -182,6 +184,18 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
 
     private func receive(_ frame: CaptureFrame) {
         guard video else { return }
+        if frame.time - ((nightCamera?["at"] as? Int64) ?? 0) >= 900, !frame.luma.isEmpty {
+            let mean = frame.luma.reduce(0.0) { $0 + Double($1) } / Double(frame.luma.count)
+            let contrast = sqrt(frame.luma.reduce(0.0) { $0 + pow(Double($1) - mean, 2) } / Double(frame.luma.count))
+            let dark = Double(frame.luma.filter { $0 < 12 }.count) / Double(frame.luma.count)
+            let oldLight = (nightCamera?["light"] as? Double) ?? 0
+            let abrupt = oldLight > mean / 255 * 100 + 25
+            let oldUncertain = (nightCamera?["uncertain_at"] as? Int64) ?? 0
+            nightCamera = ["at": frame.time, "light": mean / 255 * 100, "contrast": contrast,
+                           "motion": frame.difference, "monitoring": true,
+                           "uncertain": dark > 0.96 && contrast < 4 || abrupt || frame.time - oldUncertain < 30000,
+                           "uncertain_at": abrupt ? frame.time : oldUncertain]
+        }
         let first = frameRing.isEmpty
         frameRing.append(frame)
         frameRing.removeAll { frame.time - $0.time > 25000 }
@@ -207,6 +221,16 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     private func receive(_ block: CaptureAudio) {
+        if audio, now() - ((nightAudio?["at"] as? Int64) ?? 0) >= 200, !block.pcm.isEmpty {
+            var total = 0.0
+            for offset in stride(from: 0, to: block.pcm.count - 1, by: 2) {
+                let sample = Int16(bitPattern: UInt16(block.pcm[offset]) | UInt16(block.pcm[offset + 1]) << 8)
+                total += pow(Double(sample) / 32768, 2)
+            }
+            let rms = sqrt(total / Double(block.pcm.count / 2))
+            nightAudio = ["at": now(), "dbfs": 20 * log10(max(rms, 0.000001)),
+                          "playback": speech.isSpeaking || voicePlayer?.isPlaying == true]
+        }
         guard audio, !speech.isSpeaking, voicePlayer?.isPlaying != true, now() > ignoreAudioUntil else { return }
         if var enrollment {
             let current = now()

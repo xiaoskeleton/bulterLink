@@ -4,7 +4,7 @@ object VideoAnalysis{
  fun isUnchangedObservation(analysis:JSONObject?):Boolean{
   if(analysis?.optBoolean("no_change")!=true)return false
   if((analysis.optJSONArray("stillness_review")?.length()?:0)>0)return false
-  if(listOf("changes","event_operations","risks","baseline_updates","household_signals","control_gestures").any{(analysis.optJSONArray(it)?.length()?:0)>0})return false
+  if(listOf("changes","event_operations","risks","baseline_updates","household_signals","control_gestures","room_approaches").any{(analysis.optJSONArray(it)?.length()?:0)>0})return false
   val matches=analysis.optJSONArray("rule_matches")
   if((0 until (matches?.length()?:0)).any{i->matches?.opt(i)!=null&&matches.optJSONObject(i)?.optBoolean("matches",true)!=false})return false
   val sightings=analysis.optJSONArray("sightings")

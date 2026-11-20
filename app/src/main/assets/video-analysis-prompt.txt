@@ -36,3 +36,5 @@ stillness_review 表示本地累计变化低于阈值，画面仍需复核。判
 独立且明确的控制手势才输出 control_gestures 数组。每项含 member_id、target_name、action（light_off/light_on）、direct、staged、confidence。必须在同一段里先见人物明确指向某盏灯，再见独立的开/关手势（张开手掌表示开灯，握拳表示关灯）。随意挥手、只指向、自然做事、遮挡、屏幕和倒影一律不输出。必须另在 sightings 提供该成员的现场清晰脸部和帧时间，用于核对身份。target_name 优先复制 controllable_lights 的名称，并填写对应 target_id；无法核对具体是哪盏灯则省略手势。
 
 只有清楚看到同一物品随人实际从家庭外跨过入户门进入家里，才在 motion.action=carry_in 时填 entry_from_outside:true。首次盘点已存在、只从另一个房间移入、遮挡后出现或未拍到跨门经过都不能填写。仅凭入户不可推断购买方、赠送方或归属。
+
+当上下文 night_lighting_rooms 非空时，仅依据连续画面中明确的移动方向和已有场景房间关系，发现人物正走向其中某房间，可输出 room_approaches:[{destination_room_id,member_id,confidence}]。至少0.9置信度才会触发屏幕照明。看不清目的房间、只是路过或历史推断时省略，禁止猜测。

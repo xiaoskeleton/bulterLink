@@ -13,8 +13,22 @@ final class SharedMeshRules {
         guard context.exception == nil, let js = context.objectForKeyedSubscript("MeshRules"), js.isObject else {
             throw MeshError("未加载共用组网规则")
         }
+        let nightSource = try String(contentsOf: assets.appendingPathComponent("core/night-mode.js"), encoding: .utf8)
+        context.evaluateScript(nightSource)
+        context.evaluateScript("var nightController = new NightMode.Controller();")
+        guard context.exception == nil else { throw MeshError("无法加载夜间模式") }
         self.context = context
         rules = js
+    }
+
+    func night(_ method: String, _ arguments: [Any]) throws -> Fields {
+        context.exception = nil
+        let target = method == "step" ? context.objectForKeyedSubscript("nightController") : context.objectForKeyedSubscript("NightMode")
+        guard let value = target?.invokeMethod(method, withArguments: arguments),
+              context.exception == nil, let result = value.toDictionary() as? Fields else {
+            throw MeshError("夜间模式设置或状态无效")
+        }
+        return result
     }
 
     func request(id: String, members: Set<String>, page: Fields, cursor: Int) throws -> Fields {
