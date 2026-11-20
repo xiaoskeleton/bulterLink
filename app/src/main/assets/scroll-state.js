@@ -23,9 +23,8 @@ function holdScrollRefresh(){
  clearTimeout(pageScrollRefreshTimer);
  pageScrollRefreshTimer=setTimeout(()=>{if(typeof refresh==='function')refresh()},400);
 }
-document.querySelector('main')?.addEventListener('scroll',event=>{
+document.querySelector('main')?.addEventListener('scroll',()=>{
  holdScrollRefresh();
- if(event.target.closest?.('.control-devices,.control-layout,.home-device-thumbnails'))touchHomeRoomView();
 },{capture:true,passive:true});
 document.addEventListener('pointerdown',event=>{
  if(event.pointerType!=='mouse'&&event.isPrimary&&event.target.closest('.home-device-lane,.home-device-thumbnails'))homeTouchPointer=event.pointerId;

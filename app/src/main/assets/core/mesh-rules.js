@@ -13,7 +13,10 @@
         return Array.from(new Set(value));
       }
       const rooms = Object.assign(Object.create(null), current && current.rooms || {});
-      rooms[change.room_id] = {order: ids(change.order), hidden: ids(change.hidden)};
+      const layout = {order: ids(change.order), hidden: ids(change.hidden)};
+      const extras = ids(change.extras === undefined ? (rooms[change.room_id] || {}).extras || [] : change.extras);
+      if (extras.length) layout.extras = extras;
+      rooms[change.room_id] = layout;
       return {rooms};
     },
 

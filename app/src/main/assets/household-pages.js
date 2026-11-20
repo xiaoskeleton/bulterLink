@@ -156,7 +156,74 @@ function deviceAccessPanel(){
  }).catch(error=>{if(d.isConnected&&/米家.*\bHTTP 401\b/.test(error.message))xiaomi.textContent='授权已失效'});
  d.append(list);
 }
-async function devicesPage(main,s,known){const [inventory,catalog]=await Promise.all([known||api('devices'),api('rooms.list')]);const devices=(inventory.devices||[]).filter(d=>d.source!=='mesh-terminal'&&!d.terminal);const quick=el('div',undefined,'room-quick-nav'),list=el('div',undefined,'device-room-list'),bar=el('div',undefined,'devices-toolbar');quick.setAttribute('role','navigation');quick.setAttribute('aria-label','房间快捷导航');const account=btn('',deviceAccessPanel,'device-account-button');account.innerHTML=terminalIcon('connect');account.append(el('span','设备接入'));account.setAttribute('aria-label','设备接入');bar.append(quick,account);const jumps=[];const activate=id=>{for(const jump of jumps)jump.setAttribute('aria-current',String(jump.dataset.roomId===id))};let rooms=(catalog.rooms||[]).map(r=>({...r,devices:devices.filter(d=>d.room_id===r.id)}));const unassigned=devices.filter(d=>!d.room_id||!rooms.some(r=>r.id===d.room_id));if(unassigned.length)rooms.push({id:'unassigned',name:'未分配房间',devices:unassigned});for(const room of rooms){const section=el('section',undefined,'device-room-section');section.dataset.roomId=room.id;const title=el('div',undefined,'room-section-heading');title.append(el('span',room.name,'room-frame-label'),btn('管理房间',()=>terminalGo('房间')));section.append(title);const jump=btn('',()=>{activate(room.id);list.scrollTo({top:section.offsetTop,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'})},'room-jump');jump.dataset.roomId=room.id;jump.title=room.name;const glyph=el('i');glyph.innerHTML=terminalIcon(/书/.test(room.name)?'book':/卧/.test(room.name)?'bed':'room');jump.append(glyph,el('span',room.name));quick.append(jump);jumps.push(jump);const grid=el('div',undefined,'room-device-grid');for(const d of sortHouseholdDevices(room.devices))grid.append(homeDeviceCard(d));if(!room.devices.length)grid.append(el('p','这个房间暂无设备','room-empty'));section.append(grid);list.append(section)}const workspace=el('section',undefined,'devices-workspace');workspace.append(bar,list);main.append(workspace);list.addEventListener('scroll',()=>{devicePageScroll=list.scrollTop;const sections=[...list.children];const selected=sections.filter(s=>s.offsetTop<=list.scrollTop+15).at(-1)||sections[0];if(selected)activate(selected.dataset.roomId)},{passive:true});requestAnimationFrame(()=>{if(!list.isConnected)return;list.scrollTop=devicePageScroll;const selected=[...list.children].filter(s=>s.offsetTop<=list.scrollTop+15).at(-1)||list.firstElementChild;if(selected)activate(selected.dataset.roomId)});if(!devices.length)main.append(card('连接家中的设备','登录米家或连接 Home Assistant 后，可以在房间中分配设备。'));if(inventory.ha_status&&inventory.ha_status!=='ok'&&available('home'))main.append(el('p','Home Assistant：'+inventory.ha_status,'muted'))}
+function householdRoomId(item,rooms){
+ if(item.room_id)return item.room_id;
+ const matches=item.room?rooms.filter(room=>room.name===item.room):[];
+ return matches.length===1?matches[0].id:'';
+}
+function householdRoomGroups(items,rooms,{includeEmpty=false}={}){
+ const groups=new Map(rooms.map(room=>[room.id,{id:room.id,name:room.name,items:[]}]));
+ const unassigned={id:'',name:'未分配房间',items:[]};
+ for(const item of items)(groups.get(householdRoomId(item,rooms))||unassigned).items.push(item);
+ const result=[...groups.values()].filter(room=>includeEmpty||room.items.length);
+ if(unassigned.items.length)result.push(unassigned);
+ return result;
+}
+function householdRoomSection(room){
+ const section=el('section',undefined,'device-room-section');
+ section.dataset.roomId=room.id;
+ section.setAttribute('aria-label',room.name);
+ const title=el('div',undefined,'room-section-heading');
+ title.append(el('span',room.name,'room-frame-label'));
+ section.append(title);
+ return {section,title};
+}
+function householdRoomNavigation(quick,list,groups){
+ quick.setAttribute('role','navigation');
+ quick.setAttribute('aria-label','房间快捷导航');
+ let target=null;
+ const activate=id=>{for(const jump of quick.children)jump.setAttribute('aria-current',String(jump.dataset.roomId===id))};
+ for(const {room,section} of groups){
+  const jump=btn('',()=>{
+   target=room.id;activate(room.id);
+   list.scrollTo({top:Math.max(0,section.offsetTop-12),behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+  },'room-jump');
+  jump.dataset.roomId=room.id;jump.title=room.name;
+  const glyph=el('i');glyph.innerHTML=terminalIcon(/书/.test(room.name)?'book':/卧/.test(room.name)?'bed':'room');
+  jump.append(glyph,el('span',room.name));quick.append(jump);
+ }
+ function update(){
+  if(target!==null)return;
+  const atEnd=list.scrollTop>0&&list.scrollHeight-list.clientHeight-list.scrollTop<=2;
+  const group=(atEnd?groups.at(-1):groups.filter(({section})=>section.offsetTop<=list.scrollTop+15).at(-1))||groups[0];
+  if(group)activate(group.room.id);
+ }
+ for(const type of ['pointerdown','wheel','keydown'])list.addEventListener(type,()=>{target=null},{passive:true});
+ list.addEventListener('scroll',update,{passive:true});
+ requestAnimationFrame(()=>{if(list.isConnected)update()});
+}
+async function devicesPage(main,s,known){
+ const [inventory,catalog]=await Promise.all([known||api('devices'),api('rooms.list')]);
+ const devices=(inventory.devices||[]).filter(d=>d.source!=='mesh-terminal'&&!d.terminal);
+ const quick=el('div',undefined,'room-quick-nav'),list=el('div',undefined,'device-room-list'),bar=el('div',undefined,'devices-toolbar');
+ const account=btn('',deviceAccessPanel,'device-account-button');
+ account.innerHTML=terminalIcon('connect');account.append(el('span','设备接入'));account.setAttribute('aria-label','设备接入');bar.append(quick,account);
+ const sections=householdRoomGroups(devices,catalog.rooms||[],{includeEmpty:true}).map(room=>{
+  const {section,title}=householdRoomSection(room);
+  title.append(btn('管理房间',()=>terminalGo('房间')));
+  const grid=el('div',undefined,'room-device-grid');
+  for(const d of sortHouseholdDevices(room.items))grid.append(homeDeviceCard(d));
+  if(!room.items.length)grid.append(el('p','这个房间暂无设备','room-empty'));
+  section.append(grid);list.append(section);
+  return {room,section};
+ });
+ const workspace=el('section',undefined,'devices-workspace');workspace.append(bar,list);main.append(workspace);
+ requestAnimationFrame(()=>{if(list.isConnected)list.scrollTop=devicePageScroll});
+ householdRoomNavigation(quick,list,sections);
+ list.addEventListener('scroll',()=>{devicePageScroll=list.scrollTop},{passive:true});
+ if(!devices.length)main.append(card('连接家中的设备','登录米家或连接 Home Assistant 后，可以在房间中分配设备。'));
+ if(inventory.ha_status&&inventory.ha_status!=='ok'&&available('home'))main.append(el('p','Home Assistant：'+inventory.ha_status,'muted'));
+}
 function deviceDetails(device){return device.source==='mesh-terminal'?terminalDeviceDetails(device):standardDevicePanel(device)}
 function metricLine(label,value){const row=el('div',undefined,'metric-line');row.append(el('span',label),el('strong',String(value)));return row}
 function appendSwitch(parent,label,value,change){const row=el('div',undefined,'typed-control'),b=el('button',undefined,'toggle-switch');b.type='button';b.setAttribute('role','switch');b.setAttribute('aria-label',label);b.setAttribute('aria-checked',String(value));b.append(el('i'));b.onclick=async()=>{b.disabled=true;const before=b.getAttribute('aria-checked')==='true';try{await change(!before);b.setAttribute('aria-checked',String(!before))}catch(e){notify(e.message)}finally{b.disabled=false}};row.append(el('span',label),b);parent.append(row);return b}

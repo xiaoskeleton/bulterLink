@@ -5,43 +5,36 @@ function terminalCaptureState(s,t){
  if(t.external)return {audio:r.enabled!==false&&!!r.audio_input,video:r.enabled!==false&&!!(r.preview||r.camera)};
  return {audio:r.microphone_active===true||(t.self&&s.microphone===true),video:!!r.capture?.running||!!r.capture?.camera||!!r.recording,...r.capture_desired,...s.data?.['config/terminal_capture']?.nodes?.[t.id]};
 }
-function terminalGo(page){if(page!=='总览'){clearTimeout(homeRoomIdleTimer);homeRoomIdleContext=null}current=page;lastSnapshotSignature='';lastTouch=Date.now();document.querySelector('.drawer')?.remove();document.querySelector('main').scrollTop=0;return render(state?{snapshot:state}:{}).finally(scheduleRefresh)}
+function terminalGo(page){current=page;lastSnapshotSignature='';lastTouch=Date.now();document.querySelector('.drawer')?.remove();document.querySelector('main').scrollTop=0;return render(state?{snapshot:state}:{}).finally(scheduleRefresh)}
 function terminalIcon(kind){const paths={person:'M5 23v-3a8 8 0 0 1 16 0v3 M13 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10',pet:'M8 17c-2 2-2 5 1 6l4-1 4 1c3-1 3-4 1-6l-5-5z M4 7a2 3 0 1 0 0 6 2 3 0 0 0 0-6 M9 2a2 3 0 1 0 0 6 2 3 0 0 0 0-6 M17 2a2 3 0 1 0 0 6 2 3 0 0 0 0-6 M22 7a2 3 0 1 0 0 6 2 3 0 0 0 0-6',terminal:'M3 4h20v14H3z M9 23h8 M13 18v5',cloud:'M5 17h14a4 4 0 0 0 0-8 7 7 0 0 0-13-2 5 5 0 0 0-1 10Z',power:'M12 3v9 M6 5a9 9 0 1 0 12 0',home:'M3 11l9-8 9 8v10H3z M9 21v-8h6v8',room:'M3 13V9h4v4h10V9h4v12H3z M6 9V5h12v4 M3 17h18',book:'M12 5v16 M12 5C8 2 4 3 2 4v15c4-2 7-1 10 2 3-3 6-4 10-2V4c-4-2-7-1-10 1',bed:'M2 19V9h20v10 M5 9V5h14v4 M2 14h20',pin:'M12 22S4 13 4 8a8 8 0 1 1 16 0c0 5-8 14-8 14 M12 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6',camera:'M3 6h5l2-3h4l2 3h5v15H3z M12 9a4 4 0 1 0 0 8 4 4 0 0 0 0-8',temperature:'M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0 M12 8v10',humidity:'M12 2S4 11 4 15a8 8 0 0 0 16 0c0-4-8-13-8-13',mic:'M8 4a4 4 0 0 1 8 0v8a4 4 0 0 1-8 0V4 M5 10v2a7 7 0 0 0 14 0v-2 M12 19v4 M8 23h8',wifi:'M2 8a16 16 0 0 1 20 0 M5 12a11 11 0 0 1 14 0 M8 16a6 6 0 0 1 8 0 M12 21v-1',levels:'M3 18v-4 M8 21V6 M13 23V2 M18 19V8 M23 16v-4',expand:'M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6',play:'M9 5l12 8-12 8z',pause:'M9 5v16m8-16v16',connect:'M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-6 6 6 6 0 0 1-6-6zm6 9v6m0 0h6',settings:'M4 8h16 M8 4v8 M4 17h16 M16 13v8'};return '<svg viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+(paths[kind]||paths.settings)+'"/></svg>'}
-const homeRoomViews=new Map();
-function homeRoomView(s,rooms){let id=homeRoomViews.get(s.id);if(id===undefined){try{id=localStorage.getItem('xiaoyun.home-room.'+s.id)||''}catch{id=''}}return rooms.find(r=>r.id===id)||rooms.find(r=>r.id===s.room_id)||{id:s.room_id||'',name:s.room&&s.room!=='未知位置'?s.room:''}}
-let homeRoomIdleContext=null,homeRoomIdleTimer;
-function scheduleHomeRoomReturn(){clearTimeout(homeRoomIdleTimer);const c=homeRoomIdleContext;if(!c)return;homeRoomIdleTimer=setTimeout(async()=>{if(current!=='总览'||!state||state.id!==c.id){homeRoomIdleContext=null;return}if(Date.now()<c.deadline||document.querySelector('.modal-layer')||c.busy){scheduleHomeRoomReturn();return}homeRoomViews.set(c.id,state.room_id||'');try{localStorage.setItem('xiaoyun.home-room.'+c.id,state.room_id||'')}catch{}homeRoomIdleContext=null;await render({snapshot:state})},Math.max(300,c.deadline-Date.now()))}
-function watchHomeRoomReturn(s,view){if(!s.room_id||view.id===s.room_id){clearTimeout(homeRoomIdleTimer);homeRoomIdleContext=null;return}const c=homeRoomIdleContext;if(!c||c.id!==s.id||c.view!==view.id||c.physical!==s.room_id){homeRoomIdleContext={id:s.id,view:view.id,physical:s.room_id,deadline:Date.now()+10000};scheduleHomeRoomReturn()}}
-function touchHomeRoomView(){if(current==='总览'&&homeRoomIdleContext)homeRoomIdleContext.deadline=Date.now()+10000}
-for(const type of ['pointerdown','pointermove','keydown','wheel','touchstart'])document.addEventListener(type,touchHomeRoomView,{passive:true,capture:true});
-async function homeRoomPicker(){const s=state,d=modal('查看房间');d.classList.add('room-picker-dialog');try{const result=await api('rooms.list');if(!d.isConnected)return;const selected=homeRoomView(s,result.rooms||[]),grid=el('div',undefined,'room-choice-grid');for(const room of result.rooms||[]){const b=btn('',async()=>{homeRoomViews.set(s.id,room.id);try{localStorage.setItem('xiaoyun.home-room.'+s.id,room.id)}catch{}d.remove();lastSnapshotSignature='';await render({snapshot:state})},room.id===selected.id?'selected':'');b.dataset.roomId=room.id;b.setAttribute('aria-pressed',String(room.id===selected.id));const symbol=el('i');symbol.innerHTML=terminalIcon('room');b.append(symbol,el('span',room.name));if(room.id===s.room_id)b.append(el('small','本机所在','room-own-label'));grid.append(b)}d.append(grid);if(!grid.childNodes.length)d.append(el('p','还没有房间，可在房间管理中添加。','muted'))}catch(e){d.append(el('p',e.message,'muted'))}}
-async function terminalRoomPicker(){const d=modal('修改终端实际位置'),intro=el('p','仅在搬动终端时修改这里。切换浏览房间，请使用总控页的房间按钮。','muted');d.classList.add('room-picker-dialog');d.append(intro);try{const result=await api('rooms.list');if(!d.isConnected)return;const grid=el('div',undefined,'room-choice-grid');for(const room of result.rooms||[]){const b=btn('',async()=>{await api('rooms.assign',{target:state.id,room_id:room.id});state.room_id=room.id;state.room=room.name;d.remove();lastSnapshotSignature='';await render({snapshot:state})},room.id===state.room_id?'selected':'');b.dataset.roomId=room.id;b.setAttribute('aria-pressed',String(room.id===state.room_id));const symbol=el('i');symbol.innerHTML=terminalIcon('room');b.append(symbol,el('span',room.name));grid.append(b)}d.append(grid);if(!grid.childNodes.length)d.append(el('p','还没有房间，请先创建或从米家导入。','muted'));d.append(btn('管理房间',()=>{d.remove();terminalGo('房间')}))}catch(e){d.append(el('p',e.message,'muted'))}}
+async function terminalRoomPicker(){const d=modal('设置本机所在房间'),intro=el('p','选择当前终端实际所在的房间。','muted');d.classList.add('room-picker-dialog');d.append(intro);try{const result=await api('rooms.list');if(!d.isConnected)return;const grid=el('div',undefined,'room-choice-grid');for(const room of result.rooms||[]){const b=btn('',async()=>{await api('rooms.assign',{target:state.id,room_id:room.id,source:'terminal_room_picker'});d.remove();lastSnapshotSignature='';await render()},room.id===state.room_id?'selected':'');b.dataset.roomId=room.id;b.setAttribute('aria-pressed',String(room.id===state.room_id));const symbol=el('i');symbol.innerHTML=terminalIcon('room');b.append(symbol,el('span',room.name));grid.append(b)}d.append(grid);if(!grid.childNodes.length)d.append(el('p','还没有房间，请先创建或从米家导入。','muted'));d.append(btn('管理房间',()=>{d.remove();terminalGo('房间')}))}catch(e){d.append(el('p',e.message,'muted'))}}
 function terminalKind(name){return /打印|printer/i.test(name)?'printer':/秤|scale/i.test(name)?'scale':/摄像|camera/i.test(name)?'camera':/投影/.test(name)?'projector':/电视|tv/i.test(name)?'tv':/净化|空气/.test(name)?'air':/台灯/.test(name)?'desk':/灯|照明/.test(name)?'lamp':/空调|暖/.test(name)?'climate':/窗帘/.test(name)?'curtain':/洗衣/.test(name)?'washer':'device'}
 function terminalArtByKind(kind){if(kind==='printer'||kind==='scale'){const shape=kind==='printer'?'<path d="M29 62V17h82v45" fill="#d9dfdf" stroke="#8e9a9e"/><path d="M16 49h108q5 0 5 6v52H11V55q0-6 5-6Z" fill="url(#product-metal)" stroke="#7e8e93"/><path d="M31 85h78v43H31z" fill="#ecf0ec" stroke="#bbc5c5"/><path d="M43 100h54m-54 8h54" stroke="#bec7c6"/><circle cx="113" cy="62" r="3" fill="#b9d98a"/>':'<rect x="19" y="20" width="102" height="106" rx="19" fill="url(#product-metal)" stroke="#a8b5b7"/><rect x="49" y="35" width="42" height="21" rx="3" fill="#485a61"/><path d="M31 72h20v32H31zM89 72h20v32H89z" fill="#adb9bb" opacity=".7"/>';return '<svg viewBox="0 0 140 140" class="product-vector" aria-hidden="true"><defs><linearGradient id="product-metal" x2="1" y2="1"><stop stop-color="#f1f4ee"/><stop offset=".5" stop-color="#d8dfde"/><stop offset="1" stop-color="#8d9d9e"/></linearGradient></defs>'+shape+'</svg>'}return '<span class="product-render product-'+kind+'" role="img" aria-label="设备类型示意"></span>'}
 async function terminalHome(main,s,knownDevices){
  main.classList.add('terminal-page');const [r,catalog]=await Promise.all([knownDevices||api('devices'),api('rooms.list')]),devices=r.devices||[];
  main.dataset.devicesSignature=homeDashboardDevicesSignature(r);
- const view=homeRoomView(s,catalog.rooms||[]),room=view.name;
- const inRoom=d=>view.id&&d.room_id?d.room_id===view.id:!!room&&d.room===room;
- const shown=devices.filter(inRoom);
+ const rooms=catalog.rooms||[],view=rooms.find(r=>r.id===s.room_id)||{id:s.room_id||'',name:s.room&&s.room!=='未知位置'?s.room:''},room=view.name;
+ const inRoom=device=>view.id&&householdRoomId(device,rooms)===view.id;
+ const arrangement=s.dashboard_layout?.rooms?.[view.id]||{};
+ const extras=new Set(arrangement.extras||[]);
+ const localDevices=devices.filter(inRoom);
+ const shown=devices.filter(device=>inRoom(device)||extras.has(homeDashboardDeviceId(device)));
  const cameras=(s.terminals||[]).filter(t=>inRoom(t)&&terminalPreviewAvailable(s,t));
- const top=el('div',undefined,'terminal-statusbar'),place=btn('',homeRoomPicker,'terminal-location');place.innerHTML=terminalIcon('pin');place.append(el('span',room||'选择房间','terminal-room-name'));const chevron=el('i',undefined,'room-chevron');chevron.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>';place.append(chevron);place.setAttribute('aria-haspopup','dialog');place.setAttribute('aria-label','浏览房间设备：'+(room||'选择房间'));place.title='选择要查看的房间';top.append(place);
+ const top=el('div',undefined,'terminal-statusbar'),place=btn('',terminalRoomPicker,'terminal-location');place.innerHTML=terminalIcon('pin');place.append(el('span',room||'选择房间','terminal-room-name'));const chevron=el('i',undefined,'room-chevron');chevron.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>';place.append(chevron);place.setAttribute('aria-haspopup','dialog');place.setAttribute('aria-label','设置本机所在房间：'+(room||'选择房间'));place.title='设置本机所在房间';top.append(place);
  const metrics=el('div',undefined,'terminal-top-metrics');
  for(const[key,label,unit,kind]of [['pm2.5-density','PM2.5',' μg/m³','levels'],['temperature','温度','°C','temperature'],['relative-humidity','湿度','%','humidity']]){
-  const candidates=[...shown,...devices.filter(d=>!shown.includes(d))].filter(d=>d.connectivity!=='offline'&&d.state!=='unavailable'),source=candidates.find(d=>(d.common_fields||[]).some(f=>f.key===key&&f.code===0&&f.value!=null)),value=source?.common_fields.find(f=>f.key===key&&f.code===0&&f.value!=null),item=el('span',undefined,'terminal-top-metric');item.dataset.metric=key;item.dataset.sourceRoom=source?.room||'';item.dataset.sourceDevice=source?.id||'';item.innerHTML=terminalIcon(kind);item.append(el('span',(key==='pm2.5-density'?'PM2.5 ':'')+(value?String(value.value)+unit:'—')));if(value&&source.room!==room)item.append(el('small',source.room||'其他房间','metric-source-room'));item.title=(source?((source.room||'未分配房间')+' · '+source.name+' · '):'')+label+(value?'':'暂无读数');item.setAttribute('aria-label',label+'：'+(value?String(value.value)+unit+'，来源'+(source.room||'未分配房间'):'暂无读数'));metrics.append(item);
+  const candidates=[...localDevices,...devices.filter(d=>!inRoom(d))].filter(d=>d.connectivity!=='offline'&&d.state!=='unavailable'),source=candidates.find(d=>(d.common_fields||[]).some(f=>f.key===key&&f.code===0&&f.value!=null)),value=source?.common_fields.find(f=>f.key===key&&f.code===0&&f.value!=null),item=el('span',undefined,'terminal-top-metric');item.dataset.metric=key;item.dataset.sourceRoom=source?.room||'';item.dataset.sourceDevice=source?.id||'';item.innerHTML=terminalIcon(kind);item.append(el('span',(key==='pm2.5-density'?'PM2.5 ':'')+(value?String(value.value)+unit:'—')));if(value&&source.room!==room)item.append(el('small',source.room||'其他房间','metric-source-room'));item.title=(source?((source.room||'未分配房间')+' · '+source.name+' · '):'')+label+(value?'':'暂无读数');item.setAttribute('aria-label',label+'：'+(value?String(value.value)+unit+'，来源'+(source.room||'未分配房间'):'暂无读数'));metrics.append(item);
  }
  const local=(s.terminals||[]).find(t=>t.id===s.id)||{id:s.id,self:true,online:s.running!==false,resources:s.resources||{}};const captureIcons=el('div',undefined,'home-capture-icons');for(const key of ['audio','video'])captureIcons.append(terminalCaptureIcon(s,local,key));metrics.append(captureIcons);if(cameras.length)metrics.append(homeRoomPreview(s,cameras));top.append(metrics,el('span',new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false}),'terminal-clock'));main.append(top);
  const layout=el('div',undefined,'control-layout'),primary=el('section',undefined,'control-primary'),grid=el('div',undefined,'control-devices');
  const mobile=!s.desktop&&['android','ios'].includes(s.resources?.platform);
- const browsing=!!view.id&&view.id!==s.room_id;
  if(mobile){layout.classList.add('home-mobile-layout');grid.classList.add('home-device-lane');}
  layout.dataset.scrollKey='home-layout:'+view.id;grid.dataset.scrollKey='home-devices:'+view.id;
- const arrangement=s.dashboard_layout?.rooms?.[view.id]||{};
  const {ordered,hidden}=homeDashboardArrangement(shown,arrangement);
- const arrange=shown.length&&view.id&&!browsing?homeDashboardLayoutButton(view,ordered,hidden):null;
- watchHomeRoomReturn(s,view);
+ const candidates=devices.filter(device=>!inRoom(device)&&householdRoomId(device,rooms));
+ const arrange=view.id&&(shown.length||candidates.length)?homeDashboardLayoutButton(view,ordered,hidden,extras,candidates,rooms,inRoom):null;
  const visible=ordered.filter(device=>!hidden.has(homeDashboardDeviceId(device)));
- if(arrange)homeDashboardDrag(grid,view,ordered,hidden,visible,arrange);
+ if(arrange)homeDashboardDrag(grid,view,ordered,hidden,extras,inRoom,visible,arrange);
  else for(const device of visible)grid.append(homeDeviceCard(device));
  if(shown.length&&!visible.length){
   const empty=el('div',undefined,'dashboard-layout-empty');
@@ -52,22 +45,8 @@ async function terminalHome(main,s,knownDevices){
  primary.append(grid);layout.append(primary);main.append(layout);
  const bottom=el('div',undefined,'home-dashboard-bottom'+(mobile?' home-mobile-bottom':''));
  if(mobile&&visible.length)bottom.append(homeDashboardThumbnails(grid,visible,view.id));
- const action=browsing?homeDashboardMoveButton(s,view):arrange;
- if(action){grid.classList.add('has-dashboard-arrange');bottom.append(action);}
+ if(arrange){grid.classList.add('has-dashboard-arrange');bottom.append(arrange);}
  if(bottom.children.length)main.append(bottom);
-}
-function homeDashboardMoveButton(s,view){
- const move=btn('切换当前设备到该房间',async()=>{
-  const context=homeRoomIdleContext;if(context)context.busy=true;
-  try{
-   await api('rooms.assign',{target:s.id,room_id:view.id,source:'home_move'});
-   homeRoomViews.set(s.id,view.id);
-   try{localStorage.setItem('xiaoyun.home-room.'+s.id,view.id)}catch{}
-   state=await api('state',{view:'总览'});if(current==='总览')await render({snapshot:state});
-  }finally{if(context)context.busy=false}
- },'dashboard-arrange home-room-move');
- move.title='将'+(s.name||s.resources?.name||'当前终端')+'的实际位置设为'+view.name;
- return move;
 }
 function homeDashboardThumbnails(grid,devices,roomId){
  const strip=el('div',undefined,'home-device-thumbnails');
@@ -137,14 +116,15 @@ function homeDashboardArrangement(devices,settings){
  return {ordered:sortHouseholdDevices(devices).sort((a,b)=>(ranks.get(homeDashboardDeviceId(a))??Infinity)-(ranks.get(homeDashboardDeviceId(b))??Infinity)||Number(terminal(a))-Number(terminal(b))),
   hidden:new Set(settings.hidden||[])};
 }
-async function saveHomeDashboardLayout(view,order,hidden){
- const result=await api('dashboard.layout.save',{room_id:view.id,order:order.map(homeDashboardDeviceId),hidden:[...hidden]});
+async function saveHomeDashboardLayout(view,order,hidden,extras){
+ const result=await api('dashboard.layout.save',{room_id:view.id,order:order.map(homeDashboardDeviceId),hidden:[...hidden],extras:[...extras]});
  state.dashboard_layout=result.value;
 }
 let homeDashboardDragBusy=false;
-function homeDashboardDrag(grid,view,ordered,hidden,visible,arrange){
+function homeDashboardDrag(grid,view,ordered,hidden,extras,inRoom,visible,arrange){
  const cards=new Map();
- const trash=el('div','拖到这里隐藏','dashboard-drag-trash');
+ const trash=el('div',undefined,'dashboard-drag-trash'),trashLabel=el('span');
+ trash.append(trashLabel);
  trash.prepend(document.createRange().createContextualFragment(icon('M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7')));
  const ghost=el('div',undefined,'dashboard-drag-ghost');
  let drag=null,ignoreClick=false,scrollFrame=0;
@@ -199,6 +179,7 @@ function homeDashboardDrag(grid,view,ordered,hidden,visible,arrange){
    drag.tile.classList.add('dashboard-drag-source');
    grid.classList.add('dashboard-dragging');
    ghost.textContent=cards.get(drag.tile).name||homeDashboardDeviceId(cards.get(drag.tile));
+   trashLabel.textContent=inRoom(cards.get(drag.tile))?'拖到这里隐藏':'拖到这里移出总控';
    document.body.append(trash,ghost);
    scrollFrame=requestAnimationFrame(scrollDuringDrag);
   }
@@ -215,14 +196,17 @@ function homeDashboardDrag(grid,view,ordered,hidden,visible,arrange){
   grid.classList.remove('dashboard-dragging');trash.remove();ghost.remove();
   try{
    if(!dropping||(!hide&&!target))return;
-   const device=cards.get(tile),order=[...ordered],visibility=new Set(hidden);
-   if(hide)visibility.add(homeDashboardDeviceId(device));
+   const device=cards.get(tile),id=homeDashboardDeviceId(device),order=[...ordered],visibility=new Set(hidden),pinned=new Set(extras);
+   if(hide){
+    if(inRoom(device))visibility.add(id);
+    else{pinned.delete(id);visibility.delete(id);order.splice(order.indexOf(device),1);}
+   }
    else{
     const destination=order.indexOf(cards.get(target));
     order.splice(order.indexOf(device),1);
     order.splice(destination,0,device);
    }
-   await saveHomeDashboardLayout(view,order,visibility);
+   await saveHomeDashboardLayout(view,order,visibility,pinned);
    homeDashboardDragBusy=false;
    if(current==='总览'&&grid.isConnected)await render({snapshot:state,preserve:true});
   }catch(error){notify(error.message,false,'global','error')}
@@ -234,43 +218,76 @@ function homeDashboardDrag(grid,view,ordered,hidden,visible,arrange){
   ignoreClick=false;event.preventDefault();event.stopImmediatePropagation();
  },true);
 }
-function homeDashboardLayoutButton(view,devices,hidden){
+function homeDashboardLayoutButton(view,devices,hidden,extras,candidates,rooms,inRoom){
  const button=btn('',()=>{
   const dialog=modal('排布 · '+view.name);dialog.classList.add('dashboard-layout-dialog');
-  const order=[...devices],visibility=new Set(hidden),list=el('ol',undefined,'dashboard-layout-list');
+  const order=[...devices],visibility=new Set(hidden),pinned=new Set(extras),list=el('ol',undefined,'dashboard-layout-list');
+  const add=btn('添加其他房间设备',()=>homeDashboardAddDevices(candidates.filter(device=>!pinned.has(homeDashboardDeviceId(device))),rooms,selected=>{
+   for(const device of selected){
+    const id=homeDashboardDeviceId(device);
+    visibility.delete(id);pinned.add(id);order.push(device);
+   }
+   paint();
+  }),'dashboard-layout-add');
   const action=(title,path,run)=>{
    const control=el('button',undefined,'dashboard-layout-step');control.type='button';control.title=title;control.setAttribute('aria-label',title);control.innerHTML=icon(path);control.onclick=run;return control;
   };
   function paint(focusIndex,actionIndex){
    list.replaceChildren();
    order.forEach((device,index)=>{
-    const id=homeDashboardDeviceId(device),off=visibility.has(id),row=el('li',undefined,'dashboard-layout-row');
+    const id=homeDashboardDeviceId(device),added=!inRoom(device),off=visibility.has(id),row=el('li',undefined,'dashboard-layout-row');
     row.dataset.hidden=String(off);
     const number=el('span',String(index+1).padStart(2,'0'),'dashboard-layout-number');
     const kind=el('span',undefined,'dashboard-layout-icon');kind.innerHTML=terminalIcon(householdDeviceGroup(device)===2?'terminal':householdDeviceGroup(device)===1?'camera':householdDeviceGroup(device)===3?'levels':'power');
-    const name=el('strong',device.name||id),status=el('span',off?'已隐藏':'显示中','dashboard-layout-state'),controls=el('div',undefined,'dashboard-layout-actions');
+    const name=el('div',undefined,'dashboard-layout-name');name.append(el('strong',device.name||id));
+    if(added)name.append(el('small',rooms.find(room=>room.id===householdRoomId(device,rooms))?.name||device.room||'其他房间'));
+    const status=el('span',off?'已隐藏':'显示中','dashboard-layout-state'),controls=el('div',undefined,'dashboard-layout-actions');
     function move(delta){
      const next=index+delta;[order[index],order[next]]=[order[next],order[index]];
      paint(next,delta<0?0:1);
     }
     const up=action('上移 '+device.name,'m6 15 6-6 6 6',()=>move(-1)),down=action('下移 '+device.name,'m6 9 6 6 6-6',()=>move(1));
     up.disabled=index===0;down.disabled=index===order.length-1;
-    const toggle=action((off?'显示 ':'隐藏 ')+device.name,off?'M3 3l18 18 M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6z':'M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6',()=>{
+    const toggle=action((added?'移出总控 ':off?'显示 ':'隐藏 ')+device.name,added?'M5 12h14':off?'M3 3l18 18 M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6z':'M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6',()=>{
+     if(added){pinned.delete(id);visibility.delete(id);order.splice(index,1);paint(Math.min(index,order.length-1),2);return}
      if(off)visibility.delete(id);else visibility.add(id);paint(index,2);
     });
-    toggle.setAttribute('aria-pressed',String(off));controls.append(up,down,toggle);row.append(number,kind,name,status,controls);list.append(row);
+    if(!added)toggle.setAttribute('aria-pressed',String(off));controls.append(up,down,toggle);row.append(number,kind,name,status,controls);list.append(row);
    });
    if(focusIndex!==undefined){
     const buttons=list.children[focusIndex]?.querySelectorAll('button');
     (buttons?.[actionIndex]?.disabled?buttons[1-actionIndex]:buttons?.[actionIndex])?.focus();
    }
   }
-  paint();dialog.append(list,toolbar(btn('取消',()=>dialog.remove()),btn('保存排布',async()=>{
-   await saveHomeDashboardLayout(view,order,visibility);
+  paint();dialog.append(add,list,toolbar(btn('取消',()=>dialog.remove()),btn('保存排布',async()=>{
+   await saveHomeDashboardLayout(view,order,visibility,pinned);
    dialog.remove();await render({snapshot:state});
   },'primary')));
  },'dashboard-arrange');
  button.innerHTML=terminalIcon('settings');button.title='调整房间设备排布';button.append(el('span','排布'));button.setAttribute('aria-label','排布');return button;
+}
+
+function homeDashboardAddDevices(candidates,rooms,onAdd){
+ const dialog=modal('添加其他房间设备',{stack:true});
+ dialog.classList.add('dashboard-layout-dialog');
+ const list=el('div',undefined,'dashboard-add-list'),selected=new Set();
+ const confirm=btn('添加选中设备',()=>{onAdd([...selected]);dialog.remove()},'primary');
+ confirm.disabled=true;
+ for(const room of householdRoomGroups(candidates,rooms)){
+  const group=el('section',undefined,'dashboard-add-room');
+  group.append(el('h3',room.name));
+  for(const device of sortHouseholdDevices(room.items)){
+   const check=el('input'),row=el('label',undefined,'dashboard-add-device');
+   check.type='checkbox';check.onchange=()=>{
+    if(check.checked)selected.add(device);else selected.delete(device);
+    confirm.disabled=!selected.size;
+   };
+   row.append(check,el('span',device.name||homeDashboardDeviceId(device)));group.append(row);
+  }
+  list.append(group);
+ }
+ if(!candidates.length)list.append(el('p','没有可添加的其他房间设备。','muted'));
+ dialog.append(list,toolbar(btn('取消',()=>dialog.remove()),confirm));
 }
 
 function terminalCaptureIcon(s,t,key){

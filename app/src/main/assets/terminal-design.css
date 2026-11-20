@@ -212,3 +212,17 @@ main[data-page="设备"]{display:flex;flex-direction:column}main[data-page="设�
  .home-device-thumbnail :is(.product-render,.product-vector,svg){width:100%;height:100%;margin:0;filter:none}
  .home-device-thumbnail .product-device:after{inset:6px}
 }
+main[data-page="组网"]{display:flex;flex-direction:column;overflow:hidden;min-height:0}
+main[data-page="组网"]>.section-tabs{flex:none}
+.terminal-room-toolbar{padding-bottom:6px}
+main[data-page="组网"] .terminal-room-list{position:relative;flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding:9px 3px 20px}
+.terminal-room-list .device-room-section{min-width:0}
+.dashboard-layout-name{min-width:0;display:flex;flex-direction:column;gap:2px}
+.dashboard-layout-name small{color:var(--accent);font-size:11px;overflow-wrap:anywhere}
+.dashboard-layout-dialog .dashboard-layout-add{margin:0 0 9px;color:var(--accent)}
+.dashboard-add-list{display:grid;gap:10px}
+.dashboard-add-room{border:1px solid var(--border);border-radius:10px;padding:4px 10px;background:var(--surface2)}
+.dashboard-add-room h3{margin:5px 0;color:var(--accent);font-size:12px;font-weight:500}
+.dashboard-add-room .dashboard-add-device{display:flex;align-items:center;gap:9px;padding:8px 0;margin:0;color:var(--ink);cursor:pointer}
+.dashboard-add-device+.dashboard-add-device{border-top:1px solid var(--border)}
+.dashboard-add-room .dashboard-add-device input{width:17px;height:17px;margin:0;flex:none;accent-color:var(--accent)}
