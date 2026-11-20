@@ -350,11 +350,36 @@ async function lifeEventsPage(main){
  addTab('timeline','家庭时间线',panel=>{panel.append(timeline);return loadTimeline()});
  addTab('summary','生活摘要',panel=>{panel.append(summary);return loadSummary()});activate(0);
 }
-function settingsPage(main,s){pageHeading(main,'设置','家庭终端的偏好与服务');const grid=el('div',undefined,'settings-sections');const section=(title,kind,items)=>{const c=el('section',undefined,'settings-section'),h=el('h3');h.innerHTML=terminalIcon(kind);h.append(el('span',title));c.append(h);for(const[label,detail,fn]of items){const b=el('button',undefined,'settings-row'),text=el('span');text.append(el('strong',label),el('small',detail));b.append(text,el('span','›','settings-chevron'));b.onclick=async()=>{try{await fn()}catch(e){notify(e.message)}};c.append(b)}grid.append(c)};
- section('语音与感知','mic',[['助手名称',assistantName()+' · 名称与唤醒称呼',assistantNameSettings],['语音识别','关键词、切片与连续对话',()=>nodeSettings('asr')],['音色与语速','语音合成模型与播放速度',()=>nodeSettings('tts')],['视频感知','门控分析、录像与空间预算',()=>nodeSettings('video')]]);
- section('家庭与连接','home',[['本机名称',s.name||terminalDisplayName(s,{id:s.id}),()=>terminalNameEditor()],['房间与本机位置',s.room||'设置本机房间',()=>terminalGo('房间')],['米家账号','登录、设备与房间同步',xiaomiPanel],['Home Assistant','接入地址与授权',homeAssistantPanel],['家庭组网','发现终端与共享资源',()=>terminalGo('组网')]]);
- section('外观与日常','levels',[['主题配色','深海蓝、墨绿、暖白等',()=>{const d=modal('主题配色');appearancePanel(d)}],['待机与唤醒','简约表情、黑屏与关注唤醒',standbySettings],['记忆归档','归档周期与生活事件',()=>nodeSettings('archive')],['日常聆听',s.microphone?'已开启，点击暂停':'已暂停，点击开启',async()=>{await api(s.microphone?'microphone.stop':'microphone.start');render()}]]);
- section('模型与服务','settings',[...(s.resources?.night_screen?[['高级设置','夜间模式、定时息屏与自动照明',nightAdvancedSettings]]:[]),['云模型授权','千问、DeepSeek、小米',providerAuthorizations],['模型资源','云端接入、网关与端侧模型',()=>terminalGo('模型')],['应用更新','检查并安装家庭发布的新版本',async()=>{applicationUpdateDialog()}],['停止管家','释放模型、录像与组网资源',async()=>{await api('system.stop');await sleep(500);render()}]]);main.append(grid)}
+function settingsPage(main,s){
+ const grid=el('div',undefined,'settings-sections settings-overview');
+ const sections=[
+  ['当前终端','settings',[
+   ['终端名称',terminalDisplayName(s,{id:s.id,name:s.name}),()=>terminalNameEditor()],
+   ['所在房间',s.room||'未设置',terminalRoomPicker],
+   ['待机与唤醒','待机画面、闲置时间',standbySettings],
+   ...(s.resources?.night_screen?[['高级设置','夜间模式与音视频定时',nightAdvancedSettings]]:[])
+  ]],
+  ['助手偏好','mic',[
+   ['助手名称',assistantName(),assistantNameSettings],
+   ['主题配色','选择控制界面配色',()=>appearancePanel(modal('主题配色'))],
+   ['音色与语速','播报声音和播放速度',()=>nodeSettings('tts')]
+  ]],
+  ['连接与系统','home',[
+   ['Home Assistant','接入地址与授权',homeAssistantPanel],
+   ['应用更新','检查并安装新版本',applicationUpdateDialog],
+   ['停止管家','停止本机服务并释放资源',async()=>{await api('system.stop');await sleep(500);render()}]
+  ]]
+ ];
+ for(const [title,kind,items]of sections){
+  const section=el('section',undefined,'settings-section'),heading=el('h3');heading.innerHTML=terminalIcon(kind);heading.append(el('span',title));section.append(heading);
+  for(const [label,detail,open]of items){
+   const button=btn('',open,'settings-row'),text=el('span');
+   text.append(el('strong',label),el('small',detail));button.append(text,el('span','›','settings-chevron'));section.append(button);
+  }
+  grid.append(section);
+ }
+ main.append(grid);
+}
 function privateSettings(title,fields){const d=modal(title),inputs={};d.append(el('p','留空保留现有配置；凭据仅加密保存在本机。','muted'));for(const[k,label,value]of fields)inputs[k]=field(d,label,value,/Key|Token/.test(k)?'password':'text');d.append(btn('保存连接',async()=>{const values=Object.fromEntries(Object.entries(inputs).filter(([,v])=>v.value.trim()).map(([k,v])=>[k,v.value.trim()]));if(!Object.keys(values).length)throw Error('请填写要更新的配置');await api('private',values);d.remove();notify('连接配置已保存')},'primary'))}
 function modelConnectionSettings(){const d=modal('模型与连接'),entries=[['文字模型',[['modelUrl','API 地址 /v1',''],['modelKey','API Key',''],['model','模型名称','']]],['视觉模型',[['visionUrl','视觉 API 地址 /v1',''],['visionKey','API Key',''],['visionModel','模型名称','']]],['公开搜索',[['searchUrl','HTTPS JSON 搜索接口','']]],['家庭认证',[['familyKey','已有家庭密钥（至少32字符）','']]]];for(const[name,fields]of entries)d.append(btn(name,()=>privateSettings(name,fields),'settings-row'));d.append(btn('登记米家 LAN 设备',()=>{const p=modal('米家局域网连接'),inputs={};for(const[k,label]of[['did','稳定设备 ID'],['name','名称'],['ip','局域网 IP'],['token','32位设备 Token'],['urn','MIoT 规格 URN'],['room','房间']])inputs[k]=field(p,label,'',k==='token'?'password':'text');p.append(btn('保存私有授权',async()=>{await api('miio.add',Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value])));p.remove();notify('设备已保存')},'primary'))}))}
 function standbySettings(){const d=modal('待机与唤醒'),select=el('select');for(const[v,label]of Object.entries({black:'纯黑',eyes:'简约动态表情',camera:'摄像头画面',scenery:'风景',none:'不待机'})){const o=el('option',label);o.value=v;select.append(o)}select.value=cfg('standby').mode||'black';d.append(el('label','待机显示'),select);const delay=field(d,'闲置多少秒待机（0关闭）',cfg('standby').seconds??120,'number');let wake=!!cfg('standby').wakeOnAttention;appendSwitch(d,'有人面对终端时唤醒',wake,async v=>wake=v);d.append(btn('保存',async()=>{await api('configure',{key:'standby',value:{mode:select.value,seconds:Math.max(0,+delay.value),wakeOnAttention:wake}});d.remove()},'primary'),btn('立即待机',()=>{d.remove();standby()}))}

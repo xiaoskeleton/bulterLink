@@ -88,6 +88,7 @@
 .mesh-toolbar.section-tabs{align-items:center;gap:4px 8px;margin-bottom:10px}
 .mesh-toolbar .terminal-roster-status{margin-inline-start:auto;white-space:nowrap}
 .mesh-toolbar .mesh-invitation{white-space:nowrap;margin:0}
+.settings-sections.settings-overview{grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));align-items:start}
 @media(max-height:540px), (max-width:600px){
  .mesh-toolbar.section-tabs{gap:3px 5px;margin-bottom:7px}
  .mesh-toolbar.section-tabs button{min-height:34px;margin:0;padding:4px 8px;font-size:11px;white-space:nowrap}
