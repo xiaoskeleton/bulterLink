@@ -1,4 +1,5 @@
 import AVKit
+import CoreBluetooth
 import SwiftUI
 import WebKit
 
@@ -14,6 +15,7 @@ private struct HouseholdView: View {
     @State private var node: MeshNode?
     @State private var assets: URL?
     @State private var startupError: String?
+    @State private var hardwarePermissions = HardwarePermissions()
 
     var body: some View {
         Group {
@@ -39,6 +41,7 @@ private struct HouseholdView: View {
                 try node.start()
                 self.assets = assets
                 self.node = node
+                hardwarePermissions.prepare()
             } catch { startupError = error.localizedDescription }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -79,7 +82,7 @@ private struct HouseholdWeb: UIViewRepresentable {
             let json = String(decoding: data, as: UTF8.self)
             view?.callAsyncJavaScript("window.homeEvent?.(JSON.parse(event))", arguments: ["event":json], in: nil, in: .page, completionHandler: nil)
         }
-        view.loadFileURL(assets.appendingPathComponent("index.html"), allowingReadAccessTo: assets)
+        context.coordinator.load(view)
         return view
     }
 
@@ -117,18 +120,28 @@ private struct HouseholdWeb: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate {
         let node: MeshNode
-        private let entry: URL
+        private var entry: URL
+        private let builtin: URL
+        private let presentation: IOSPresentationBundle
 
         init(node: MeshNode, assets: URL) {
             self.node = node
+            builtin = assets
+            presentation = IOSPresentationBundle(assets: assets)
             entry = assets.appendingPathComponent("index.html").standardizedFileURL
+        }
+
+        func load(_ webView: WKWebView) {
+            let root = presentation.active()?.directory ?? builtin
+            entry = root.appendingPathComponent("index.html").standardizedFileURL
+            webView.loadFileURL(entry, allowingReadAccessTo: root)
         }
 
         func userContentController(_ userContentController: WKUserContentController,
                                    didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
             guard message.frameInfo.isMainFrame, allowed(message.frameInfo.request.url),
                   let payload = message.body as? Fields, let op = payload["operation"] as? String, op.count <= 160,
-                  let body = payload["data"] as? String, body.utf8.count <= 4_000_000 else {
+                  let body = payload["data"] as? String, body.utf8.count <= 6_000_000 else {
                 replyHandler(nil, "无效的本机操作")
                 return
             }
@@ -136,7 +149,15 @@ private struct HouseholdWeb: UIViewRepresentable {
                 let result: Fields
                 do {
                     let data = try object(Data(body.utf8))
-                    if op == "recordings.open" {
+                    if ["presentation.status", "presentation.install", "presentation.rollback"].contains(op) {
+                        result = try presentation.run(op, data)
+                        if op != "presentation.status", let view = message.webView {
+                            Task { @MainActor [weak self, weak view] in
+                                try? await Task.sleep(for: .milliseconds(250))
+                                if let view { self?.load(view) }
+                            }
+                        }
+                    } else if op == "recordings.open" {
                         guard node.running else { throw MeshError("家庭服务没有运行") }
                         let url = try await node.playableRecording(data)
                         try play(url, offset: (data["offset_seconds"] as? NSNumber)?.doubleValue ?? 0,
@@ -170,8 +191,98 @@ private struct HouseholdWeb: UIViewRepresentable {
             decisionHandler(allowed(action.request.url) ? .allow : .cancel)
         }
 
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard let version = presentation.active()?.version else { return }
+            webView.evaluateJavaScript("typeof render === 'function' && !!document.querySelector('main')") { [weak self, weak webView] result, _ in
+                guard let self, let webView, self.presentation.active()?.version == version,
+                      (result as? Bool) != true else { return }
+                _ = try? self.presentation.run("presentation.rollback", [:])
+                self.load(webView)
+            }
+        }
+
         private func allowed(_ url: URL?) -> Bool {
             url?.isFileURL == true && url?.standardizedFileURL.path == entry.path
         }
+    }
+}
+
+@MainActor
+private final class HardwarePermissions: NSObject, CBCentralManagerDelegate {
+    private var bluetooth: CBCentralManager?
+    private var prepared = false
+
+    func prepare() {
+        guard !prepared else { return }
+        prepared = true
+        Task {
+            if AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) != nil,
+               AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined {
+                _ = await AVCaptureDevice.requestAccess(for: .video)
+            }
+            if CBManager.authorization == .notDetermined {
+                bluetooth = CBCentralManager(delegate: self, queue: nil, options: [CBCentralManagerOptionShowPowerAlertKey: false])
+            }
+        }
+    }
+
+    nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {}
+}
+
+@MainActor
+private final class IOSPresentationBundle {
+    private let assets: URL
+    private let manager = FileManager.default
+    private var root: URL {
+        manager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ButlerMesh", isDirectory: true)
+            .appendingPathComponent("presentation", isDirectory: true)
+    }
+
+    private var pointer: URL { root.appendingPathComponent("active") }
+
+    init(assets: URL) { self.assets = assets }
+
+    func active() -> (version: String, directory: URL)? {
+        guard let version = try? String(contentsOf: pointer, encoding: .utf8),
+              version.range(of: "^[A-Za-z0-9_-]{1,48}$", options: .regularExpression) != nil else { return nil }
+        let dir = root.appendingPathComponent("v-" + version, isDirectory: true)
+        return manager.fileExists(atPath: dir.appendingPathComponent("index.html").path) ? (version, dir) : nil
+    }
+
+    func run(_ operation: String, _ bundle: Fields) throws -> Fields {
+        if operation == "presentation.status" { return ["version": active()?.version ?? "builtin"] }
+        if operation == "presentation.rollback" {
+            if manager.fileExists(atPath: pointer.path) { try manager.removeItem(at: pointer) }
+            return ["version": "builtin"]
+        }
+        let rules = try SharedMeshRules(assets: assets)
+        guard let schema = bundle["schema"] as? Int, let version = bundle["version"] as? String,
+              let files = bundle["files"] as? [String: String],
+              rules.presentationManifest(schema: schema, version: version, files: Array(files.keys)) else {
+            throw MeshError("网页包格式或版本无效")
+        }
+        let target = root.appendingPathComponent("v-" + version, isDirectory: true)
+        guard !manager.fileExists(atPath: target.path) else { throw MeshError("此版本已导入，请使用新的网页包版本号") }
+        let stage = root.appendingPathComponent("stage-" + UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: stage, withIntermediateDirectories: true)
+        defer { if manager.fileExists(atPath: stage.path) { try? manager.removeItem(at: stage) } }
+        var total = 0
+        for (name, contents) in files {
+            guard contents.utf8.count <= 3_200_000, let bytes = Data(base64Encoded: contents),
+                  bytes.base64EncodedString() == contents else { throw MeshError("网页文件编码无效") }
+            total += bytes.count
+            guard total <= 4_000_000 else { throw MeshError("网页包过大") }
+            let file = stage.appendingPathComponent(name)
+            try manager.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try bytes.write(to: file)
+        }
+        let html = try String(contentsOf: stage.appendingPathComponent("index.html"), encoding: .utf8)
+        guard rules.presentationEntry(html, files: Array(files.keys)) else {
+            throw MeshError("网页包缺少启动入口")
+        }
+        try manager.moveItem(at: stage, to: target)
+        try Data(version.utf8).write(to: pointer, options: .atomic)
+        return ["version": version]
     }
 }

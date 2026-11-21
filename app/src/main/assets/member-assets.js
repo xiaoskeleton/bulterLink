@@ -146,3 +146,30 @@ async function memberVoiceCapture(memberId,device,onSaved=()=>{}){
 }
 function memberAddWizard(){const d=modal('添加家庭成员');d.classList.add('member-add-wizard');let member=null,step=0;function paint(){d.replaceChildren();const progress=el('div',undefined,'member-wizard-progress');for(const [i,label]of ['基础资料','照片','声纹'].entries()){const item=el('span',(i+1)+' · '+label,i===step?'current':i<step?'complete':'');progress.append(item)}const heading=el('div',undefined,'dialog-heading');heading.append(el('h2','添加家庭成员'),btn('×',()=>d.remove(),'drawer-close'));d.append(heading,progress);if(step===0){const form=el('div',undefined,'member-wizard-form'),name=field(form,'称呼'),kind=el('select'),details=el('textarea');kind.setAttribute('aria-label','成员类型');for(const [value,label]of [['person','家人'],['pet','宠物']]){const o=el('option',label);o.value=value;kind.append(o)}details.setAttribute('aria-label','基础资料');details.placeholder='关系、喜好、习惯等，也可以以后补充';const typeField=el('label',undefined,'form-field'),detailsField=el('label',undefined,'form-field member-wide');typeField.append(el('span','成员类型','form-label'),kind);detailsField.append(el('span','基础资料','form-label'),details);form.append(typeField,detailsField);d.append(form,toolbar(btn('取消',()=>d.remove()),btn('保存并继续',async()=>{if(!name.value.trim())throw Error('请填写成员称呼');const r=await api('member.create',{name:name.value.trim(),kind:kind.value,details:details.value});member=r.member;if(!member?.id)throw Error('未返回成员资料');state.data['people/'+member.id+'/profile']=member;step=1;paint();scheduleRefresh()},'primary')));return}if(step===1){d.append(el('p','为'+member.name+'添加形象照片，便于管家识别。','muted'),toolbar(btn('暂时跳过',next),btn('预览摄像头并拍照',()=>memberPhotoCapture(member.id,null,next),'primary')));return}d.append(el('p','录入声纹后，管家可以识别'+member.name+'的声音。','muted'),toolbar(btn('暂时跳过',finish),btn('录制声纹',()=>memberVoiceCapture(member.id,null,finish),'primary')))}function next(){if(member.kind==='pet')return finish();step=2;paint()}function finish(){d.remove();memberDetailsCache.delete(member.id);scheduleRefresh();notify('成员已添加，资料会在家庭终端间同步')}paint();return d}
 function applicationUpdateDialog(){const d=modal('应用更新'),status=el('p','正在读取更新状态…','muted'),install=btn('安装更新',async()=>{const r=await api('update.install');status.textContent=r.permission_required?'请允许安装更新，返回后再次点击安装。':r.system_confirmation?'请完成系统安装确认。':'安装已请求'},'primary'),check=btn('检查更新',async()=>{check.disabled=true;status.textContent='正在检查网内所有终端，下载最新可用版本…';try{const r=await api('update.check');status.textContent=r.ready?'新版 '+r.version+' 已下载并通过签名校验':'已是最新版本';install.disabled=!r.ready}finally{check.disabled=false}});install.disabled=true;d.append(status,toolbar(check,install));async function refresh(){try{const s=await api('update.status');if(!d.isConnected)return;install.disabled=!s.ready;if(s.state==='downloading')status.textContent='正在下载 '+s.version+'：'+Math.round(s.received/s.bytes*100)+'%';else if(s.ready)status.textContent='当前 '+s.installed_version+' · 可安装 '+s.version;else if(s.state==='error')status.textContent=s.error;else if(s.state==='checking')status.textContent='正在检查家庭网络中的安装包…';else status.textContent='当前版本 '+s.installed_version+' · 每次入网和重连自动检查更新'}catch(e){status.textContent=e.message}}refresh();const timer=setInterval(()=>{if(!d.isConnected){clearInterval(timer);return}refresh()},1000);return d}
+
+function presentationUpdateDialog(){
+ const dialog=modal('网页更新');
+ const status=el('p','正在读取网页版本…','muted');
+ const file=el('input');
+ file.type='file';file.accept='.json,application/json';file.setAttribute('aria-label','选择网页包');
+ const reload=()=>{if(!window.PresentationHost?.nativeReload)location.reload()};
+ const nativeChooser=typeof window.PresentationHost?.choose==='function';
+ const install=btn(nativeChooser?'选择并应用网页包':'应用网页包',async()=>{
+  if(nativeChooser){window.PresentationHost.choose();return}
+  const selected=file.files?.[0];
+  if(!selected||selected.size>6_000_000)throw Error('请选择有效的网页包文件');
+  let bundle;
+  try{bundle=JSON.parse(await selected.text())}catch{throw Error('网页包文件无法读取')}
+  status.textContent='正在验证并保存网页包…';
+  await api('presentation.install',bundle);
+  reload();
+ },'primary');
+ install.disabled=!nativeChooser;file.hidden=nativeChooser;file.onchange=()=>install.disabled=!file.files?.length;
+ const rollback=btn('恢复内置网页',async()=>{await api('presentation.rollback');reload()});
+ rollback.disabled=true;
+ dialog.append(status,el('p','只导入你信任的网页包。界面会重新加载。','muted'),file,toolbar(rollback,install));
+ api('presentation.status').then(result=>{
+  rollback.disabled=result.version==='builtin';
+  status.textContent=result.version==='builtin'?'当前使用应用内置网页':'当前网页版本 '+result.version;
+ }).catch(error=>status.textContent=error.message);
+}

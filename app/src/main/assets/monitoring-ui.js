@@ -47,6 +47,22 @@ function monitorMemberText(s,row,text){
   return label?name:match;
  });
 }
+function monitorObservationTitle(state,row,text){
+ if(row.kind!=='video_observation'||typeof text!=='string')return monitorMemberText(state,row,text);
+ const profiles=new Map(Object.entries(state.data||{}).flatMap(([key,profile])=>{
+  const id=key.match(/^people\/([^/]+)\/profile$/)?.[1];
+  return id&&profile?.name&&!['removed','merged','observed'].includes(profile.status)?[[id,profile.name]]:[];
+ }));
+ const names=new Set(profiles.values()),a=row.analysis||{};
+ const identified=new Set([...(Array.isArray(a.sightings)?a.sightings:[]),...(Array.isArray(a.activities)?a.activities:[]),...(Array.isArray(a.changes)?a.changes:[])].map(item=>item?.member_id).filter(Boolean));
+ const labeled=/(?:一[名位只条])?(?:(?:戴(?:着|有)?(?:[黑白金银](?:色)?(?:细)?框|金属(?:细)?框|无框|圆框|方框)?眼镜(?:的)?|[长短]发(?:的)?|成年|年轻|中年|棕色|褐色|米色|黑色|白色|灰色|黄色|卷毛|[长短]毛)){0,4}(?:男子|女子|男孩|女孩|男性|女性|人物|住户|宠物猫|猫咪|小猫|小狗|狗狗|犬只|猫|狗|犬)\s*[（(]\s*([^（）()]{1,40}?)\s*[）)]/gu;
+ return monitorMemberText(state,row,text.replace(labeled,(match,label)=>{
+  if(names.has(label))return label;
+  const reference=label.match(/^P([1-4])$/i);
+  const id=reference&&row.media?.member_reference_ids?.[Number(reference[1])-1];
+  return id&&identified.has(id)?profiles.get(id)||match:match;
+ }));
+}
 async function monitorRecordsPage(main,s,camera,filterHost){
  const period=el('select'),search=el('input'),filters=el('form',undefined,'monitor-filters camera-record-filters');
  for(const [value,label] of [['day','最近24小时'],['week','最近7天'],['all','所有保留记录']]){
@@ -76,7 +92,7 @@ async function monitorRecordsPage(main,s,camera,filterHost){
    const added=[];
    for(const row of result.records||[])if(['video_observation','rule_execution'].includes(row.kind)&&!records.has(row.event_key)){records.set(row.event_key,row);added.push(row)}
    before=result.before;more.hidden=!result.has_more||!before;
-   for(const row of added.sort((a,b)=>(b.at||b.timestamp||'').localeCompare(a.at||a.timestamp||''))){const item=el('article',undefined,'observation-card'),meta=el('div',undefined,'observation-meta'),kind={video_observation:'画面理解',video_error:'分析异常',video_structured_error:'结果格式异常',rule_execution:'规则已执行',rule_error:'规则执行异常'}[row.kind]||'监控事件';meta.append(el('span',monitorCameraName(s,row.camera)),el('time',monitorDate(row.at||row.timestamp)),el('span',kind,'observation-kind'));const badge=eventImportanceBadge(monitorHighestImportance(row.analysis?.event_operations));if(badge)meta.append(badge);if(row.kind==='video_observation'&&row.audio)meta.append(el('span',row.audio.audio_present?'音画联合':row.audio.clock_basis==='source_pcm_timestamps'&&!row.media?'音轨状态待核验 · 旧记录':'仅画面 · 未附音轨','observation-kind'));item.append(meta);const parsed=row.analysis||{},summary=monitorObservationSummary(row);item.append(el('p',monitorText(monitorMemberText(s,row,summary)),'observation-summary'));if(parsed.changes?.length)item.append(el('p',monitorText(parsed.changes),'observation-changes'));if(parsed.visible_objects?.length)item.append(el('small',monitorText(parsed.visible_objects),'observation-objects'));const risks=monitorObservationRisks(parsed);if(risks.length)item.append(el('p','需要关注：'+monitorText(risks.map(r=>r?.evidence||r?.kind).filter(Boolean)),'observation-risk'));const controls=toolbar();if(row.kind==='video_observation')controls.append(btn('查看分析详情',()=>monitorRecordDetail(s,row)));else controls.append(btn('查看详情',()=>{const d=modal(kind,{stack:true});d.append(el('pre',JSON.stringify(row,null,2)))}));item.append(controls);list.append(item)}
+   for(const row of added.sort((a,b)=>(b.at||b.timestamp||'').localeCompare(a.at||a.timestamp||''))){const item=el('article',undefined,'observation-card'),meta=el('div',undefined,'observation-meta'),kind={video_observation:'画面理解',video_error:'分析异常',video_structured_error:'结果格式异常',rule_execution:'规则已执行',rule_error:'规则执行异常'}[row.kind]||'监控事件';meta.append(el('span',monitorCameraName(s,row.camera)),el('time',monitorDate(row.at||row.timestamp)),el('span',kind,'observation-kind'));const badge=eventImportanceBadge(monitorHighestImportance(row.analysis?.event_operations));if(badge)meta.append(badge);if(row.kind==='video_observation'&&row.audio)meta.append(el('span',row.audio.audio_present?'音画联合':row.audio.clock_basis==='source_pcm_timestamps'&&!row.media?'音轨状态待核验 · 旧记录':'仅画面 · 未附音轨','observation-kind'));item.append(meta);const parsed=row.analysis||{},summary=monitorObservationSummary(row);item.append(el('p',monitorText(monitorObservationTitle(s,row,summary)),'observation-summary'));if(parsed.changes?.length)item.append(el('p',monitorText(parsed.changes),'observation-changes'));if(parsed.visible_objects?.length)item.append(el('small',monitorText(parsed.visible_objects),'observation-objects'));const risks=monitorObservationRisks(parsed);if(risks.length)item.append(el('p','需要关注：'+monitorText(risks.map(r=>r?.evidence||r?.kind).filter(Boolean)),'observation-risk'));const controls=toolbar();if(row.kind==='video_observation')controls.append(btn('查看分析详情',()=>monitorRecordDetail(s,row)));else controls.append(btn('查看详情',()=>{const d=modal(kind,{stack:true});d.append(el('pre',JSON.stringify(row,null,2)))}));item.append(controls);list.append(item)}
    status.textContent=records.size?'':camera?'当前机位没有匹配的分析记录。':'没有匹配的分析记录。';
   }catch(error){if(main.isConnected&&request===revision)status.textContent=error.message}
  }

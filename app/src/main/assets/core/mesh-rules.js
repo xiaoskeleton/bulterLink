@@ -5,6 +5,31 @@
       return Math.floor(size / 2) + 1;
     },
 
+    presentationPath(name) {
+      return typeof name === 'string' && name.length <= 140 &&
+        /^(?:(?:art|core)\/)?[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.(html|js|css|svg|png|jpg|jpeg|webp|woff2)$/.test(name);
+    },
+
+    presentationManifest(schema, version, files) {
+      return schema === 1 && typeof version === 'string' && /^[a-zA-Z0-9_-]{1,48}$/.test(version) &&
+        Array.isArray(files) && files.length <= 240 &&
+        files.includes('index.html') && files.includes('agent.js') && files.includes('ui.js') &&
+        version.toLowerCase() !== 'builtin' && new Set(files.map(name => String(name).toLowerCase())).size === files.length &&
+        files.every(name => this.presentationPath(name) &&
+          !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])\./i.test(name.split('/').pop()));
+    },
+
+    presentationEntry(html, names) {
+      if (typeof html !== 'string' || !html.includes('<script src="agent.js">') ||
+          !html.includes('<meta charset="UTF-8">')) return false;
+      const references = /\b(?:href|src)=["']([^"'#]+)["']/gi;
+      let match;
+      while ((match = references.exec(html)) !== null) {
+        if (!names.includes(match[1])) return false;
+      }
+      return true;
+    },
+
     objectArchiveBudget() {
       return {steps: 25, submitAt: 22};
     },

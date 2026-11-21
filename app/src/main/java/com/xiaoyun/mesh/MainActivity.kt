@@ -19,13 +19,147 @@ class MainActivity:Activity(){
  val events:(JSONObject)->Unit={event->runOnUiThread{if(::web.isInitialized&&!isDestroyed)web.evaluateJavascript("window.homeEvent?.("+event.toString()+");",null)}}
  override fun onCreate(b:Bundle?){super.onCreate(b);window.addFlags(128);window.decorView.systemUiVisibility=5894;val surface=android.widget.LinearLayout(this).apply{orientation=android.widget.LinearLayout.VERTICAL;gravity=android.view.Gravity.CENTER;setPadding(32,24,32,24);setBackgroundColor(android.graphics.Color.rgb(11,25,39))};val mark=android.widget.TextView(this).apply{text="小云";textSize=30f;setTextColor(android.graphics.Color.rgb(184,208,221));gravity=android.view.Gravity.CENTER};startupText=android.widget.TextView(this).apply{text="正在准备家庭终端…";textSize=15f;setPadding(0,18,0,18);setTextColor(android.graphics.Color.rgb(153,173,186));gravity=android.view.Gravity.CENTER};val progress=android.widget.ProgressBar(this);retry=android.widget.Button(this).apply{text="重新启动";visibility=android.view.View.GONE;setOnClickListener{initialize()}};surface.addView(mark);surface.addView(startupText);surface.addView(progress,android.widget.LinearLayout.LayoutParams(36,36));surface.addView(retry);setContentView(surface);initialize()}
  private fun initialize(){retry.visibility=android.view.View.GONE;startupText.text="正在准备家庭资料与服务…";startForegroundService(android.content.Intent(this,MeshService::class.java));bootstrap.submit{try{val n=MeshService.obtain(applicationContext);runOnUiThread{if(isDestroyed)return@runOnUiThread;node=n;attachWeb()}}catch(e:Throwable){android.util.Log.e("XiaoyunStartup","Initialization failed",e);runOnUiThread{if(!isDestroyed){startupText.text="启动未完成，请重试。原有资料已保留。";retry.visibility=android.view.View.VISIBLE}}}}}
- private fun attachWeb(){if(::web.isInitialized)return;web=WebView(this);web.settings.javaScriptEnabled=true;web.settings.domStorageEnabled=true;web.settings.mediaPlaybackRequiresUserGesture=false;web.settings.allowFileAccess=true;web.addJavascriptInterface(node,"Native");web.addJavascriptInterface(object{ @JavascriptInterface fun apply(value:Double){runOnUiThread{MeshService.node?.nightSignals?.illuminated=value>0;val attributes=window.attributes;attributes.screenBrightness=if(value<0)-1f else value.toFloat().coerceIn(.01f,1f);window.attributes=attributes}} },"NightScreen");web.addJavascriptInterface(object{ @JavascriptInterface fun request(kind:String){runOnUiThread{requestPermissions(arrayOf(if(kind=="camera")android.Manifest.permission.CAMERA else android.Manifest.permission.RECORD_AUDIO),if(kind=="camera")602 else 601)}} },"DevicePermissions");web.webViewClient=object:WebViewClient(){override fun shouldOverrideUrlLoading(v:WebView,r:WebResourceRequest)=!r.url.toString().startsWith("file:///android_asset/")};setContentView(web);MeshService.addListener(applicationContext,events);web.loadUrl("file:///android_asset/index.html");ProvisionImport(this).handle(intent);if(intent.getBooleanExtra("selfTest",false))node.pool.submit{val r=node.local("speech.test","{}");File(filesDir,"speech-test.json").writeText(r)}}
+ private val assetHost = "appassets.androidplatform.net"
+ private val entryUrl = "https://$assetHost/index.html"
+ private var pageGeneration = 0
+
+ private fun attachWeb() {
+  if (::web.isInitialized) return
+  web = WebView(this)
+  web.settings.javaScriptEnabled = true
+  web.settings.domStorageEnabled = true
+  web.settings.mediaPlaybackRequiresUserGesture = false
+  web.settings.allowFileAccess = false
+  web.settings.allowContentAccess = false
+  web.addJavascriptInterface(node, "Native")
+  web.addJavascriptInterface(object {
+   @JavascriptInterface fun apply(value: Double) { runOnUiThread {
+    MeshService.node?.nightSignals?.illuminated = value > 0
+    window.attributes = window.attributes.apply { screenBrightness = if (value < 0) -1f else value.toFloat().coerceIn(.01f, 1f) }
+   } }
+  }, "NightScreen")
+  web.addJavascriptInterface(object {
+   @JavascriptInterface fun request(kind: String) { runOnUiThread {
+    when (kind) {
+     "camera", "flashlight" -> requestPermissions(arrayOf(android.Manifest.permission.CAMERA), 602)
+     "microphone" -> requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 601)
+     "bluetooth" -> nearbyPermissions().takeIf { it.isNotEmpty() }?.let { requestPermissions(it, 603) }
+    }
+   } }
+  }, "DevicePermissions")
+  web.addJavascriptInterface(object {
+   @JavascriptInterface fun choose() = runOnUiThread {
+    val picker = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply {
+     addCategory(android.content.Intent.CATEGORY_OPENABLE)
+     type = "*/*"
+    }
+    try { startActivityForResult(picker, 604) }
+    catch (_: android.content.ActivityNotFoundException) { presentationMessage("系统文件选择器不可用") }
+   }
+  }, "PresentationHost")
+  web.webViewClient = object : WebViewClient() {
+   override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = request.url.toString() != entryUrl
+
+   override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+    if (request.url.scheme != "https" || request.url.host != assetHost) return super.shouldInterceptRequest(view, request)
+    val name = request.url.path?.removePrefix("/").orEmpty()
+    if (!name.matches(Regex("(?:[a-zA-Z0-9_-]+/)?[a-zA-Z0-9_-][a-zA-Z0-9_.-]*"))) return missingAsset()
+    val root = node.presentation.active()?.second
+    val installed = root?.let { File(it, name) }?.takeIf { it.isFile }
+    val input = runCatching { if (root == null) assets.open(name) else installed?.inputStream() }.getOrNull() ?: return missingAsset()
+    val mime = when (name.substringAfterLast('.')) {
+     "html" -> "text/html"; "css" -> "text/css"; "js" -> "text/javascript"; "svg" -> "image/svg+xml"
+     "png" -> "image/png"; "webp" -> "image/webp"; "jpg", "jpeg" -> "image/jpeg"; "woff2" -> "font/woff2"
+     else -> "application/octet-stream"
+    }
+    val headers = mapOf("Cache-Control" to "no-store", "Content-Security-Policy" to "frame-src 'none'; object-src 'none'; base-uri 'none'")
+    return WebResourceResponse(mime, if (mime.startsWith("text/")) "UTF-8" else null, 200, "OK", headers, input)
+   }
+
+   override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+    super.onPageStarted(view, url, favicon)
+    val generation = ++pageGeneration
+    val version = node.presentation.active()?.first ?: return
+    view.postDelayed({
+     if (isDestroyed || generation != pageGeneration) return@postDelayed
+     view.evaluateJavascript("typeof render === 'function' && !!document.querySelector('main')", { value ->
+      if (!isDestroyed && generation == pageGeneration && value != "true" && node.presentation.active()?.first == version) {
+       node.presentation.run("presentation.rollback", "{}")
+       view.loadUrl(entryUrl)
+      }
+     })
+    }, 8000)
+   }
+  }
+  setContentView(web)
+  MeshService.addListener(applicationContext, events)
+  web.loadUrl(entryUrl)
+  ProvisionImport(this).handle(intent)
+  requestInitialHardwarePermissions()
+  if (intent.getBooleanExtra("selfTest", false)) node.pool.submit {
+   File(filesDir, "speech-test.json").writeText(node.local("speech.test", "{}"))
+  }
+ }
+
+ private fun missingAsset() = WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(byteArrayOf()))
+
+ private fun nearbyPermissions(): Array<String> =
+  if (android.os.Build.VERSION.SDK_INT >= 31 && packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_BLUETOOTH))
+   arrayOf(android.Manifest.permission.BLUETOOTH_SCAN, android.Manifest.permission.BLUETOOTH_CONNECT)
+  else emptyArray()
+
+ private fun requestInitialHardwarePermissions() {
+  val prefs = getSharedPreferences("presentation-hardware", MODE_PRIVATE)
+  if (prefs.getBoolean("asked", false)) return
+  prefs.edit().putBoolean("asked", true).apply()
+  val permissions = nearbyPermissions().toMutableList()
+  if (packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY) ||
+      packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_FLASH))
+   permissions.add(android.Manifest.permission.CAMERA)
+  val needed = permissions.filter { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
+  if (needed.isNotEmpty()) requestPermissions(needed.toTypedArray(), 605)
+ }
+
+ @Deprecated("Native file selection is tied to this activity result")
+ override fun onActivityResult(code: Int, result: Int, data: android.content.Intent?) {
+  super.onActivityResult(code, result, data)
+  if (code != 604 || result != RESULT_OK) return
+  val uri = data?.data ?: return
+  android.app.AlertDialog.Builder(this)
+   .setTitle("应用网页包")
+   .setMessage("网页包可以改变管家界面和操作逻辑。请确认文件来自你信任的发布者。")
+   .setNegativeButton("取消", null)
+   .setPositiveButton("导入并应用") { _, _ ->
+    bootstrap.submit {
+     try {
+      val raw = contentResolver.openInputStream(uri)?.use { input ->
+       val bytes = ByteArrayOutputStream()
+       val chunk = ByteArray(65536)
+       while (true) {
+        val read = input.read(chunk)
+        if (read == -1) break
+        require(bytes.size() + read <= 6_000_000) { "网页包过大" }
+        bytes.write(chunk, 0, read)
+       }
+       bytes.toString("UTF-8")
+      } ?: error("无法打开网页包")
+      node.presentation.run("presentation.install", raw)
+      runOnUiThread { if (!isDestroyed) web.loadUrl(entryUrl) }
+     } catch (e: Exception) { runOnUiThread { if (!isDestroyed) presentationMessage(e.message ?: "网页包导入失败") } }
+    }
+   }.show()
+ }
+
+ private fun presentationMessage(text: String) {
+  android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_LONG).show()
+ }
  override fun onNewIntent(intent:android.content.Intent){super.onNewIntent(intent);setIntent(intent);if(::node.isInitialized)ProvisionImport(this).handle(intent)}
  override fun onRequestPermissionsResult(code:Int,permissions:Array<out String>,results:IntArray){super.onRequestPermissionsResult(code,permissions,results);val active=MeshService.node;if(active?.running==true&&results.isNotEmpty()&&results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED&&code==601&&active.terminals.captureDesired().optBoolean("audio"))active.submit("microphone.start","{}")}
  override fun onDestroy(){if(::node.isInitialized)node.listeners.remove(events);MeshService.node?.listeners?.remove(events);if(::web.isInitialized)web.destroy();bootstrap.shutdownNow();super.onDestroy()}
 }
 class MeshNode(val app:android.content.Context):TextToSpeech.OnInitListener{
  fun inputContext(source:String):JSONObject{if(source==id)return JSONObject().put("id",id).put("room",location()).put("resources",resources());val inputs=store.get("config/inputs")?.optJSONObject("value")?.optJSONArray("sources")?:JSONArray();for(i in 0 until inputs.length()){val input=inputs.getJSONObject(i);if(input.optString("id")==source)return JSONObject().put("id",source).put("room",input.optString("room")).put("processor_node_id",id).put("resources",JSONObject().put("camera",input.optString("videoUrl").isNotBlank()).put("audio_input",input.optString("audioUrl").isNotBlank()))};return JSONObject().put("id",source).put("room","未知位置").put("processor_node_id",id)}
+ val presentation by lazy { PresentationBundle(app, this) }
  val rooms by lazy { RoomCatalog(this) }
  val householdRecords by lazy { HouseholdRecords(this) }
  fun assistantName():String=store.get("config/voice")?.optJSONObject("value")?.optString("assistantName")?.takeIf{it.isNotBlank()}?:"小云"
@@ -169,7 +303,7 @@ class MeshNode(val app:android.content.Context):TextToSpeech.OnInitListener{
  val lifetime=Any();val connections=ConcurrentHashMap.newKeySet<HttpURLConnection>();val incoming=ConcurrentHashMap.newKeySet<Socket>();val slots=java.util.concurrent.Semaphore(32);val pool=Executors.newCachedThreadPool();val peers=ConcurrentHashMap<String,JSONObject>();val store=MeshStore(app);val dir=File(app.filesDir,"wiki").apply{mkdirs()};val journal=File(app.filesDir,"operations.jsonl")
  val crypto=MeshCrypto{key()}
  val jobs=ConcurrentHashMap<String,String>()
- @JavascriptInterface fun submit(path:String,body:String):String{MeshService.service?.intercept(this,path,body)?.let{return it};val active=MeshService.node;if(active!=null&&active!==this)return active.submit(path,body);val job=UUID.randomUUID().toString();if(path=="household.reset"){Thread{jobs[job]=try{HouseholdReset.run(this,JSONObject(body).getString("mode")).toString()}catch(e:Exception){JSONObject().put("error",e.message).toString()}}.start();return job};if(path=="system.start"&&prefs.getBoolean("familyRemoved",false)){jobs[job]="{\"error\":\"终端已被移出家庭\"}";return job};if(path=="system.start"){val next=MeshService.obtain(app);if(next!==this){next.listeners.addAll(listeners);listeners.clear()};app.startForegroundService(android.content.Intent(app,MeshService::class.java));jobs[job]="{\"ok\":true}";return job};if(!running){jobs[job]=if(path=="state")JSONObject().put("membership",JSONObject().put("removed",prefs.getBoolean("familyRemoved",false))).put("id",id).put("running",false).put("data",JSONObject()).put("peers",JSONArray()).put("resources",JSONObject()).put("operationCount",0).toString()else "{\"error\":\"管家已停止\"}";return job};pool.submit{jobs[job]=local(path,body)};return job}
+ @JavascriptInterface fun submit(path:String,body:String):String{MeshService.service?.intercept(this,path,body)?.let{return it};val active=MeshService.node;if(active!=null&&active!==this)return active.submit(path,body);val job=UUID.randomUUID().toString();if(path in setOf("presentation.status","presentation.rollback")){pool.submit{jobs[job]=try{presentation.run(path,body).toString()}catch(e:Exception){JSONObject().put("error",e.message?:"网页包操作失败").toString()}};return job};if(path=="household.reset"){Thread{jobs[job]=try{HouseholdReset.run(this,JSONObject(body).getString("mode")).toString()}catch(e:Exception){JSONObject().put("error",e.message).toString()}}.start();return job};if(path=="system.start"&&prefs.getBoolean("familyRemoved",false)){jobs[job]="{\"error\":\"终端已被移出家庭\"}";return job};if(path=="system.start"){val next=MeshService.obtain(app);if(next!==this){next.listeners.addAll(listeners);listeners.clear()};app.startForegroundService(android.content.Intent(app,MeshService::class.java));jobs[job]="{\"ok\":true}";return job};if(!running){jobs[job]=if(path=="state")JSONObject().put("membership",JSONObject().put("removed",prefs.getBoolean("familyRemoved",false))).put("id",id).put("running",false).put("data",JSONObject()).put("peers",JSONArray()).put("resources",JSONObject()).put("operationCount",0).toString()else "{\"error\":\"管家已停止\"}";return job};pool.submit{jobs[job]=local(path,body)};return job}
  @JavascriptInterface fun result(job:String):String=jobs.remove(job)?:MeshService.node?.takeIf{it!==this}?.result(job)?:""
  @Synchronized fun ops():JSONArray=store.page().getJSONArray("ops")
  var server:ServerSocket?=null;@Volatile var running=true;private val closed=java.util.concurrent.atomic.AtomicBoolean();var tts:TextToSpeech?=null;var ttsReady=false;var discovery:NsdManager.DiscoveryListener?=null;var registration:NsdManager.RegistrationListener?=null

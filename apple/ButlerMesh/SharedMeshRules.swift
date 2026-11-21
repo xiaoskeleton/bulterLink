@@ -65,6 +65,18 @@ final class SharedMeshRules {
         Int(rules.invokeMethod("majority", withArguments: [count]).toInt32())
     }
 
+    func presentationEntry(_ html: String, files: [String]) -> Bool {
+        context.exception = nil
+        let value = rules.invokeMethod("presentationEntry", withArguments: [html, files])
+        return context.exception == nil && value?.toBool() == true
+    }
+
+    func presentationManifest(schema: Int, version: String, files: [String]) -> Bool {
+        context.exception = nil
+        let value = rules.invokeMethod("presentationManifest", withArguments: [schema, version, files])
+        return context.exception == nil && value?.toBool() == true
+    }
+
     func dashboardLayout(_ current: Fields, _ change: Fields) throws -> Fields {
         context.exception = nil
         guard let result = rules.invokeMethod("dashboardLayout", withArguments: [current, change]),

@@ -448,6 +448,7 @@ function settingsPage(main,s){
   ['主题配色','控制界面','palette',()=>appearancePanel(modal('主题配色'))],
   ['待机与唤醒','待机画面、闲置时间','moon',standbySettings],
   ...(s.resources?.night_screen?[['高级设置','夜间模式与音视频定时','settings',nightAdvancedSettings]]:[]),
+  ['网页更新','独立更新显示界面','download',presentationUpdateDialog],
   ['应用更新','检查版本','download',applicationUpdateDialog]
  ];
  for(const [label,detail,kind,open]of items){
