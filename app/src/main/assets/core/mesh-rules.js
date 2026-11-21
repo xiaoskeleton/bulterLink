@@ -42,18 +42,20 @@
       });
       const ids = matches.length > 6 ? [] : matches.map(device => device.did || device.id);
       const people = {};
-      for (const [id, history] of Object.entries(histories || {})) {
+      Object.keys(histories || {}).forEach(id => {
+        const history = histories[id];
         const all = history.records || [];
         const direct = [];
         let size = 0;
-        for (const row of all) {
+        for (let index = 0; index < all.length; index++) {
+          const row = all[index];
           const bytes = JSON.stringify(row).length;
           if (direct.length >= 3 || size + bytes > 3600) break;
           direct.push(row); size += bytes;
         }
-        people[id] = {...history, records: direct, total_available: all.length,
-          truncated: history.truncated || all.length > direct.length};
-      }
+        people[id] = Object.assign({}, history, {records: direct, total_available: all.length,
+          truncated: history.truncated || all.length > direct.length});
+      });
       const confirmed = (Array.isArray(facts) ? facts : []).filter(row => {
         if (!row || typeof row.body !== 'string') return false;
         if (['助手摘要','家庭设定','voice-brief'].includes(row.title)) return true;
