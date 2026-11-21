@@ -165,11 +165,12 @@ function presentationUpdateDialog(){
   reload();
  },'primary');
  install.disabled=!nativeChooser;file.hidden=nativeChooser;file.onchange=()=>install.disabled=!file.files?.length;
- const rollback=btn('恢复内置网页',async()=>{await api('presentation.rollback');reload()});
+ const rollback=btn('回退网页',async()=>{await api('presentation.rollback');reload()});
  rollback.disabled=true;
  dialog.append(status,el('p','只导入你信任的网页包。界面会重新加载。','muted'),file,toolbar(rollback,install));
  api('presentation.status').then(result=>{
   rollback.disabled=result.version==='builtin';
+  rollback.textContent=result.previous&&result.previous!=='builtin'?'回退上一版':'恢复内置网页';
   status.textContent=result.version==='builtin'?'当前使用应用内置网页':'当前网页版本 '+result.version;
  }).catch(error=>status.textContent=error.message);
 }

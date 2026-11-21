@@ -241,27 +241,66 @@ private final class IOSPresentationBundle {
 
     private var pointer: URL { root.appendingPathComponent("active") }
 
-    init(assets: URL) { self.assets = assets }
+    init(assets: URL) {
+        self.assets = assets
+        prune(versions())
+    }
+
+    private func versionName(_ value: String) -> Bool {
+        value.range(of: "^[A-Za-z0-9_-]{1,48}$", options: .regularExpression) != nil
+    }
+
+    private func versions() -> [String] {
+        guard let state = try? String(contentsOf: pointer, encoding: .utf8) else { return [] }
+        var found: [String] = []
+        for line in state.split(whereSeparator: \.isNewline).prefix(2) {
+            let id = String(line)
+            if versionName(id), !found.contains(id),
+               manager.fileExists(atPath: root.appendingPathComponent("v-" + id + "/index.html").path) {
+                found.append(id)
+            }
+        }
+        return found
+    }
+
+    private func status(_ versions: [String]) -> Fields {
+        ["version": versions.first ?? "builtin", "previous": versions.dropFirst().first ?? "builtin"]
+    }
 
     func active() -> (version: String, directory: URL)? {
-        guard let version = try? String(contentsOf: pointer, encoding: .utf8),
-              version.range(of: "^[A-Za-z0-9_-]{1,48}$", options: .regularExpression) != nil else { return nil }
-        let dir = root.appendingPathComponent("v-" + version, isDirectory: true)
-        return manager.fileExists(atPath: dir.appendingPathComponent("index.html").path) ? (version, dir) : nil
+        versions().first.map { ($0, root.appendingPathComponent("v-" + $0, isDirectory: true)) }
+    }
+
+    private func prune(_ versions: [String]) {
+        let keep = Set(versions.map { "v-" + $0 })
+        let properties: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey]
+        guard let contents = try? manager.contentsOfDirectory(at: root, includingPropertiesForKeys: properties) else { return }
+        for entry in contents {
+            let name = entry.lastPathComponent
+            guard name.hasPrefix("v-"), versionName(String(name.dropFirst(2))), !keep.contains(name),
+                  let values = try? entry.resourceValues(forKeys: Set(properties)),
+                  values.isDirectory == true, values.isSymbolicLink == false else { continue }
+            try? manager.removeItem(at: entry)
+        }
+    }
+
+    private func select(_ versions: [String]) throws -> Fields {
+        try manager.createDirectory(at: root, withIntermediateDirectories: true)
+        try Data(versions.joined(separator: "\n").utf8).write(to: pointer, options: .atomic)
+        prune(versions)
+        return status(versions)
     }
 
     func run(_ operation: String, _ bundle: Fields) throws -> Fields {
-        if operation == "presentation.status" { return ["version": active()?.version ?? "builtin"] }
-        if operation == "presentation.rollback" {
-            if manager.fileExists(atPath: pointer.path) { try manager.removeItem(at: pointer) }
-            return ["version": "builtin"]
-        }
+        if operation == "presentation.status" { return status(versions()) }
+        if operation == "presentation.rollback" { return try select(Array(versions().dropFirst())) }
         let rules = try SharedMeshRules(assets: assets)
         guard let schema = bundle["schema"] as? Int, let version = bundle["version"] as? String,
               let files = bundle["files"] as? [String: String],
               rules.presentationManifest(schema: schema, version: version, files: Array(files.keys)) else {
             throw MeshError("网页包格式或版本无效")
         }
+        let current = versions().first
         let target = root.appendingPathComponent("v-" + version, isDirectory: true)
         guard !manager.fileExists(atPath: target.path) else { throw MeshError("此版本已导入，请使用新的网页包版本号") }
         let stage = root.appendingPathComponent("stage-" + UUID().uuidString, isDirectory: true)
@@ -282,7 +321,6 @@ private final class IOSPresentationBundle {
             throw MeshError("网页包缺少启动入口")
         }
         try manager.moveItem(at: stage, to: target)
-        try Data(version.utf8).write(to: pointer, options: .atomic)
-        return ["version": version]
+        return try select([version] + (current.map { [$0] } ?? []))
     }
 }

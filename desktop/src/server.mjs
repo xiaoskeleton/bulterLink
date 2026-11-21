@@ -74,7 +74,7 @@ export async function createServers(node,{uiPort=18900,meshPort=node.meshPort,ui
   if(req.method==='POST'){
    const form=new URLSearchParams((await readBody(req,2048)).toString());
    if(!cookie||form.get('csrf')!==csrf)throw Error('管理台请求来源无效');
-   presentation.rollback();res.writeHead(303,{Location:'/','Cache-Control':'no-store'});res.end();return;
+   presentation.reset();res.writeHead(303,{Location:'/','Cache-Control':'no-store'});res.end();return;
   }
   if(req.method!=='GET')throw Error('方法不允许');
   res.setHeader('Set-Cookie','xiaoyun_ui='+session+'; HttpOnly; SameSite=Strict; Path=/');
@@ -102,7 +102,7 @@ export async function createServers(node,{uiPort=18900,meshPort=node.meshPort,ui
  if(url.pathname==='/ui/events'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive'});res.write('event: connected\ndata: {}\n\n');res.write('data: '+JSON.stringify({type:'ui_version',version:uiVersion()})+'\n\n');const onEvent=event=>res.write('data: '+JSON.stringify(event)+'\n\n'),keep=setInterval(()=>res.write('data: '+JSON.stringify({type:'ui_version',version:uiVersion()})+'\n\n'),15000);node.uiClients++;node.events.on('event',onEvent);req.on('close',()=>{clearInterval(keep);node.events.off('event',onEvent);node.uiClients--});return}
  if(url.pathname==='/ui/command'&&req.method==='POST'){const raw=await readBody(req,6_000_000),b=JSON.parse(raw.toString());
  if(raw.length>4_000_000&&b.operation!=='presentation.install')throw Error('请求内容过大');
- if(b.operation==='presentation.status'){json(res,{version:presentation.active()?.version||'builtin'});return}
+ if(b.operation==='presentation.status'){json(res,presentation.status());return}
  if(b.operation==='presentation.install'){json(res,presentation.install(b.data));return}
  if(b.operation==='presentation.rollback'){json(res,presentation.rollback());return}
  const started=performance.now(),result=await node.command(b.operation,b.data||{});res.setHeader('Server-Timing','app;dur='+(performance.now()-started).toFixed(2));json(res,result);return}

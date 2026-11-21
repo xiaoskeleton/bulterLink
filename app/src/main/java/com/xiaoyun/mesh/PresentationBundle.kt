@@ -12,19 +12,48 @@ class PresentationBundle(private val app: Context, private val node: MeshNode) {
     private val root = File(app.filesDir, "presentation")
     private val pointer = AtomicFile(File(root, "active"))
 
-    @Synchronized fun active(): Pair<String, File>? {
-        val version = runCatching { pointer.readFully().toString(Charsets.UTF_8) }.getOrNull() ?: return null
-        if (!version.matches(Regex("[A-Za-z0-9_-]{1,48}"))) return null
-        val dir = File(root, "v-$version")
-        return (version to dir).takeIf { File(dir, "index.html").isFile }
+    private val versionName = Regex("[A-Za-z0-9_-]{1,48}")
+    init { prune(versions()) }
+
+    private fun versions(): List<String> =
+        runCatching { pointer.readFully().toString(Charsets.UTF_8) }.getOrNull().orEmpty()
+            .lineSequence().take(2).map { it.trim() }
+            .filter { it.matches(versionName) && File(root, "v-$it/index.html").isFile }
+            .distinct().toList()
+
+    private fun status(versions: List<String>) = JSONObject()
+        .put("version", versions.firstOrNull() ?: "builtin")
+        .put("previous", versions.getOrNull(1) ?: "builtin")
+
+    @Synchronized fun active(): Pair<String, File>? =
+        versions().firstOrNull()?.let { it to File(root, "v-$it") }
+
+    private fun prune(versions: List<String>) {
+        val keep = versions.map { "v-$it" }.toSet()
+        for (child in root.listFiles().orEmpty()) {
+            if (!child.name.startsWith("v-") || !child.name.drop(2).matches(versionName) ||
+                child.name in keep || !child.isDirectory || java.nio.file.Files.isSymbolicLink(child.toPath())) continue
+            if (!child.deleteRecursively()) android.util.Log.w("PresentationBundle", "未能清理旧网页包")
+        }
+    }
+
+    private fun select(versions: List<String>): JSONObject {
+        root.mkdirs()
+        val output = pointer.startWrite()
+        try {
+            output.write(versions.joinToString("\n").toByteArray())
+            pointer.finishWrite(output)
+        } catch (e: Exception) {
+            pointer.failWrite(output)
+            throw e
+        }
+        prune(versions)
+        return status(versions)
     }
 
     @Synchronized fun run(operation: String, raw: String): JSONObject = when (operation) {
-        "presentation.status" -> JSONObject().put("version", active()?.first ?: "builtin")
-        "presentation.rollback" -> {
-            pointer.delete()
-            JSONObject().put("version", "builtin")
-        }
+        "presentation.status" -> status(versions())
+        "presentation.rollback" -> select(versions().drop(1))
         "presentation.install" -> {
             require(raw.length <= 6_000_000) { "网页包过大" }
             val bundle = JSONObject(raw)
@@ -34,6 +63,7 @@ class PresentationBundle(private val app: Context, private val node: MeshNode) {
             val args = JSONArray().put(bundle.optInt("schema")).put(version).put(JSONArray(names))
             require(node.meshKernel.call("presentationManifest", args.toString()) == "true") { "网页包格式或版本无效" }
             root.mkdirs()
+            val current = versions().firstOrNull()
             val target = File(root, "v-$version")
             require(!target.exists()) { "此版本已导入，请使用新的网页包版本号" }
             val stage = File(root, "stage-${UUID.randomUUID()}").apply { mkdir() }
@@ -51,15 +81,7 @@ class PresentationBundle(private val app: Context, private val node: MeshNode) {
                 val entry = JSONArray().put(html).put(JSONArray(names))
                 require(node.meshKernel.call("presentationEntry", entry.toString()) == "true") { "网页包缺少启动入口或依赖文件" }
                 check(stage.renameTo(target)) { "未能保存网页包" }
-                val output = pointer.startWrite()
-                try {
-                    output.write(version.toByteArray())
-                    pointer.finishWrite(output)
-                } catch (e: Exception) {
-                    pointer.failWrite(output)
-                    throw e
-                }
-                JSONObject().put("version", version)
+                select(listOfNotNull(version, current))
             } finally {
                 if (stage.exists()) stage.deleteRecursively()
             }
