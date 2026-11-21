@@ -165,9 +165,12 @@ function presentationUpdateDialog(){
   reload();
  },'primary');
  install.disabled=!nativeChooser;file.hidden=nativeChooser;file.onchange=()=>install.disabled=!file.files?.length;
+ const review=btn('查看待确认的网页预览',async()=>{const result=await api('presentation.development.pending');if(result.preview)showPresentationPreview(result.preview);else review.hidden=true});
+ review.hidden=true;
+ api('presentation.development.pending').then(result=>{review.hidden=!result.preview}).catch(()=>{});
  const rollback=btn('回退网页',async()=>{await api('presentation.rollback');reload()});
  rollback.disabled=true;
- dialog.append(status,el('p','只导入你信任的网页包。界面会重新加载。','muted'),file,toolbar(rollback,install));
+ dialog.append(status,el('p','只导入你信任的网页包。界面会重新加载。','muted'),file,toolbar(review,rollback,install));
  api('presentation.status').then(result=>{
   rollback.disabled=result.version==='builtin';
   rollback.textContent=result.previous&&result.previous!=='builtin'?'回退上一版':'恢复内置网页';

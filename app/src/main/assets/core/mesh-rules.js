@@ -30,6 +30,40 @@
       return true;
     },
 
+    householdContextPlan(text, devices, facts, histories) {
+      const request = String(text || '').toLowerCase().replace(/[\s，。？！、]/g, '');
+      const types = /空气净化器|净化器|空调|电视|投影仪|窗帘|加湿器|电风扇|风扇|照明|台灯|打印机|扫地机器人|洗衣机|冰箱|空气质量|温度|湿度/g;
+      const available = Array.isArray(devices) ? devices : [];
+      const matches = available.filter(device => {
+        const id = String(device.did || device.id || '').toLowerCase();
+        const name = String(device.name || '').toLowerCase().replace(/\s/g, '');
+        if ((id.length > 3 && request.includes(id)) || (name.length > 1 && request.includes(name))) return true;
+        return (name.match(types) || []).some(type => request.includes(type));
+      });
+      const ids = matches.length > 6 ? [] : matches.map(device => device.did || device.id);
+      const people = {};
+      for (const [id, history] of Object.entries(histories || {})) {
+        const all = history.records || [];
+        const direct = [];
+        let size = 0;
+        for (const row of all) {
+          const bytes = JSON.stringify(row).length;
+          if (direct.length >= 3 || size + bytes > 3600) break;
+          direct.push(row); size += bytes;
+        }
+        people[id] = {...history, records: direct, total_available: all.length,
+          truncated: history.truncated || all.length > direct.length};
+      }
+      const confirmed = (Array.isArray(facts) ? facts : []).filter(row => {
+        if (!row || typeof row.body !== 'string') return false;
+        if (['助手摘要','家庭设定','voice-brief'].includes(row.title)) return true;
+        const words = String(row.title || '').toLowerCase().match(/[\u3400-\u9fff]{2,}|[a-z0-9_-]{3,}/g) || [];
+        return row.confirmed && words.some(word => request.includes(word));
+      }).slice(0, 6).map(row => row.body.slice(0, 360));
+      return {device_ids: ids, device_count: available.length, participant_histories: people,
+        home_brief: confirmed.join('\n')};
+    },
+
     objectArchiveBudget() {
       return {steps: 25, submitAt: 22};
     },

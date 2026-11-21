@@ -18,16 +18,18 @@ import {Transform} from 'node:stream';
 import {saveMemberVideo} from './member-video.mjs';
 import {HomeNode} from './node.mjs';
 import {PresentationBundle} from './presentation-bundle.mjs';
+import {WebDevelopment} from './web-development.mjs';
 import {safePath} from './store.mjs';
 export async function readBody(req,limit=4000000){const chunks=[];let bytes=0;for await(const chunk of req){bytes+=chunk.length;if(bytes>limit)throw Error('请求内容过大');chunks.push(chunk)}return Buffer.concat(chunks)}
 const json=(res,value,status=200)=>{const data=JSON.stringify(value);res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(data)};
 export async function createServers(node,{uiPort=18900,meshPort=node.meshPort,uiHost='127.0.0.1',meshHost='0.0.0.0',watchNetwork=false,readNetwork}={}){
  if(watchNetwork){node.networkEnvironment=new DesktopHouseholdNetwork(node,readNetwork);node.networkEnvironment.watch();}
- function bindHouseholdRuntime(){node.resetHousehold=async mode=>{if(!['create','join'].includes(mode)||!node.membership.status().removed)throw Error('只有已移出的终端可以初始化家庭');const old=node;await old.networkEnvironment?.close();await old.close();const backup=path.join(old.root,'families',new Date().toISOString().replaceAll(':','-'));mkdirSync(backup,{recursive:true});for(const name of ['mesh.db','mesh.db-wal','mesh.db-shm','private.json','wiki','wiki-git','members','audio','frames','recordings','operations.jsonl','logs']){const file=path.resolve(old.root,name),destination=path.resolve(backup,name),boundary=path.resolve(old.root)+path.sep;if(!file.startsWith(boundary)||!destination.startsWith(boundary))throw Error('家庭备份路径无效');if(existsSync(file))renameSync(file,destination)}const config={familyKey:randomBytes(32).toString('hex'),setupRequired:true,setupMode:mode};writeFileSync(path.join(old.root,'private.json'),JSON.stringify(config));node=new HomeNode({project:old.project,root:old.root,secret:config.familyKey,privateConfig:config,name:old.name,meshPort:old.meshPort});if(watchNetwork){node.networkEnvironment=new DesktopHouseholdNetwork(node,readNetwork);node.networkEnvironment.watch();}bindHouseholdRuntime();channel.rebind(node);await node.start({join:true,loadModels:false});return{reset:true,backed_up:true}};
+ function bindHouseholdRuntime(){node.resetHousehold=async mode=>{if(!['create','join'].includes(mode)||!node.membership.status().removed)throw Error('只有已移出的终端可以初始化家庭');const old=node;await old.networkEnvironment?.close();await old.close();const backup=path.join(old.root,'families',new Date().toISOString().replaceAll(':','-'));mkdirSync(backup,{recursive:true});for(const name of ['mesh.db','mesh.db-wal','mesh.db-shm','private.json','wiki','wiki-git','members','audio','frames','recordings','operations.jsonl','logs']){const file=path.resolve(old.root,name),destination=path.resolve(backup,name),boundary=path.resolve(old.root)+path.sep;if(!file.startsWith(boundary)||!destination.startsWith(boundary))throw Error('家庭备份路径无效');if(existsSync(file))renameSync(file,destination)}const config={familyKey:randomBytes(32).toString('hex'),setupRequired:true,setupMode:mode};writeFileSync(path.join(old.root,'private.json'),JSON.stringify(config));node=new HomeNode({project:old.project,root:old.root,secret:config.familyKey,privateConfig:config,name:old.name,meshPort:old.meshPort});node.webDevelopment=new WebDevelopment(node,presentation);if(watchNetwork){node.networkEnvironment=new DesktopHouseholdNetwork(node,readNetwork);node.networkEnvironment.watch();}bindHouseholdRuntime();channel.rebind(node);await node.start({join:true,loadModels:false});return{reset:true,backed_up:true}};
  node.finishOnboarding=async (b,issuerUrl)=>{if(!node.private.setupRequired)throw Error('终端已经加入家庭');const name=String(b.name||'').trim();if(!name||name.length>40)throw Error('请填写终端名称');if(b.mode==='join'){const invitation=parseInvitation(String(b.invitation||''));if(invitation.familyKey.length<32)throw Error('家庭邀请无效');const previousCrypto=node.crypto,previousMembers=new Set(node.mesh.members),previousPeers=[...node.mesh.peers].map(([url,p])=>[url,{...p}]);node.private.joiningFamily=true;node.mesh.stop();node.crypto=new MeshCrypto(invitation.familyKey);node.crypto.sender=node.id;node.private.familyKey=invitation.familyKey;node.mesh.members=new Set([node.id]);node.mesh.start();for(const peer of node.mesh.peers.values())Object.assign(peer,{trusted:false,sentCursor:0,receivedCursor:0});let joined=!invitation.token;const until=Date.now()+12000;while(Date.now()<until){const peers=[...node.mesh.peers.values()];if(issuerUrl)peers.sort((a,b)=>Number(new URL(b.url).origin===issuerUrl)-Number(new URL(a.url).origin===issuerUrl));for(const peer of peers)try{if(!joined&&(!issuerUrl||new URL(peer.url).origin===issuerUrl)){const result=await node.crypto.call(peer.url,'/join',{id:node.id,token:invitation.token},3000);if(result.joined){node.store.merge([result.op]);joined=true}}if(joined)await node.mesh.sync(peer)}catch{};if(joined&&node.mesh.live().length)break;await new Promise(r=>setTimeout(r,200))}node.private.joiningFamily=false;if(!joined||!node.mesh.live().length){node.mesh.stop();node.crypto=previousCrypto;node.private.familyKey=previousCrypto.secret;node.mesh.members=previousMembers;node.mesh.peers=new Map(previousPeers);node.mesh.rememberMembers([]);node.mesh.start();throw Error('未能通过家庭认证，请确认已有终端在线后重试')}}else if(b.mode==='create'){node.store.configure('household',{name:String(b.familyName||'我的家')})}else throw Error('请选择新建或加入家庭');node.store.put('terminal-labels/'+node.id,{device_id:node.id,name});node.private.setupRequired=false;node.private.setupStep='room';writeFileSync(path.join(node.root,'private.json'),JSON.stringify(node.private));return{saved:true}}}
  bindHouseholdRuntime();
  const authFile=path.join(node.root,'ui-session.json'),auth=existsSync(authFile)?JSON.parse(readFileSync(authFile,'utf8')):{csrf:randomBytes(32).toString('hex'),session:randomBytes(32).toString('hex')};writeFileSync(authFile,JSON.stringify(auth));const {csrf,session}=auth;const assets=path.join(node.project,'app/src/main/assets'),web=path.join(node.project,'desktop/web');
  const presentation=new PresentationBundle(node.root);
+ node.webDevelopment=new WebDevelopment(node,presentation);
  const uiAssets=()=>presentation.active()?.dir||assets;
  const uiVersion=()=>Math.max(...[uiAssets(),web].flatMap(dir=>readdirSync(dir).filter(f=>/\.(js|css|html)$/.test(f)).map(f=>statSync(path.join(dir,f)).mtimeMs)));
  const mesh=http.createServer(async(req,res)=>{const url=new URL(req.url,'http://mesh');if(node.networkEnvironment?.blocked){json(res,{error:networkPauseMessage},503);return}if(node.membership.status().removed){json(res,{error:'终端已从家庭组网中移出'},403);return}if(isEnrollmentPath(url.pathname)){
@@ -57,7 +59,7 @@ export async function createServers(node,{uiPort=18900,meshPort=node.meshPort,ui
   if(!worker){json(res,{error:'邀请无效或已过期'},401);return}
   json(res,worker);return;
  }
- if(['/agent-gateway/v1/manifest','/agent-gateway/v1/claim','/agent-gateway/v1/tool','/agent-gateway/v1/complete'].includes(url.pathname)&&req.method==='POST'){
+ if(['/agent-gateway/v1/manifest','/agent-gateway/v1/claim','/agent-gateway/v1/tool','/agent-gateway/v1/capabilities','/agent-gateway/v1/web-source','/agent-gateway/v1/web-preview','/agent-gateway/v1/complete'].includes(url.pathname)&&req.method==='POST'){
   const worker=node.agentGateway.authenticate(req.headers.authorization);
   if(!worker){json(res,{error:'Agent 凭据无效'},401);return}
   if(url.pathname.endsWith('/manifest')){json(res,node.agentGateway.manifest(worker));return}
@@ -66,8 +68,11 @@ export async function createServers(node,{uiPort=18900,meshPort=node.meshPort,ui
    if(node.agentGateway.authenticate(req.headers.authorization)!==worker){json(res,{error:'Agent 接入已撤销'},401);return}
    json(res,node.agentGateway.claim(worker));return;
   }
-  const result=JSON.parse((await readBody(req,128000)).toString());
+  const result=JSON.parse((await readBody(req,url.pathname.endsWith('/web-preview')?7_000_000:128000)).toString());
   if(node.agentGateway.authenticate(req.headers.authorization)!==worker){json(res,{error:'Agent 接入已撤销'},401);return}
+  if(url.pathname.endsWith('/capabilities')){json(res,node.agentGateway.capabilities(worker,result));return}
+  if(url.pathname.endsWith('/web-source')){json(res,node.webDevelopment.source(worker,result.id));return}
+  if(url.pathname.endsWith('/web-preview')){json(res,await node.webDevelopment.preview(worker,result));return}
   json(res,url.pathname.endsWith('/tool')?await node.agentGateway.tool(worker,result):node.agentGateway.complete(worker,result));return;
  }
  if(url.pathname==='/presentation-recovery'){
@@ -102,6 +107,8 @@ export async function createServers(node,{uiPort=18900,meshPort=node.meshPort,ui
  if(url.pathname==='/ui/events'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive'});res.write('event: connected\ndata: {}\n\n');res.write('data: '+JSON.stringify({type:'ui_version',version:uiVersion()})+'\n\n');const onEvent=event=>res.write('data: '+JSON.stringify(event)+'\n\n'),keep=setInterval(()=>res.write('data: '+JSON.stringify({type:'ui_version',version:uiVersion()})+'\n\n'),15000);node.uiClients++;node.events.on('event',onEvent);req.on('close',()=>{clearInterval(keep);node.events.off('event',onEvent);node.uiClients--});return}
  if(url.pathname==='/ui/command'&&req.method==='POST'){const raw=await readBody(req,6_000_000),b=JSON.parse(raw.toString());
  if(raw.length>4_000_000&&b.operation!=='presentation.install')throw Error('请求内容过大');
+ if(b.operation==='presentation.development.pending'){json(res,{preview:node.webDevelopment.pendingFor(node.id)});return}
+ if(b.operation==='presentation.development.decide'){json(res,await node.webDevelopment.confirmLocal(b.data||{}));return}
  if(b.operation==='presentation.status'){json(res,presentation.status());return}
  if(b.operation==='presentation.install'){json(res,presentation.install(b.data));return}
  if(b.operation==='presentation.rollback'){json(res,presentation.rollback());return}

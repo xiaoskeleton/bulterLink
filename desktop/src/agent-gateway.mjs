@@ -2,6 +2,7 @@ import {createHash, randomBytes, randomUUID, timingSafeEqual} from 'node:crypto'
 import {readFileSync} from 'node:fs';
 import {cloudAgentProtocol,lanAgentProtocol} from './cloud-agent.mjs';
 import {estimateModelTokens} from './model-limits.mjs';
+import {webDevelopmentTool} from './web-development.mjs';
 import meshRules from '../../app/src/main/assets/core/mesh-rules.js';
 
 const stages = ['fast', 'deep', 'archive', 'compression'];
@@ -59,9 +60,17 @@ export class AgentGateway {
    this.invites.delete(key);
    return {id,protocol,manifest,...(protocol===lanAgentProtocol?{management:this.node.lanAgentManagement.bootstrap(id)}:{})};
   }
-  const worker = this.register(invite.profile);
+  const worker = this.register({...invite.profile,programming:registration.programming===true});
   this.invites.delete(key);
   return {...worker,manifest};
+ }
+
+ capabilities(worker,{programming}){
+  const workers=this.definitions();
+  if(!workers[worker])throw Error('Agent 接入已撤销');
+  workers[worker].programming=programming===true;
+  this.node.store.setMeta('agent-gateway-workers',workers);
+  return {programming:workers[worker].programming};
  }
 
  manifest(worker) {
@@ -127,7 +136,7 @@ export class AgentGateway {
   const profile=this.profile(input),workers=this.definitions();
   if(Object.keys(workers).length>=16)throw Error('最多接入 16 个 Agent');
   const id='agent-'+randomUUID(),token=randomBytes(32).toString('hex');
-  workers[id]={id,...profile,secret:tokenHash(token).toString('hex')};
+  workers[id]={id,...profile,programming:input.programming===true,secret:tokenHash(token).toString('hex')};
   this.node.store.setMeta('agent-gateway-workers',workers);
   this.node.emit({type:'changed'});
   return {id,token,protocol:'xiaoyun-agent-v1'};
@@ -212,7 +221,7 @@ export class AgentGateway {
   const stage = body._stage || 'fast';
   const selectedStage = body._route_stage || stage;
   const worker = this.list().find(worker => worker.id === route.model && worker.id === route.id);
-  const request = body._agentTools && body.request?.tool_choice !== 'none' ? {...body.request, tools:body._agentTools} : body.request;
+  let request = body._agentTools && body.request?.tool_choice !== 'none' ? {...body.request, tools:body._agentTools} : body.request;
   if (kind !== 'model' || route.node !== this.node.id || !worker?.online ||
       !meshRules.agentStageAllowed(worker.stages,selectedStage)) throw Error('Agent 离线或未授权用于此节点');
   if (request?.tools?.length && typeof body._agentTool !== 'function')
@@ -221,6 +230,9 @@ export class AgentGateway {
       Array.isArray(message.content) && message.content.some(part => part.type !== 'text'))) {
    throw Error('此 Agent 接入仅支持文本和工具调用');
   }
+  const canDevelop=worker.programming&&this.node.webDevelopment?.enabled()&&
+   ['task','fast','deep'].includes(stage)&&request.tool_choice!=='none'&&typeof body._agentTool==='function';
+  if(canDevelop)request={...request,tools:[...(request.tools||[]),webDevelopmentTool]};
   if (this.jobs.size >= 16 || [...this.jobs.values()].some(job => job.worker === worker.id) ||
       Buffer.byteLength(JSON.stringify(request)) > 1000000)
    throw Error('Agent 网关忙或请求内容过大');
@@ -240,7 +252,7 @@ export class AgentGateway {
     };
     const timeout = body._agentTool ? 180000 : 52000;
     const job = {id, worker:worker.id, stage, request, deadline:Date.now()+timeout,
-     executeTool:body._agentTool, calls:new Map(),
+     executeTool:canDevelop?(name,args,id)=>name==='begin_web_change'?this.node.webDevelopment.begin(worker.id,request,args.description):body._agentTool(name,args,id):body._agentTool, calls:new Map(),
      resolve:value => finish(resolve, value), reject:error => {
       if (job.calls.size) error.agentActionsStarted=true;
       finish(reject,error);

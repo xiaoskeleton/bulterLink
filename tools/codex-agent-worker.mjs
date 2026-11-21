@@ -3,9 +3,12 @@ import {mkdirSync, readFileSync, writeFileSync, renameSync} from 'node:fs';
 import {createInterface} from 'node:readline';
 import {setTimeout as wait} from 'node:timers/promises';
 import path from 'node:path';
+import {previewRenderer,unpackWebsite,packWebsite,renderWebsite} from './codex-web-preview.mjs';
 
 const configPath=process.argv[2];
 const config = JSON.parse(readFileSync(configPath, 'utf8'));
+const renderer=previewRenderer(config),development=[];
+let declaredCapability=false;
 const gateway = new URL(config.gateway);
 if (!['localhost','127.0.0.1'].includes(gateway.hostname) && gateway.protocol !== 'https:')
  throw Error('Agent 网关须使用本机回环或 HTTPS');
@@ -40,7 +43,7 @@ async function runTurn(job) {
  if (remaining<=0) throw Error('请求已过期');
  const child=spawn(config.executable||'codex',['app-server','--listen','stdio://',
   '--disable','shell_tool','--disable','shell_snapshot','-c','web_search="disabled"'],
-  {cwd:config.workspace,env,windowsHide:true,stdio:['pipe','pipe','ignore']});
+  {cwd:job.workspace||config.workspace,env,windowsHide:true,stdio:['pipe','pipe','ignore']});
  const pending=new Map();
  let sequence=0, finalText='', usage, resolveTurn, rejectTurn;
  const turn=new Promise((resolve,reject)=>{resolveTurn=resolve;rejectTurn=reject;});
@@ -77,6 +80,7 @@ async function runTurn(job) {
    try{
     const receipt=await request('tool',{id:job.id,call_id:params.callId,
      name:params.tool,arguments:params.arguments},Math.max(1000,job.deadline-Date.now()));
+    if(params.tool==='begin_web_change'&&!receipt.error&&receipt.id&&renderer)development.push(receipt);
     const contentItems=[{type:'inputText',text:JSON.stringify(receipt.data??receipt)}];
     for(const image of receipt.images||[])contentItems.push({type:'inputImage',imageUrl:image});
     send({id,result:{success:!receipt.error,contentItems}});
@@ -109,7 +113,7 @@ async function runTurn(job) {
   const dynamicTools=(job.request.tools||[]).map(({function:tool})=>({
    type:'function',name:tool.name,description:tool.description,inputSchema:tool.parameters
   }));
-  const started=await rpc('thread/start',{cwd:config.workspace,approvalPolicy:'never',sandbox:'read-only',
+  const started=await rpc('thread/start',{cwd:job.workspace||config.workspace,approvalPolicy:'never',sandbox:job.workspace?'workspace-write':'read-only',
    ...(config.model?{model:config.model}:{}),ephemeral:true,dynamicTools,
    developerInstructions:skills+'\n'+instructions+'\n在当前会话中自行使用提供的家庭工具完成任务，依据工具回执作答。'});
   await rpc('turn/start',{threadId:started.thread.id,
@@ -128,19 +132,40 @@ async function runTurn(job) {
 }
 
 if(config.invitation&&!config.id){
- const registered=await request('register',{},5000,config.invitation);
+ const registered=await request('register',{programming:!!renderer},5000,config.invitation);
  config.id=registered.id;
  config.token=registered.token;
  delete config.invitation;
  writeFileSync(configPath+'.part',JSON.stringify(config,null,2),{mode:0o600});
  renameSync(configPath+'.part',configPath);
 }
+async function develop(draft){
+ const source=await request('web-source',{id:draft.id},20000);
+ const folder=path.join(config.workspace,'web-development',draft.id);
+ unpackWebsite(source.bundle,folder);
+ const outcome=await runTurn({workspace:folder,deadline:Date.now()+13*60*1000,request:{tools:[],messages:[
+  {role:'system',content:'在当前隔离工作区直接编辑目标网页源码。保留 index.html、agent.js、ui.js 入口和原生桥接契约。按住户要求只改网页展示层或交互，使用提供的文件编辑能力。完成后简短说明修改。'},
+  {role:'user',content:JSON.stringify({request:source.request,description:source.description,target_platform:source.platform,base_hash:source.base_hash})}
+ ]}});
+ if(outcome.ignored)throw Error('未生成网页改造');
+ const version='web-'+Date.now()+'-'+draft.id.slice(0,6),bundle=packWebsite(folder,version);
+ const view=['设备','家庭','设置','监控','记录','对话'].find(name=>source.description.includes(name+'页'));
+ const image=await renderWebsite(renderer,bundle,source.platform,view);
+ writeFileSync(path.join(folder,'preview.png'),Buffer.from(image,'base64'));
+ writeFileSync(path.join(folder,'approved-candidate.json'),JSON.stringify(bundle));
+ return request('web-preview',{id:draft.id,base_hash:source.base_hash,bundle,image},40000);
+}
+
 let skills='', lastError;
 while(true){
  try{
   if(!skills){
    const manifest=await request('manifest',{});
    skills=manifest.skills.map(skill=>skill.instructions).join('\n');
+  }
+  if(!declaredCapability){
+   await request('capabilities',{programming:!!renderer});
+   declaredCapability=true;
   }
   const {job}=await request('claim',{});
   if(job){
@@ -151,6 +176,9 @@ while(true){
     await request('complete',{id:job.id,failed:true}).catch(()=>{});
     console.error(error.message);
    }
+  }
+  if(development.length){
+   try{await develop(development.shift());console.log('网页候选已提交预览')}catch(error){console.error('网页改造未完成：'+error.message)}
   }
   lastError=undefined;
  }catch(error){

@@ -2,6 +2,14 @@
   {
     "type": "function",
     "function": {
+      "name": "read_context",
+      "description": "渐进式读取家庭上下文。任务处理可读当前参与人的跨终端对话历史。归档可补读本批相关的历史证据和行为候选。首次从游标0开始。",
+      "parameters": {"type":"object","properties":{"category":{"type":"string","enum":["dialogue_history","archive_history"]},"participant_id":{"type":"string"},"cursor":{"type":"integer","minimum":0}},"required":["category"]}
+    }
+  },
+  {
+    "type": "function",
+    "function": {
       "name": "announce_deep_thinking",
       "description": "语音请求需要深入推理或多步核对时，调用一次，向住户播报让我想想，然后继续处理。",
       "parameters": {

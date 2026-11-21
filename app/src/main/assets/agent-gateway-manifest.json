@@ -5,7 +5,10 @@
     "manifest": "POST /manifest",
     "claim": "POST /claim",
     "tool": "POST /tool",
-    "complete": "POST /complete"
+    "complete": "POST /complete",
+    "capabilities": "POST /capabilities",
+    "web_source": "POST /web-source",
+    "web_preview": "POST /web-preview"
   },
   "skills": [
     {

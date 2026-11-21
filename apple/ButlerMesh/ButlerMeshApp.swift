@@ -1,5 +1,6 @@
 import AVKit
 import CoreBluetooth
+import CryptoKit
 import SwiftUI
 import WebKit
 
@@ -82,6 +83,14 @@ private struct HouseholdWeb: UIViewRepresentable {
             let json = String(decoding: data, as: UTF8.self)
             view?.callAsyncJavaScript("window.homeEvent?.(JSON.parse(event))", arguments: ["event":json], in: nil, in: .page, completionHandler: nil)
         }
+        node.presentationResource = { [weak coordinator = context.coordinator] sender, capability, payload in
+            guard let coordinator else { throw MeshError("终端网页还未就绪") }
+            return try coordinator.receivePresentation(sender, capability, payload)
+        }
+        node.presentationVoice = { [weak coordinator = context.coordinator, weak view] text, speaker in
+            guard let coordinator, let view else { return nil }
+            return await coordinator.confirmPresentationVoice(text, speaker, view)
+        }
         context.coordinator.load(view)
         return view
     }
@@ -93,6 +102,8 @@ private struct HouseholdWeb: UIViewRepresentable {
         coordinator.node.changed = nil
         coordinator.node.networkChanged = nil
         coordinator.node.notifyUI = nil
+        coordinator.node.presentationResource = nil
+        coordinator.node.presentationVoice = nil
     }
 
     private static let bridge = """
@@ -123,6 +134,7 @@ private struct HouseholdWeb: UIViewRepresentable {
         private var entry: URL
         private let builtin: URL
         private let presentation: IOSPresentationBundle
+        private var pendingPreview: (sender: String, payload: Fields)?
 
         init(node: MeshNode, assets: URL) {
             self.node = node
@@ -149,7 +161,12 @@ private struct HouseholdWeb: UIViewRepresentable {
                 let result: Fields
                 do {
                     let data = try object(Data(body.utf8))
-                    if ["presentation.status", "presentation.install", "presentation.rollback"].contains(op) {
+                    if op == "presentation.development.pending" {
+                        result = ["preview":pendingPreview?.payload as Any? ?? NSNull()]
+                    } else if op == "presentation.development.decide" {
+                        result = try await decidePresentation(data)
+                        if data["approved"] as? Bool == true, let view = message.webView { scheduleReload(view) }
+                    } else if ["presentation.status", "presentation.install", "presentation.rollback"].contains(op) {
                         result = try presentation.run(op, data)
                         if op != "presentation.status", let view = message.webView {
                             Task { @MainActor [weak self, weak view] in
@@ -170,6 +187,62 @@ private struct HouseholdWeb: UIViewRepresentable {
                 catch { result = ["error": error.localizedDescription] }
                 do { replyHandler(String(decoding: try encoded(result), as: UTF8.self), nil) }
                 catch { replyHandler(nil, "无法编码终端响应") }
+            }
+        }
+
+        func receivePresentation(_ sender: String, _ capability: String, _ payload: Fields) throws -> Fields {
+            if capability == "presentation.development.source" { return try presentation.snapshot() }
+            guard capability == "presentation.development.preview", payload["target"] as? String == node.presentationID,
+                  let expiry = payload["expires"] as? NSNumber, expiry.doubleValue > Date().timeIntervalSince1970 * 1000,
+                  let image = payload["image"] as? String, image.count <= 1_200_000,
+                  let current = (try presentation.snapshot())["hash"] as? String,
+                  current == payload["base_hash"] as? String else { throw MeshError("网页预览已过期或版本不匹配") }
+            if let pendingPreview, let oldExpiry = pendingPreview.payload["expires"] as? NSNumber,
+               oldExpiry.doubleValue > Date().timeIntervalSince1970 * 1000,
+               pendingPreview.payload["id"] as? String != payload["id"] as? String { throw MeshError("本机已有一份待确认的预览") }
+            pendingPreview = (sender, payload)
+            node.notifyUI?(payload.merging(["type":"presentation_preview"]) { _, new in new })
+            return ["received":true]
+        }
+
+        func confirmPresentationVoice(_ text: String, _ speaker: Fields, _ view: WKWebView) async -> String? {
+            guard text.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)) == "确认发布网页",
+                  let pendingPreview, let expiry = pendingPreview.payload["expires"] as? NSNumber,
+                  expiry.doubleValue > Date().timeIntervalSince1970 * 1000 else { return nil }
+            guard let expected = pendingPreview.payload["speaker"] as? String, !expected.isEmpty,
+                  speaker["member_id"] as? String == expected else { return "请在这台终端点开网页预览，再确认发布。" }
+            do {
+                _ = try await decidePresentation(["id":pendingPreview.payload["id"] ?? "", "hash":pendingPreview.payload["hash"] ?? "", "approved":true])
+                scheduleReload(view)
+                return "网页已更新。"
+            } catch { return error.localizedDescription }
+        }
+
+        private func decidePresentation(_ data: Fields) async throws -> Fields {
+            guard let preview = pendingPreview, let expected = preview.payload["hash"] as? String,
+                  let baseHash = preview.payload["base_hash"] as? String,
+                  data["hash"] as? String == expected,
+                  data["id"] as? String == preview.payload["id"] as? String else { throw MeshError("网页确认与预览不匹配") }
+            let result = try await node.presentationHost(preview.sender, capability: "presentation.development.approve", data: data)
+            if data["approved"] as? Bool != true {
+                pendingPreview = nil
+                return result
+            }
+            guard let bundle = result["bundle"] as? Fields,
+                  let files = bundle["files"] as? [String:String],
+                  (try presentation.snapshot())["hash"] as? String == baseHash,
+                  presentation.hash(files) == expected,
+                  bundle["version"] as? String == preview.payload["version"] as? String else { throw MeshError("待安装网页与确认结果不匹配") }
+            let applied = try presentation.run("presentation.install", bundle)
+            pendingPreview = nil
+            _ = try? await node.presentationHost(preview.sender, capability: "presentation.development.applied", data: data)
+            return applied
+        }
+
+        private func scheduleReload(_ view: WKWebView) {
+            Task { @MainActor [weak self, weak view] in
+                try? await Task.sleep(for: .milliseconds(250))
+                if let view { self?.load(view) }
             }
         }
 
@@ -289,6 +362,36 @@ private final class IOSPresentationBundle {
         try Data(versions.joined(separator: "\n").utf8).write(to: pointer, options: .atomic)
         prune(versions)
         return status(versions)
+    }
+
+    func hash(_ files: [String:String]) -> String {
+        var digest = SHA256()
+        for name in files.keys.sorted() {
+            if let content = files[name] {
+                digest.update(data: Data((name + "\u{0}" + content + "\n").utf8))
+            }
+        }
+        return digest.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    func snapshot() throws -> Fields {
+        let active = active()
+        let source = active?.directory ?? assets
+        let allowed = try NSRegularExpression(pattern: "^(?:[A-Za-z0-9_-]+/)?[A-Za-z0-9_-][A-Za-z0-9_.-]*\\.(html|js|css|svg|png|jpg|jpeg|webp|woff2)$")
+        var files: [String:String] = [:]
+        for folder in ["","art","core"] {
+            let directory = folder.isEmpty ? source : source.appendingPathComponent(folder,isDirectory:true)
+            for item in (try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey])) ?? [] {
+                let name = folder.isEmpty ? item.lastPathComponent : folder + "/" + item.lastPathComponent
+                if folder == "core", !["core/device-presentation.js","core/night-mode.js"].contains(name) { continue }
+                if ["desktop-ui.js","desktop.css"].contains(name) { continue }
+                guard allowed.firstMatch(in: name, range: NSRange(name.startIndex..<name.endIndex, in: name)) != nil,
+                      (try? item.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+                files[name] = try Data(contentsOf: item).base64EncodedString()
+            }
+        }
+        return ["bundle":["schema":1,"version":active?.version ?? "builtin","files":files],
+                "hash":hash(files),"platform":"ios"]
     }
 
     func run(_ operation: String, _ bundle: Fields) throws -> Fields {

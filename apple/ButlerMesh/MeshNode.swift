@@ -115,6 +115,9 @@ final class MeshNode {
     var changed: (() -> Void)?
     var networkChanged: (() -> Void)?
     var notifyUI: ((Fields) -> Void)?
+    var presentationID: String { id }
+    var presentationVoice: ((String, Fields) async -> String?)?
+    var presentationResource: ((String, String, Fields) throws -> Fields)?
     private var mediaRestore: Task<Void, Never>?
 
     private var networkBlocked: Bool {
@@ -420,7 +423,12 @@ final class MeshNode {
                     result = try await incoming(op, data: body["data"] as? Fields ?? [:], sender: sender)
                 case "/resource":
                     guard members.contains(sender), let capability = body["capability"] as? String else { throw MeshError("需要已入网的家庭终端") }
-                    result = try await mediaResource(capability, body["payload"] as? Fields ?? [:])
+                    if capability.hasPrefix("presentation.development."), let presentationResource {
+                        try validatePresentationHost(sender)
+                        result = try presentationResource(sender, capability, body["payload"] as? Fields ?? [:])
+                    } else {
+                        result = try await mediaResource(capability, body["payload"] as? Fields ?? [:])
+                    }
                 default: throw MeshError("接口不存在")
                 }
             } catch {
@@ -559,6 +567,20 @@ final class MeshNode {
     private func call(_ url: URL, _ path: String, _ body: Fields, timeout: TimeInterval = 7) async throws -> Fields {
         guard let family else { throw MeshError("请先加入家庭") }
         return try await MeshTransport.call(url, path, body, family: family, sender: id, timeout: timeout)
+    }
+
+    private func validatePresentationHost(_ host: String) throws {
+        guard (try store.value("config/pipeline"))?["allowWebDevelopment"] as? Bool == true,
+              members.contains(host), !removed(host),
+              peers.values.contains(where: { $0.id == host && $0.resources["presentation_development_host"] as? Bool == true }) else {
+            throw MeshError("未允许此网页改造网关")
+        }
+    }
+
+    func presentationHost(_ host: String, capability: String, data: Fields) async throws -> Fields {
+        try validatePresentationHost(host)
+        guard let endpoint = peers.first(where: { $0.value.id == host })?.key else { throw MeshError("网页改造网关离线") }
+        return try await call(endpoint, "/resource", ["capability": capability, "payload": data], timeout: 25)
     }
 
     private var name: String {
@@ -1060,6 +1082,13 @@ final class MeshNode {
             let session = continuation ? speechSession!.id : UUID().uuidString.lowercased()
             speechBusy = true
             defer { speechBusy = false }
+            if let presentationVoice {
+                let command = wake ? String(voiceText.dropFirst(keyword.count)).trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)) : voiceText
+                if let reply = await presentationVoice(command,person) {
+                    _ = try? media.speak(reply)
+                    continue
+                }
+            }
             do {
                 let result = try await forward("agent",["text":voiceText,"speaker":person,"inputDevice":id,
                                                        "conversation_id":session,"continuation":continuation])

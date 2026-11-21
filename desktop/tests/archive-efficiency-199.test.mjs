@@ -130,8 +130,13 @@ test('past observations strengthen a later conclusion without reopening processe
   assert.equal((await n.agent.archive()).events,1);
   assert.equal(n.knowledge.read({kind:'person',id}).records.length,0);
   const current=record(0);
+  let rounds=0;
   n.models.run=async(_,b)=>{
-   assert(b.request.messages.some(m=>m.role==='user'&&m.content.includes('profile_observations')&&m.content.includes(earlier.key)));
+   if(rounds++===0){
+    assert(b.request.messages.some(m=>m.role==='user'&&m.content.includes('related_history')&&!m.content.includes(earlier.key)));
+    return calls(['read_context',{category:'archive_history'}]);
+   }
+   assert(b.request.messages.some(m=>m.role==='tool'&&m.content.includes(earlier.key)));
    return calls(['finish_archive',{records:[{...summary([earlier.key,current.key]),kind:'person',entity_id:id,type:'habit'}]}]);
   };
   assert.equal((await n.agent.archive()).events,1);
