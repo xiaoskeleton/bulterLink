@@ -5,6 +5,10 @@
       return Math.floor(size / 2) + 1;
     },
 
+    objectArchiveBudget() {
+      return {steps: 25, submitAt: 22};
+    },
+
     dashboardLayout(current, change) {
       if (!change || !/^[a-zA-Z0-9_-]{1,100}$/.test(change.room_id || '')) throw Error('房间标识无效');
       function ids(value) {

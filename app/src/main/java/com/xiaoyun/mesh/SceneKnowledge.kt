@@ -1005,7 +1005,6 @@ internal class SceneKnowledge(private val node:MeshNode){
    .put("photo_evidence",photo?.optJSONObject("evidence")?.optString("event_key")).put("jpeg",photo?.optString("jpeg"))
  }
  fun objectDuplicatePlan(job:JSONObject,merges:JSONArray,corrections:JSONArray=JSONArray()):JSONObject{
-  require(merges.length()<=5){"本批最多合并五组物品"}
   val allowed=rows(job.optJSONArray("candidates"),Int.MAX_VALUE).map{it.getString("id")}.toSet()
   val used=HashSet<String>()
   for(i in 0 until merges.length()){

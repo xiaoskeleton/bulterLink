@@ -1026,8 +1026,8 @@
             "description": "没有资料、关系、Wiki 暂存或物品整理结果时填 true；有有效内容则填 false。"
           },
           "object_merges": {
-            "type":"array","maxItems":5,
-            "description":"仅物品目录核对批次。每组只列已证实属于同一实物的档案。",
+            "type":"array",
+            "description":"仅物品目录核对批次。每组只列已证实属于同一实物的档案，各组不得重叠。",
             "items":{"type":"object","properties":{"ids":{"type":"array","minItems":2,"maxItems":12,"items":{"type":"string"}},"evidence":{"type":"string","maxLength":400}},"required":["ids","evidence"]}
           },
           "object_corrections": {

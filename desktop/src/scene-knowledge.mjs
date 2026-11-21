@@ -778,7 +778,7 @@ export class SceneKnowledge{
    photo_evidence:photo?.evidence?.event_key},images:includeImage&&photo?.jpeg?['data:image/jpeg;base64,'+photo.jpeg]:[]};
  }
  objectDuplicatePlan(job,merges=[],corrections=[]){
-  if(!Array.isArray(merges)||merges.length>5)throw Error('本批最多合并五组物品');
+  if(!Array.isArray(merges))throw Error('物品合并必须提交为数组');
   const allowed=new Set(job.candidates.map(row=>row.id)),used=new Set();
   for(const {ids,evidence} of merges){
    if(!Array.isArray(ids)||ids.length<2||ids.length>12||typeof evidence!=='string'||!evidence.trim()||evidence.length>400||

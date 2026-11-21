@@ -199,7 +199,7 @@ test('multi-item merges queue archive work without new events and preserve delet
 test('archive reviews new same-room object cards and commits only model-selected merges',async()=>{
  const n=make();n.running=true;
  try{
-  const scene=n.timeline.sceneKnowledge,camera='desk',ids=['a','b','c'].map(x=>'scene/object/'+camera+'/'+x.repeat(24));
+  const scene=n.timeline.sceneKnowledge,camera='desk',ids=Array.from({length:13},(_,i)=>'scene/object/'+camera+'/'+i.toString(16).padStart(24,'0'));
   const catalog={};
   for(const [i,id] of ids.entries()){
    const row={camera,name:i?'智能手机':'手机',room_id:'study',position:'书桌',images:[]};
@@ -209,9 +209,19 @@ test('archive reviews new same-room object cards and commits only model-selected
   const review=scene.objectDuplicateBatch();
   assert.deepEqual(new Set(review.new_ids),new Set(ids));
   assert.throws(()=>scene.objectDuplicatePlan(review,[{ids:[ids[0],'unoffered'],evidence:'fixture'}]));
-  n.models.run=async()=>calls(['finish_archive',{object_merges:[{ids:ids.slice(0,2),evidence:'同一段拿放证据'}]}]);
+  const groups=Array.from({length:6},(_,i)=>({ids:ids.slice(i*2,i*2+2),evidence:'同一段拿放证据'}));
+  let rounds=0;
+  n.models.run=async(_,b)=>{
+   const request=b.request;
+   rounds++;
+   if(rounds<=22)return calls(['read_archive_object',{ids:ids.slice(0,2)}]);
+   assert.deepEqual(request.tools.map(tool=>tool.function.name),['finish_archive']);
+   const proposed=rounds===23?[...groups,{ids:ids.slice(0,2),evidence:'编号重叠'}]:groups;
+   return calls(['finish_archive',{object_merges:proposed}]);
+  };
   assert.equal((await n.agent.archive({maxBatches:1})).batches,1);
-  assert.equal(scene.objectList({include_images:false}).total,2);
+  assert.equal(rounds,24);
+  assert.equal(scene.objectList({include_images:false}).total,7);
   assert.equal(scene.objectDuplicateBatch(),null);
   assert(scene.pendingObjectOrganization());
  }finally{n.running=false;n.store.close()}

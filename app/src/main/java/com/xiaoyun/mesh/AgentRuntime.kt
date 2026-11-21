@@ -205,8 +205,10 @@ class AgentRuntime(val node:MeshNode){
  var voiceEvidenceStage=""
  val objectReview=archiveBatch?.has("object_review")==true
  val reviewTools=setOf("read_archive_object","query_household_events","read_events","read_event_evidence","review_event_detail","finish_archive")
- val stepLimit=if(objectReview)8 else if(mode=="wiki_merge")3 else if(mode=="archive")25 else 12
- for(step in 0 until stepLimit){if(mode=="archive"&&step==(if(objectReview)stepLimit-1 else 22))messages.put(JSONObject().put("role","system").put("content",if(archiveBatch?.has("object_job")==true)"即将结束本批。提交 finish_archive.object_organization。" else if(archiveBatch?.has("object_review")==true)"用 finish_archive 提交 object_merges、object_corrections，或 no_changes=true。" else if(archiveBatch!=null)"即将结束本批。用 finish_archive 提交有依据的 records 或 relationships。空批次用 no_changes=true。" else "即将结束本批。停止扩展阅读，调用 finish_archive 提交数据库结果或确认无变化。"));require(node.running){"管家已停止"};val activeTools=JSONArray();val gatewayTools=JSONArray()
+ val reviewBudget=if(objectReview)JSONObject(node.meshKernel.call("objectArchiveBudget","[]"))else null
+ val stepLimit=reviewBudget?.getInt("steps")?:if(mode=="wiki_merge")3 else if(mode=="archive")25 else 12
+ val reviewSubmitAt=reviewBudget?.getInt("submitAt")?:stepLimit
+ for(step in 0 until stepLimit){if(mode=="archive"&&step==(if(objectReview)reviewSubmitAt else 22))messages.put(JSONObject().put("role","system").put("content",if(archiveBatch?.has("object_job")==true)"即将结束本批。提交 finish_archive.object_organization。" else if(archiveBatch?.has("object_review")==true)"用 finish_archive 提交 object_merges、object_corrections，或 no_changes=true。" else if(archiveBatch!=null)"即将结束本批。用 finish_archive 提交有依据的 records 或 relationships。空批次用 no_changes=true。" else "即将结束本批。停止扩展阅读，调用 finish_archive 提交数据库结果或确认无变化。"));require(node.running){"管家已停止"};val activeTools=JSONArray();val gatewayTools=JSONArray()
  for(t in 0 until tools.length()){
   val name=tools.getJSONObject(t).getJSONObject("function").getString("name")
   if(objectReview&&name !in reviewTools)continue
@@ -216,14 +218,14 @@ class AgentRuntime(val node:MeshNode){
   val deniedIncident=mode=="incident"&&(name in listOf("save_scheduled_task","cancel_scheduled_task","finish_scheduled_task","device_service","set_device_power","set_device_property","run_device_action","configure_node","save_rule","assign_room","save_room","publish_life_event")||(name in listOf("write_file","remember_fact","correct_perception")&&speaker?.optBoolean("is_human_response")!=true))
   val permitted=(name!="read_archive_object"||archiveBatch?.has("object_review")==true)&&(name !in listOf("finish_archive","escalate_archive")||mode=="archive")&&(mode!="wiki_merge"||name in listOf("read_file","write_file"))&&!(mode=="archive"&&name in listOf("save_scheduled_task","cancel_scheduled_task","finish_scheduled_task","speak","announce_deep_thinking","publish_life_event","assign_room","save_room","configure_node","save_rule","adjust_video_analysis","stop_video_attention","acknowledge_incident","remember_fact","correct_perception"))&&!deniedIncident&&(if(deep)name!="delegate"else name in listOf("list_scheduled_tasks","save_scheduled_task","cancel_scheduled_task","finish_scheduled_task","scheduled_task_history","read_device_state","read_indoor_air","set_device_power","device_service","set_device_property","search","delegate","ignore_input"))&&!(finishFromEvidence&&name=="search")
   if((archiveBatch!=null&&name=="write_file")||(name=="wiki_shell"&&mode !in listOf("archive","task"))||(mode!="task"&&name in listOf("read_media_file","play_media")))continue
-  if(permitted&&(!objectReview||step<stepLimit-1||name=="finish_archive"))gatewayTools.put(tools.getJSONObject(t))
-  if(permitted&&(if(objectReview&&step==stepLimit-1)name=="finish_archive" else mode!="archive"||(name !in listOf("files","read_file","write_file")&&step<22)||(if(step==24)name=="finish_archive"else name in listOf("write_file","finish_archive"))))activeTools.put(tools.getJSONObject(t))
+  if(permitted&&(step<reviewSubmitAt||name=="finish_archive"))gatewayTools.put(tools.getJSONObject(t))
+  if(permitted&&(if(step>=reviewSubmitAt)name=="finish_archive" else mode!="archive"||(name !in listOf("files","read_file","write_file")&&step<22)||(if(step==24)name=="finish_archive"else name in listOf("write_file","finish_archive"))))activeTools.put(tools.getJSONObject(t))
  }
  val finalSummary=fastQueryFinished&&!deep||finalReadFailure
  val modelMessages=if(finalSummary)JSONArray(messages.toString()).put(JSONObject().put("role","system").put("content","本轮查询工具已经返回。保留并结合完整多人对话上下文、实际说话人和本轮工具证据作答；此步骤不执行新工具。证据缺失或工具失败时明确说没有查到，不虚构成功。只输出JSON对象，唯一字段reply，值为一两句自然口语。禁止输出工具参数、XML、代码或内部思考。"))else messages
  val wireMessages=if(pendingMedia.isEmpty())modelMessages else JSONArray(modelMessages.toString()).apply{pendingMedia.forEach{put(it)}}
  pendingMedia.clear()
- val request=JSONObject().put("messages",wireMessages).apply{if(!finalSummary)put("tools",activeTools)}.put("max_tokens",if(archiveBatch!=null)4096 else if(deep)1600 else 450).put("temperature",.2).apply{if(finalSummary)put("tool_choice","none");if(mode=="archive")put("tool_choice",if(objectReview&&step==stepLimit-1)JSONObject().put("type","function").put("function",JSONObject().put("name","finish_archive"))else "required")}
+ val request=JSONObject().put("messages",wireMessages).apply{if(!finalSummary)put("tools",activeTools)}.put("max_tokens",if(archiveBatch!=null)4096 else if(deep)1600 else 450).put("temperature",.2).apply{if(finalSummary)put("tool_choice","none");if(mode=="archive")put("tool_choice",if(step>=reviewSubmitAt)JSONObject().put("type","function").put("function",JSONObject().put("name","finish_archive"))else "required")}
  if(archiveBatch!=null){
   val window=(node.store.get("config/archive")?.optJSONObject("value")?.optInt("contextWindowTokens",128000)?:128000).coerceIn(4096,1000000)
   val available=window-(ModelLimits.estimate(request,"archive")-request.getInt("max_tokens"))
@@ -254,7 +256,7 @@ class AgentRuntime(val node:MeshNode){
   receipt.put("instruction","在同一批次修正资料和证据后重交 finish_archive。")
  };terminalResult?.let{return@synchronized it};messages.put(JSONObject().put("role","tool").put("tool_call_id",call.getString("id")).put("content",receipt.toString()));if(!deep&&name in listOf("set_device_power","set_device_property","device_service"))return@synchronized finish(if(receipt.has("error"))"没能操作成功："+receipt.optString("error") else"好的");if(!deep&&name!="delegate")fastQueryFinished=name!="search"||searchQueries.size>=2||finishFromEvidence}
  }
- throw Exception("达到${if(mode=="archive")25 else 12}步资源上限，原始回执已保留；任务未确认完成")
+ throw Exception("达到${stepLimit}步资源上限，原始回执已保留；任务未确认完成")
  }}
 
  private fun saveArchiveState(key:String,value:JSONObject?){
