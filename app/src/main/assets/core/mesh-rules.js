@@ -15,7 +15,7 @@
         Array.isArray(files) && files.length <= 240 &&
         files.includes('index.html') && files.includes('agent.js') && files.includes('ui.js') &&
         version.toLowerCase() !== 'builtin' && new Set(files.map(name => String(name).toLowerCase())).size === files.length &&
-        files.every(name => this.presentationPath(name) &&
+        files.every(name => rules.presentationPath(name) &&
           !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])\./i.test(name.split('/').pop()));
     },
 
