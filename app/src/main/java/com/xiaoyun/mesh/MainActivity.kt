@@ -22,6 +22,7 @@ class MainActivity:Activity(){
  private val assetHost = "appassets.androidplatform.net"
  private val entryUrl = "https://$assetHost/index.html"
  private var pageGeneration = 0
+ private val standbyMedia by lazy { StandbyMedia(applicationContext) }
 
  private fun attachWeb() {
   if (::web.isInitialized) return
@@ -57,12 +58,29 @@ class MainActivity:Activity(){
     catch (_: android.content.ActivityNotFoundException) { presentationMessage("系统文件选择器不可用") }
    }
   }, "PresentationHost")
+  web.addJavascriptInterface(object {
+   @JavascriptInterface fun list(): String = standbyMedia.list()
+   @JavascriptInterface fun update(id:String, action:String) = standbyMedia.update(id,action)
+   @JavascriptInterface fun choose(kind:String) = runOnUiThread {
+    if(kind!="photo"&&kind!="video")return@runOnUiThread
+    val intent=android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply {
+     addCategory(android.content.Intent.CATEGORY_OPENABLE)
+     type=if(kind=="photo")"image/*" else "video/*"
+     putExtra(android.content.Intent.EXTRA_ALLOW_MULTIPLE,true)
+    }
+    try{startActivityForResult(intent,if(kind=="photo")605 else 606)}
+    catch(_:android.content.ActivityNotFoundException){presentationMessage("系统文件选择器不可用")}
+   }
+  }, "StandbyMediaHost")
   web.webViewClient = object : WebViewClient() {
    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = request.url.toString() != entryUrl
 
    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
     if (request.url.scheme != "https" || request.url.host != assetHost) return super.shouldInterceptRequest(view, request)
     val name = request.url.path?.removePrefix("/").orEmpty()
+    val range=request.requestHeaders.entries.firstOrNull{it.key.equals("Range",ignoreCase=true)}?.value
+    if(name.startsWith("standby-local/"))return runCatching { standbyMedia.response(name.substringAfter('/'),range) }.getOrNull() ?: missingAsset()
+    if(name.startsWith("standby-scenes/"))return runCatching { standbyMedia.scene(name.substringAfter('/'),range) }.getOrNull() ?: missingAsset()
     if (!name.matches(Regex("(?:[a-zA-Z0-9_-]+/)?[a-zA-Z0-9_-][a-zA-Z0-9_.-]*"))) return missingAsset()
     val root = node.presentation.active()?.second
     val installed = root?.let { File(it, name) }?.takeIf { it.isFile }
@@ -123,6 +141,16 @@ class MainActivity:Activity(){
  @Deprecated("Native file selection is tied to this activity result")
  override fun onActivityResult(code: Int, result: Int, data: android.content.Intent?) {
   super.onActivityResult(code, result, data)
+  if(code==605||code==606){
+   if(result==RESULT_OK&&data!=null)bootstrap.submit{
+    val added=runCatching{standbyMedia.add(data,if(code==605)"photo" else "video")}.getOrDefault(0)
+    runOnUiThread{if(!isDestroyed){
+     web.evaluateJavascript("window.standbyMediaChanged?.();",null)
+     presentationMessage(if(added>0)"已添加 $added 项待机媒体" else "没有加入文件。请检查文件格式或待机媒体剩余空间。")
+    }}
+   }
+   return
+  }
   if (code != 604 || result != RESULT_OK) return
   val uri = data?.data ?: return
   android.app.AlertDialog.Builder(this)

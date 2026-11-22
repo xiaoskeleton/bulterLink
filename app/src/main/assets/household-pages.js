@@ -469,7 +469,30 @@ function settingsPage(main,s){
 }
 function privateSettings(title,fields){const d=modal(title),inputs={};d.append(el('p','留空保留现有配置；凭据仅加密保存在本机。','muted'));for(const[k,label,value]of fields)inputs[k]=field(d,label,value,/Key|Token/.test(k)?'password':'text');d.append(btn('保存连接',async()=>{const values=Object.fromEntries(Object.entries(inputs).filter(([,v])=>v.value.trim()).map(([k,v])=>[k,v.value.trim()]));if(!Object.keys(values).length)throw Error('请填写要更新的配置');await api('private',values);d.remove();notify('连接配置已保存')},'primary'))}
 function modelConnectionSettings(){const d=modal('模型与连接'),entries=[['文字模型',[['modelUrl','API 地址 /v1',''],['modelKey','API Key',''],['model','模型名称','']]],['视觉模型',[['visionUrl','视觉 API 地址 /v1',''],['visionKey','API Key',''],['visionModel','模型名称','']]],['公开搜索',[['searchUrl','HTTPS JSON 搜索接口','']]],['家庭认证',[['familyKey','已有家庭密钥（至少32字符）','']]]];for(const[name,fields]of entries)d.append(btn(name,()=>privateSettings(name,fields),'settings-row'));d.append(btn('登记米家 LAN 设备',()=>{const p=modal('米家局域网连接'),inputs={};for(const[k,label]of[['did','稳定设备 ID'],['name','名称'],['ip','局域网 IP'],['token','32位设备 Token'],['urn','MIoT 规格 URN'],['room','房间']])inputs[k]=field(p,label,'',k==='token'?'password':'text');p.append(btn('保存私有授权',async()=>{await api('miio.add',Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value])));p.remove();notify('设备已保存')},'primary'))}))}
-function standbySettings(){const d=modal('待机与唤醒'),select=el('select');for(const[v,label]of Object.entries({black:'纯黑',eyes:'简约动态表情',camera:'摄像头画面',scenery:'风景',none:'不待机'})){const o=el('option',label);o.value=v;select.append(o)}select.value=cfg('standby').mode||'black';d.append(el('label','待机显示'),select);const delay=field(d,'闲置多少秒待机（0关闭）',cfg('standby').seconds??120,'number');let wake=!!cfg('standby').wakeOnAttention;appendSwitch(d,'有人面对终端时唤醒',wake,async v=>wake=v);d.append(btn('保存',async()=>{await api('configure',{key:'standby',value:{mode:select.value,seconds:Math.max(0,+delay.value),wakeOnAttention:wake}});d.remove()},'primary'),btn('立即待机',()=>{d.remove();standby()}))}
+function standbySettings(){
+ const d=modal('待机与唤醒'),select=el('select'),config=cfg('standby'),stored=standbyPlaylistSettings();
+ const modes={black:'纯黑',eyes:'简约动态表情',camera:'摄像头画面',scenery:'风景插画',none:'不待机'};
+ if(window.StandbyMediaHost)Object.assign(modes,{'local-photos':'本机照片','local-videos':'本机视频','scenic-videos':'风景视频'});
+ for(const [value,label]of Object.entries(modes)){const option=el('option',label);option.value=value;select.append(option)}
+ select.value=standbyEffectiveMode();
+ d.append(el('label','待机显示'),select);
+ const list=el('div',undefined,'standby-playlist-config');
+ d.append(list);
+ const selection={seconds:stored.seconds||8,scenes:Array.isArray(stored.scenes)?stored.scenes:[...standbyScenes.map(row=>row.id)]};
+ const paint=()=>{if(d.isConnected)standbyPlaylistEditor(list,select,selection,paint)};
+ window.standbyMediaChanged=paint;
+ select.onchange=paint;paint();
+ const delay=field(d,'闲置多少秒待机（0关闭）',config.seconds??120,'number');
+ let wake=!!config.wakeOnAttention;
+ appendSwitch(d,'有人面对终端时唤醒',wake,v=>{wake=v});
+ const save=async()=>{
+  const mode=select.value,local=standbyPlaylistModes.includes(mode);
+  if(local&&!standbyPlaylistItems(mode,selection.scenes).length)throw Error('请先为待机选择至少一项媒体');
+  await api('configure',{key:'standby',value:{mode:local?config.mode||'black':mode,seconds:Math.max(0,+delay.value),wakeOnAttention:wake}});
+  localStorage.setItem('standby-playlist',JSON.stringify({...selection,mode:local?mode:null}));
+ };
+ d.append(toolbar(btn('立即待机',async()=>{await save();d.remove();standby()}),btn('保存',async()=>{await save();d.remove()},'primary')));
+}
 
 function assistantName(){return cfg('voice').assistantName||'小云'}
 function assistantNameSettings(){const d=modal('助手名称'),old=assistantName(),voice=cfg('voice'),name=field(d,'助手名称',old);name.maxLength=12;name.placeholder='例如：小云';d.append(el('p','用于助手称呼、回复字幕和身份。仅支持1–12个文字或数字。','form-help'));let follow=!voice.wakeKeyword||voice.wakeKeyword===old;appendSwitch(d,'唤醒词同步使用新名称',follow,v=>follow=v);const note=el('p','当前唤醒词：'+(voice.wakeKeyword||old),'form-help');d.append(note,btn('保存并同步',async()=>{const value=name.value.trim();if(!/^[\p{L}\p{N}]{1,12}$/u.test(value))throw Error('请输入1–12个文字或数字');const patch={assistantName:value};if(follow)patch.wakeKeyword=value;await api('configure',{key:'voice',value:patch,patch:true});state.data['config/voice']={...voice,...patch};d.remove();notify('助手名称已保存');scheduleRefresh()},'primary'))}
