@@ -196,6 +196,9 @@ class AgentRuntime(val node:MeshNode){
   }
   pendingMedia.add(JSONObject().put("role","user").put("content",content))
   meta
+ };"present_event_media"->{
+  require(mode=="task"){"媒体播放仅用于住户任务"}
+  node.taskMedia.presentEvent(args)
  };"play_media"->{
   require(mode=="task"){"媒体播放仅用于住户任务"}
   if(node.taskMedia.play(args,conversation,inputDevice))lastSpeechKind="answer"
@@ -253,7 +256,7 @@ class AgentRuntime(val node:MeshNode){
   if(mode!="wiki_merge"&&name in listOf("files","read_file","read_files","write_file","wiki_shell"))continue
   val deniedIncident=mode=="incident"&&(name in listOf("save_scheduled_task","cancel_scheduled_task","finish_scheduled_task","device_service","set_device_power","set_device_property","run_device_action","configure_node","save_rule","assign_room","save_room","publish_life_event")||(name in listOf("write_file","remember_fact","correct_perception")&&speaker?.optBoolean("is_human_response")!=true))
   val permitted=(name!="read_archive_object"||archiveBatch?.has("object_review")==true)&&(name !in listOf("finish_archive","escalate_archive")||mode=="archive")&&(mode!="wiki_merge"||name in listOf("read_file","write_file"))&&!(mode=="archive"&&name in listOf("save_scheduled_task","cancel_scheduled_task","finish_scheduled_task","speak","announce_deep_thinking","publish_life_event","assign_room","save_room","configure_node","save_rule","adjust_video_analysis","stop_video_attention","acknowledge_incident","remember_fact","correct_perception"))&&!deniedIncident&&(if(deep)name!="delegate"else name in listOf("list_scheduled_tasks","save_scheduled_task","cancel_scheduled_task","finish_scheduled_task","scheduled_task_history","read_device_state","read_indoor_air","set_device_power","device_service","set_device_property","search","delegate","ignore_input"))&&!(finishFromEvidence&&name=="search")
-  if((archiveBatch!=null&&name=="write_file")||(name=="wiki_shell"&&mode !in listOf("archive","task"))||(mode!="task"&&name in listOf("read_media_file","play_media")))continue
+  if((archiveBatch!=null&&name=="write_file")||(name=="wiki_shell"&&mode !in listOf("archive","task"))||(mode!="task"&&name in listOf("read_media_file","play_media","present_event_media")))continue
   if(permitted&&(step<reviewSubmitAt||name=="finish_archive"))gatewayTools.put(tools.getJSONObject(t))
   if(permitted&&(if(step>=reviewSubmitAt)name=="finish_archive" else mode!="archive"||(name !in listOf("files","read_file","write_file")&&step<22)||(if(step==24)name=="finish_archive"else name in listOf("write_file","finish_archive"))))activeTools.put(tools.getJSONObject(t))
  }

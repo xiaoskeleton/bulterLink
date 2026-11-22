@@ -28,6 +28,9 @@ export class TaskMedia{
  }
  present(meta){
   const row=this.open(meta.media_id);
+  const entry=this.entries.get(meta.media_id);
+  if(row.kind!=='audio'&&entry.presented)return;
+  if(row.kind!=='audio')entry.presented=true;
   this.node.emit({type:'task_media',media_id:meta.media_id,kind:row.kind,title:meta.title||row.title,box:row.box});
  }
  async audio(e,seconds,offset){
@@ -55,8 +58,9 @@ export class TaskMedia{
   const {node}=this,e=node.timeline.evidence(args),kind=args.kind;
   const fields={title:String(args.title||'').slice(0,100),event_key:e.event_key,at_ms:e.from_ms,source_device_id:e.source_device_id,historical:kind==="image"||kind==="video"};
   if(kind==='image'){
-   const frame=await node.timeline.detail({event_key:e.event_key});
-   return this.save(kind,frame.jpeg,{...fields,at_ms:frame.at_ms});
+   const saved=e.frames?.length?await node.domain.route('monitor.frame',{event_key:e.event_key,owner_node_id:e.owner_node_id,index:0}).catch(()=>null):null;
+   const frame=saved?.jpeg?saved:await node.timeline.detail({event_key:e.event_key});
+   return this.save(kind,frame.jpeg,{...fields,at_ms:frame.at_ms||Date.parse(frame.captured_at)||fields.at_ms});
   }
   if(kind==='video'){
    if(!e.video)throw Error('该事件没有录像证据');
@@ -65,6 +69,13 @@ export class TaskMedia{
   }
   if(kind==='audio')return this.save(kind,await this.audio(e,args.seconds,args.offset_seconds),fields);
   throw Error('媒体类型必须为 image、video 或 audio');
+ }
+ async presentEvent(args){
+  let media, videoError;
+  try{media=await this.read({...args,kind:'video'});}
+  catch(error){videoError=error.message;media=await this.read({...args,kind:'image'});}
+  this.present(media);
+  return {...media,presented:true,...(videoError?{video_unavailable:videoError}:{})};
  }
  part(meta){
   const row=this.open(meta.media_id),url='data:'+row.mime+';base64,'+row.data;

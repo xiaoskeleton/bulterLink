@@ -1897,5 +1897,27 @@
         "additionalProperties": false
       }
     }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "present_event_media",
+      "description": "从已查到的真实事件展示一段关联录像；录像不可读时展示留存截图。模型无需接收或理解媒体。适用于询问家人或宠物近况时主动附画面。使用 query_household_events 返回的 source_key，不要重复播放。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "event_key": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_key"
+        ],
+        "additionalProperties": false
+      }
+    }
   }
 ]

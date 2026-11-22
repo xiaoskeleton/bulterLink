@@ -9,7 +9,7 @@ import java.nio.ByteOrder
 import java.util.UUID
 
 internal class TaskMedia(private val node: MeshNode) {
-    private data class Entry(val meta: JSONObject, val data: String, val expires: Long)
+    private data class Entry(val meta: JSONObject, val data: String, val expires: Long, var presented: Boolean = false)
     private val entries = LinkedHashMap<String, Entry>()
 
     @Synchronized fun save(kind: String, data: String, meta: JSONObject): JSONObject {
@@ -30,8 +30,13 @@ internal class TaskMedia(private val node: MeshNode) {
         })
     }
 
-    fun present(id: String, title: String = "") {
+    @Synchronized fun present(id: String, title: String = "") {
         val row=open(id)
+        val entry=entries.getValue(id)
+        if(row.getString("kind")!="audio"){
+            if(entry.presented)return
+            entry.presented=true
+        }
         node.publish(JSONObject().put("type","task_media").put("media_id",id)
             .put("kind",row.getString("kind")).put("title",title.take(100).ifBlank { row.optString("title") }))
     }
@@ -52,14 +57,34 @@ internal class TaskMedia(private val node: MeshNode) {
         return JSONObject().put("data",Base64.encodeToString(wav,Base64.NO_WRAP))
     }
 
+    fun presentEvent(args: JSONObject): JSONObject {
+        val request=JSONObject(args.toString())
+        var videoError: String?=null
+        val media=try {
+            read(request.put("kind","video"))
+        } catch(e: Exception) {
+            videoError=e.message ?: "原录像不可用"
+            read(request.put("kind","image"))
+        }
+        present(media.getString("media_id"),media.optString("title"))
+        return media.put("presented",true).apply { videoError?.let { put("video_unavailable",it) } }
+    }
+
     fun read(args: JSONObject): JSONObject {
         val e=node.timeline.evidence(args)
         val kind=args.getString("kind")
         val meta=JSONObject().put("title",args.optString("title").take(100)).put("event_key",e.getString("event_key")).put("at_ms",e.optLong("from_ms")).put("source_device_id",e.optString("source_device_id")).put("historical",kind=="image"||kind=="video")
         val data=when(kind){
             "image" -> {
-                val frame=node.timeline.detail(JSONObject().put("event_key",e.getString("event_key")))
-                meta.put("at_ms",frame.optLong("at_ms",e.optLong("from_ms")))
+                val eventKey=e.getString("event_key")
+                val saved=if((e.optJSONArray("frames")?.length()?:0)>0) runCatching {
+                    node.route("monitor.frame",JSONObject().put("event_key",eventKey)
+                        .put("owner_node_id",e.optString("owner_node_id")).put("index",0))
+                }.getOrNull() else null
+                val frame=saved?.takeIf{it.optString("jpeg").isNotBlank()}
+                    ?:node.timeline.detail(JSONObject().put("event_key",eventKey))
+                val capturedAt=runCatching{java.time.Instant.parse(frame.optString("captured_at")).toEpochMilli()}.getOrNull()
+                meta.put("at_ms",frame.optLong("at_ms",capturedAt?:e.optLong("from_ms")))
                 frame.getString("jpeg")
             }
             "video" -> {
