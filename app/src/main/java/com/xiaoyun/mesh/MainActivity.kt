@@ -504,7 +504,15 @@ class MeshNode(val app:android.content.Context):TextToSpeech.OnInitListener{
  "speech.unload"->{speech.unloadTts();JSONObject().put("unloaded",true)}
  "system.stop"->{android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({app.stopService(android.content.Intent(app,MeshService::class.java))},300);JSONObject().put("ok",true)}
  "frame"->evidence.frame(b)
- "frame.describe"->{val image=evidence.frame(b);val answer=describeImage(image,b.optString("question","说明这张历史截图中可见的目标及位置，不当作当前现场。"),historical=true);image.remove("jpeg");image.put("observation",answer)}
+ "frame.describe"->{val image=evidence.frame(b);val answer=describeImage(image,b.optString("question","说明这张历史截图中可见的目标及位置，不当作当前现场。"),historical=true);val jpeg=image.optString("jpeg")
+  if(b.optBoolean("_previewForTask")&&jpeg.isNotBlank()){
+   val capturedAt=image.optString("captured_at")
+   val preview=taskMedia.save("image",jpeg,JSONObject().put("historical",false)
+    .put("at_ms",runCatching{java.time.Instant.parse(capturedAt).toEpochMilli()}.getOrDefault(System.currentTimeMillis()))
+    .put("source_device_id",image.optString("source_device_id",image.optString("camera",id))))
+   image.put("media_id",preview.getString("media_id"))
+  }
+  image.remove("jpeg");image.put("observation",answer)}
  "model.trace.list"->modelTraces.list(b)
  "model.trace.read"->modelTraces.read(b)
  "task.media.open"->taskMedia.open(b.getString("media_id"))

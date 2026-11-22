@@ -200,7 +200,7 @@ class AgentRuntime(val node:MeshNode){
   require(mode=="task"){"媒体播放仅用于住户任务"}
   if(node.taskMedia.play(args,conversation,inputDevice))lastSpeechKind="answer"
   JSONObject().put("presented",true).put("media_id",args.getString("media_id"))
- };"read_observation_frame"->node.route("frame.describe",args);"review_audio"->node.route("audio.review",args);"read_camera"->node.route("camera.describe",JSONObject(args.toString()).apply{if(optString("camera").isBlank()&&inputDevice!=node.id)put("camera",inputDevice)});"adjust_video_analysis"->node.route("attention",args);"stop_video_attention"->node.route("attention.stop",args);"wiki_check"->node.route("wiki.check",args);"wiki_maintain"->{
+ };"read_observation_frame"->node.route("frame.describe",args);"review_audio"->node.route("audio.review",args);"read_camera"->node.route("camera.describe",JSONObject(args.toString()).apply{if(optString("camera").isBlank()&&inputDevice!=node.id)put("camera",inputDevice);put("_previewForTask",mode=="task")});"adjust_video_analysis"->node.route("attention",args);"stop_video_attention"->node.route("attention.stop",args);"wiki_check"->node.route("wiki.check",args);"wiki_maintain"->{
  require(wikiStaged!=null&&archiveBatch!=null){"仅归档可以暂存 Wiki"}
  val argv=args.getJSONArray("argv")
  require(wikiStaged.size<8||wikiStaged.containsKey(argv.optString(1))){"单批最多维护八份 Wiki 页面"}
