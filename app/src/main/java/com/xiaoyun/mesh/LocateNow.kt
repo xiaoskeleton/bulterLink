@@ -31,7 +31,7 @@ internal class LocateNow(private val node: MeshNode) {
         }
     }
 
-    fun run(args: JSONObject,speaker:JSONObject?=null): JSONObject {
+    fun run(args: JSONObject,speaker:JSONObject?=null,present:(String)->Unit={node.taskMedia.present(it)}): JSONObject {
         val raw=args.optString("query").ifBlank{args.optString("name")}.trim()
         val roster=node.store.prefix("people/%/profile",200)
         val members=roster.keys().asSequence().mapNotNull(roster::optJSONObject).filter{it.optString("id").isNotBlank()&&it.optString("status") !in setOf("merged","removed")}.toList()
@@ -208,17 +208,17 @@ internal class LocateNow(private val node: MeshNode) {
                     .mapNotNull{runCatching{it.get()}.getOrNull()}
                 val found=verify(frames)
                 if(found?.optString("status")=="visible"){
-                    found.optJSONObject("preview")?.let{node.taskMedia.present(it.getString("media_id"))}
+                    found.optJSONObject("preview")?.let{present(it.getString("media_id"))}
                     return found
                 }
                 if(possible==null&&found?.optString("status")=="possible")possible=found
             }
-            possible?.optJSONObject("preview")?.let{node.taskMedia.present(it.getString("media_id"))}
+            possible?.optJSONObject("preview")?.let{present(it.getString("media_id"))}
             return possible?:result("unconfirmed","已检查可用实时画面，未能可靠确认")
         }
         val first = if(active.any { it.optString("id")==main }) preview(main) else null
         val initial = first?.let { verify(listOf(it)) }
-        if (initial?.optString("status") == "visible"){initial.optJSONObject("preview")?.let{node.taskMedia.present(it.getString("media_id"))};return initial}
+        if (initial?.optString("status") == "visible"){initial.optJSONObject("preview")?.let{present(it.getString("media_id"))};return initial}
         val related = node.timeline.sceneKnowledge.related(main).mapNotNull { edge ->
             val a = edge.optJSONObject("a")
             val b = edge.optJSONObject("b")
@@ -279,7 +279,7 @@ internal class LocateNow(private val node: MeshNode) {
             initial?.optString("status")=="possible"->initial
             else->traced?:initial
         }
-        chosen?.optJSONObject("preview")?.let{node.taskMedia.present(it.getString("media_id"));return chosen}
+        chosen?.optJSONObject("preview")?.let{present(it.getString("media_id"));return chosen}
         val output=chosen?:result("unconfirmed","当前画面未能可靠确认")
         if(previous!=null){
             var selected:Frame=previous
@@ -307,7 +307,7 @@ internal class LocateNow(private val node: MeshNode) {
                 .put("source_device_id",selected.camera).put("historical",true).put("box",historyBox)
             val media=node.taskMedia.save("image",selected.jpeg,meta)
             output.put("preview",media)
-            node.taskMedia.present(media.getString("media_id"))
+            present(media.getString("media_id"))
         }
         return output
     }

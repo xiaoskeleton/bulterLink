@@ -66,7 +66,7 @@ export function resolveLocationTarget(store,args,speaker){
   phone[1]&&!speaker?.group_input?profiles.find(p=>p.id===speaker?.member_id)?.name:undefined;
  return {query:'手机',owner};
 }
-export async function locateNow(n,args,media,speaker){
+export async function locateNow(n,args,media,speaker,present=preview=>media.present(preview)){
  const resolved=resolveLocationTarget(n.store,args,speaker);
  if(resolved.status)return resolved;
  const member=resolved.member,terminals=n.domain.terminals(),target=resolved.query;
@@ -161,15 +161,15 @@ export async function locateNow(n,args,media,speaker){
   for(let start=0;start<active.length;start+=4){
    const frames=(await Promise.all(active.slice(start,start+4).map(t=>preview(t.id)))).filter(Boolean);
    const found=await verify(frames).catch(()=>null);
-   if(found?.status==='visible'){if(found.preview)media.present(found.preview);return found}
+   if(found?.status==='visible'){if(found.preview)present(found.preview);return found}
    if(found?.status==='possible')possible??=found;
   }
-  if(possible?.preview)media.present(possible.preview);
+  if(possible?.preview)present(possible.preview);
   return possible||result('unconfirmed',{reason:'已检查可用实时画面，未能可靠确认'});
  }
  const first=active.some(t=>t.id===main)?await preview(main):null;
  const initial=first?await verify([first]).catch(()=>null):null;
- if(initial?.status==='visible'){if(initial.preview)media.present(initial.preview);return initial;}
+ if(initial?.status==='visible'){if(initial.preview)present(initial.preview);return initial;}
  const related=n.timeline.sceneKnowledge.related(main).map(e=>e.a.id===main?e.b.id:e.a.id);
  const matching=indexed.matches.map(row=>row.camera);
  const room=last?.room_id;
@@ -203,7 +203,7 @@ export async function locateNow(n,args,media,speaker){
  const evidence=[before,...steps].filter(Boolean);
  const traced=currentFrames.length>1||evidence.length?await verify([...currentFrames,...evidence],before).catch(()=>null):null;
  const chosen=traced?.status==='visible'?traced:traced?.status==='possible'?traced:initial?.status==='possible'?initial:traced||initial;
- if(chosen?.preview){media.present(chosen.preview);return chosen}
+ if(chosen?.preview){present(chosen.preview);return chosen}
  let historyFrame=before;
  if(!historyBox&&archivedFrame)historyBox=archived.box;
  if(media&&before&&!historyBox&&original?.value?.frames?.length>1){
@@ -221,6 +221,6 @@ export async function locateNow(n,args,media,speaker){
  const historicalPreview=media&&historyFrame?media.save('image',historyFrame.jpeg,{
   title:'最后所见 · '+target,at_ms:historyFrame.at_ms,source_device_id:historyFrame.camera,historical:true,box:historyBox
  }):null;
- if(historicalPreview)media.present(historicalPreview);
+ if(historicalPreview)present(historicalPreview);
  return {...(chosen||result('unconfirmed',{reason:'当前画面未能可靠确认'})),...(historicalPreview?{preview:historicalPreview}:{})};
 }
