@@ -471,14 +471,15 @@ function privateSettings(title,fields){const d=modal(title),inputs={};d.append(e
 function modelConnectionSettings(){const d=modal('模型与连接'),entries=[['文字模型',[['modelUrl','API 地址 /v1',''],['modelKey','API Key',''],['model','模型名称','']]],['视觉模型',[['visionUrl','视觉 API 地址 /v1',''],['visionKey','API Key',''],['visionModel','模型名称','']]],['公开搜索',[['searchUrl','HTTPS JSON 搜索接口','']]],['家庭认证',[['familyKey','已有家庭密钥（至少32字符）','']]]];for(const[name,fields]of entries)d.append(btn(name,()=>privateSettings(name,fields),'settings-row'));d.append(btn('登记米家 LAN 设备',()=>{const p=modal('米家局域网连接'),inputs={};for(const[k,label]of[['did','稳定设备 ID'],['name','名称'],['ip','局域网 IP'],['token','32位设备 Token'],['urn','MIoT 规格 URN'],['room','房间']])inputs[k]=field(p,label,'',k==='token'?'password':'text');p.append(btn('保存私有授权',async()=>{await api('miio.add',Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value])));p.remove();notify('设备已保存')},'primary'))}))}
 function standbySettings(){
  const d=modal('待机与唤醒'),select=el('select'),config=cfg('standby'),stored=standbyPlaylistSettings();
- const modes={black:'纯黑',eyes:'简约动态表情',camera:'摄像头画面',scenery:'风景插画',none:'不待机'};
- if(window.StandbyMediaHost)Object.assign(modes,{'local-photos':'本机照片','local-videos':'本机视频','scenic-videos':'风景视频'});
+ const modes={black:'纯黑',eyes:'简约动态表情',camera:'摄像头画面',scenery:'风景照片',none:'不待机'};
+ if(window.StandbyMediaHost)Object.assign(modes,{'local-photos':'本机照片','local-videos':'本机视频'});
+ if(standbyMediaModeAvailable('scenic-videos'))modes['scenic-videos']='风景视频';
  for(const [value,label]of Object.entries(modes)){const option=el('option',label);option.value=value;select.append(option)}
  select.value=standbyEffectiveMode();
  d.append(el('label','待机显示'),select);
  const list=el('div',undefined,'standby-playlist-config');
  d.append(list);
- const selection={seconds:stored.seconds||8,scenes:Array.isArray(stored.scenes)?stored.scenes:[...standbyScenes.map(row=>row.id)]};
+ const selection={seconds:stored.seconds||8,scenerySeconds:stored.scenerySeconds||12,windowStyle:stored.windowStyle!==false,scenes:Array.isArray(stored.scenes)?stored.scenes:[...standbyScenes.map(row=>row.id)]};
  const paint=()=>{if(d.isConnected)standbyPlaylistEditor(list,select,selection,paint)};
  window.standbyMediaChanged=paint;
  select.onchange=paint;paint();
@@ -486,9 +487,11 @@ function standbySettings(){
  let wake=!!config.wakeOnAttention;
  appendSwitch(d,'有人面对终端时唤醒',wake,v=>{wake=v});
  const save=async()=>{
-  const mode=select.value,local=standbyPlaylistModes.includes(mode);
+  const mode=select.value,local=standbyMediaModeAvailable(mode);
   if(local&&!standbyPlaylistItems(mode,selection.scenes).length)throw Error('请先为待机选择至少一项媒体');
-  await api('configure',{key:'standby',value:{mode:local?config.mode||'black':mode,seconds:Math.max(0,+delay.value),wakeOnAttention:wake}});
+  const value={mode:local?config.mode||'black':mode,seconds:Math.max(0,+delay.value),wakeOnAttention:wake};
+  await api('configure',{key:'standby',value});
+  if(state?.data)state.data['config/standby']=value;
   localStorage.setItem('standby-playlist',JSON.stringify({...selection,mode:local?mode:null}));
  };
  d.append(toolbar(btn('立即待机',async()=>{await save();d.remove();standby()}),btn('保存',async()=>{await save();d.remove()},'primary')));

@@ -108,10 +108,14 @@ internal class StandbyMedia(private val app: Context) {
     }
 
     fun scene(name: String, range: String?): WebResourceResponse? {
-        if (name !in setOf("coast.mp4", "clouds.mp4", "desert.mp4")) return null
+        val mime = when(name) {
+            "coast.mp4", "clouds.mp4", "desert.mp4" -> "video/mp4"
+            "yosemite.jpg", "crater.jpg", "ruby.jpg", "teton.jpg" -> "image/jpeg"
+            else -> return null
+        }
         val asset = "standby-scenes/$name"
         val length = runCatching { app.assets.openFd(asset).use { it.length } }.getOrElse { return null }
-        return rangedResponse("video/mp4", length, range) { start ->
+        return rangedResponse(mime, length, range) { start ->
             app.assets.open(asset).also { input ->
                 var remaining = start
                 while (remaining > 0) {

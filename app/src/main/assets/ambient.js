@@ -3,20 +3,30 @@ const standbyScenes=[
  {id:'clouds',name:'流云延时'},
  {id:'desert',name:'荒漠日落'}
 ];
-const standbyPlaylistModes=['local-photos','local-videos','scenic-videos'];
+const standbySceneryPhotos=['yosemite','crater','ruby','teton'];
+const standbyLocalModes=['local-photos','local-videos'];
+const standbyPlaylistModes=[...standbyLocalModes,'scenery','scenic-videos'];
+function standbySceneryUrl(file){
+ return (window.StandbyMediaHost?'/':'')+'standby-scenes/'+file;
+}
+function standbyMediaModeAvailable(mode){
+ if(standbyLocalModes.includes(mode))return !!window.StandbyMediaHost;
+ return mode==='scenic-videos'&&(!!window.StandbyMediaHost||state?.resources?.platform==='ios');
+}
 function standbyPlaylistSettings(){
  try{return JSON.parse(localStorage.getItem('standby-playlist')||'{}')||{}}catch{return {}}
 }
 function standbyEffectiveMode(){
  const mode=standbyPlaylistSettings().mode;
- return window.StandbyMediaHost&&standbyPlaylistModes.includes(mode)?mode:cfg('standby').mode||'black';
+ return standbyMediaModeAvailable(mode)?mode:cfg('standby').mode||'black';
 }
 function standbyLocalItems(){
  try{return JSON.parse(window.StandbyMediaHost?.list()||'[]')}catch{return []}
 }
 function standbyPlaylistItems(mode,sceneIds=standbyPlaylistSettings().scenes){
+ if(mode==='scenery')return standbySceneryPhotos.map(id=>({id,url:standbySceneryUrl(id+'.jpg')}));
  if(mode==='scenic-videos')return standbyScenes.filter(row=>!Array.isArray(sceneIds)||sceneIds.includes(row.id))
-  .map(row=>({...row,url:'/standby-scenes/'+row.id+'.mp4'}));
+  .map(row=>({...row,url:standbySceneryUrl(row.id+'.mp4')}));
  return standbyLocalItems().filter(row=>row.kind===(mode==='local-photos'?'photo':'video'))
   .map(row=>({...row,url:'/standby-local/'+row.id}));
 }
@@ -24,7 +34,8 @@ let stopStandbyPlaylist=()=>{};
 function startStandbyPlaylist(panel,mode,items=standbyPlaylistItems(mode),seconds=standbyPlaylistSettings().seconds){
  stopStandbyPlaylist();
  let timer,index=0,failures=0,active=null;
- const photo=mode==='local-photos';
+ const photo=mode==='local-photos'||mode==='scenery';
+ const framed=mode==='scenic-videos'&&standbyPlaylistSettings().windowStyle!==false;
  const clear=()=>{clearTimeout(timer);if(active?.tagName==='VIDEO'){active.pause();active.removeAttribute('src');active.load()}active=null};
  const stop=()=>{clear();observer.disconnect();if(stopStandbyPlaylist===stop)stopStandbyPlaylist=()=>{}};
  const next=()=>{
@@ -41,7 +52,10 @@ function startStandbyPlaylist(panel,mode,items=standbyPlaylistItems(mode),second
    media.addEventListener('playing',()=>{failures=0},{once:true});
    media.addEventListener('ended',()=>{if(active===media)next()},{once:true});
   }
-  panel.replaceChildren(media);
+  if(framed){
+   const windowFrame=el('div',undefined,'ambient-window');
+   windowFrame.append(media,el('div',undefined,'ambient-window-trim'));panel.replaceChildren(windowFrame);
+  }else panel.replaceChildren(media);
   media.src=item.url;
  };
  const observer=new MutationObserver(()=>{if(panel.hidden||!panel.isConnected||(active&&!panel.contains(active)))stop()});
@@ -53,7 +67,13 @@ function standbyPlaylistEditor(panel,select,selection,rerender){
  panel.replaceChildren();
  const mode=select.value;
  if(!standbyPlaylistModes.includes(mode))return;
+ const interval=(key,value)=>{
+  const input=field(panel,'每张显示（秒）',value,'number');input.min='3';input.max='120';
+  input.oninput=()=>{selection[key]=Number(input.value)};
+ };
+ if(mode==='scenery'){interval('scenerySeconds',selection.scenerySeconds);return}
  if(mode==='scenic-videos'){
+  appendSwitch(panel,'虚拟窗框',selection.windowStyle,value=>{selection.windowStyle=value});
   standbyScenes.forEach(row=>appendSwitch(panel,row.name,selection.scenes.includes(row.id),value=>{
    selection.scenes=standbyScenes.filter(scene=>scene.id===row.id?value:selection.scenes.includes(scene.id)).map(scene=>scene.id);
   }));
@@ -63,7 +83,7 @@ function standbyPlaylistEditor(panel,select,selection,rerender){
  const photo=mode==='local-photos',rows=standbyPlaylistItems(mode);
  panel.append(btn(photo?'添加本机照片':'添加本机视频',()=>window.StandbyMediaHost.choose(photo?'photo':'video'),'primary'));
  if(!rows.length)panel.append(el('p','播放列表为空，可一次选多个文件。','muted'));
- if(photo){const seconds=field(panel,'每张显示（秒）',selection.seconds,'number');seconds.min='3';seconds.max='120';seconds.oninput=()=>{selection.seconds=Number(seconds.value)}}
+ if(photo)interval('seconds',selection.seconds);
  const list=el('div',undefined,'standby-list');
  rows.forEach((row,index)=>{
   const item=el('div',undefined,'standby-list-item');
@@ -85,8 +105,7 @@ standby=function(){
  stopStandbyPlaylist();standbyMode=mode;panel.className='ambient '+mode;panel.replaceChildren();panel.dataset.mood='calm';
  if(mode==='eyes'){const face=el('div',undefined,'face-stage'),eyes=el('div',undefined,'eyes');eyes.append(el('i',undefined,'eye'),el('i',undefined,'eye'));face.append(eyes);panel.append(face);faceNext=Date.now()+3500}
  if(mode==='camera'){const picture=el('img');picture.id='standby-camera';picture.alt='';panel.append(picture);appendLiveCaptions(panel,state?.id);standbyFrameAt=0}
- if(mode==='scenery'){panel.innerHTML='<svg viewBox="0 0 1600 800" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><linearGradient id="ambient-sky" x2="0" y2="1"><stop stop-color="#1d304b"/><stop offset="1" stop-color="#d6a681"/></linearGradient><linearGradient id="ambient-water" x2="0" y2="1"><stop stop-color="#426776"/><stop offset="1" stop-color="#101f31"/></linearGradient></defs><path fill="url(#ambient-sky)" d="M0 0h1600v800H0z"/><circle cx="1180" cy="210" r="54" fill="#f8d9a9"/><path fill="#6d7e8e" d="m-100 640 350-360 290 220 310-290 290 300 310-230 250 430z"/><path fill="#354e65" d="m-100 680 390-290 340 260 310-300 300 250 300-200 250 360z"/><path fill="url(#ambient-water)" d="M0 650q400-60 800 0t800 0v150H0z"/><path class="water-shine" d="M700 720h420m-330 25h290m-200 25h150" stroke="#deb49144" stroke-width="3"/></svg>'}
- panel.hidden=false;if(standbyPlaylistModes.includes(mode))startStandbyPlaylist(panel,mode);panel.onclick=()=>{panel.hidden=true;lastTouch=Date.now()};
+ panel.hidden=false;if(standbyPlaylistModes.includes(mode))startStandbyPlaylist(panel,mode,undefined,mode==='scenery'?(standbyPlaylistSettings().scenerySeconds||12):undefined);panel.onclick=()=>{panel.hidden=true;lastTouch=Date.now()};
 };
 setInterval(async()=>{
  const panel=$('#standby');if(panel.hidden)return;
