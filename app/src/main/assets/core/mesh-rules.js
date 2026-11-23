@@ -98,7 +98,8 @@
       const rows=Array.isArray(analysis.sightings)?analysis.sightings:[];
       const persons=rows.filter(row=>row&&row.kind==='person'&&row.visible!==false&&row.person_track!=='left');
       const replacedPerson=rules.replacedVideoPerson;
-      for(const {op,event} of continuing){
+      for(let pair of continuing){
+        const op=pair.op,event=pair.event;
         if(!replacedPerson(op)&&people[event.member_id]){op.member_id=event.member_id;op.subject=people[event.member_id]}
       }
       const identities=Array.from(new Set(continuing.filter(pair=>!replacedPerson(pair.op)).map(pair=>pair.event.member_id).filter(id=>people[id])));
@@ -111,13 +112,13 @@
       const normalize=text=>String(text||'').trim().toLowerCase().replace(/[\s，。]/g,'');
       const objects=Array.from(new Map(continuing.flatMap(pair=>(pair.event.objects||[]).filter(item=>!rules.replacedVideoObject(pair.op,item.id)))
         .filter(item=>item.id&&item.name).map(item=>[item.id,item])).values());
-      for(const old of objects){
+      for(let old of objects){
         const matches=rows.filter(row=>row&&row.kind==='object'&&row.visible===true&&normalize(row.name)===normalize(old.name));
         if(matches.length!==1||objects.filter(item=>normalize(item.name)===normalize(old.name)).length!==1)continue;
-        const row=matches[0];
-        if(Array.isArray(row.distinct_from)&&row.distinct_from.includes(old.id)&&row.identity_evidence&&row.confidence>=.85)continue;
-        row.object_id=old.id;row.identity='existing';row.identity_evidence='同一持续事件中已关联唯一本类物品';
-        row.identity_basis='event_continuity';
+        const match=matches[0];
+        if(Array.isArray(match.distinct_from)&&match.distinct_from.includes(old.id)&&match.identity_evidence&&match.confidence>=.85)continue;
+        match.object_id=old.id;match.identity='existing';match.identity_evidence='同一持续事件中已关联唯一本类物品';
+        match.identity_basis='event_continuity';
       }
       return confirmed;
     },
@@ -140,7 +141,7 @@
       const old=prior.filter(item=>!rules.replacedVideoObject(op,item.id));
       const additions=observed.filter(item=>!rules.replacedVideoObject(op,item.id)&&
         !old.some(previous=>previous.id!==item.id&&named(previous.name)===named(item.name)));
-      return Array.from(new Map([...old,...additions].map(item=>[item.id,item])).values()).slice(0,8);
+      return Array.from(new Map(old.concat(additions).map(item=>[item.id,item])).values()).slice(0,8);
     },
 
     videoSharedPrefix(camera, room, coverage=[]) {
@@ -153,7 +154,7 @@
       const privateTaskKeys=new Set(['guidance','temporary','rules','active_stillness','stillness_review','screen_calibration_requested',
         'night_lighting_rooms','controllable_lights','household_followups','corrections','activity_settled_check']);
       const evidence={},task={};
-      for(const [key,item] of Object.entries(value||{}))(privateTaskKeys.has(key)?task:evidence)[key]=item;
+      for(let key of Object.keys(value||{}))(privateTaskKeys.has(key)?task:evidence)[key]=value[key];
       return {evidence,task};
     },
 
@@ -165,15 +166,15 @@
         return [messages[0],messages[1],task];
       }
       const answer=original.response?.choices?.[0]?.message?.content;
-      return answer?[...messages,{role:'assistant',content:answer},task]:null;
+      return answer?messages.concat([{role:'assistant',content:answer},task]):null;
     },
 
     videoAssociationSignature(sightings) {
-      return [...new Set((sightings||[]).flatMap(item=>{
+      return Array.from(new Set((sightings||[]).flatMap(item=>{
         if(!item||item.visible===false||!(item.confidence>=.85))return [];
         if(item.kind==='object'&&item.object_id)return [item.object_id];
         return ['person','pet'].includes(item.kind)&&item.member_id?[item.member_id]:[];
-      }))].sort().slice(0,20);
+      }))).sort().slice(0,20);
     },
 
     videoAssociationNeeded(row, sightings, last) {
@@ -187,27 +188,31 @@
       const hits=new Set((sightings||[]).filter(row=>row?.kind==='object'&&rules.reliableVideoObject(row)).map(row=>row.object_id));
       const aliases=new Map();
       const objects=new Map();
-      for(const row of candidates){
+      for(let row of candidates){
         const id=row.track_id||row.id||row.object_id;
         if(!id||!row.name)continue;
-        for(const alias of [row.id,row.track_id,row.object_id].filter(Boolean))aliases.set(alias,id);
+        for(let alias of [row.id,row.track_id,row.object_id].filter(Boolean))aliases.set(alias,id);
         if(!objects.has(id))objects.set(id,{id,name:row.name,position:String(row.position||'').slice(0,45)});
       }
-      const observed=new Set([...hits].map(id=>aliases.get(id)).filter(Boolean));
-      const people=[...new Map((sightings||[]).filter(row=>['person','pet'].includes(row?.kind)&&row.visible!==false&&row.member_id&&row.confidence>=.85)
-        .map(row=>[row.member_id,{id:row.member_id,name:row.name,position:row.position}])).values()].slice(0,8);
+      const observed=new Set(Array.from(hits).map(id=>aliases.get(id)).filter(Boolean));
+      const people=Array.from(new Map((sightings||[]).filter(row=>['person','pet'].includes(row?.kind)&&row.visible!==false&&row.member_id&&row.confidence>=.85)
+        .map(row=>[row.member_id,{id:row.member_id,name:row.name,position:row.position}])).values()).slice(0,8);
       const events=entries.filter(entry=>entry?.id&&entry.activity_label).map(row=>({id:row.id,title:row.activity_label,detail:row.activity_context,
         subject:row.subject,member_id:row.member_id,existing_objects:(row.event_objects||[]).map(object=>object.id),
         existing_people:(row.co_participants||[]).map(person=>person.member_id)}));
       if(!events.length||!objects.size&&!people.length)return null;
-      const list=[...objects.values()].sort((x,y)=>Number(observed.has(y.id))-Number(observed.has(x.id))).slice(0,18);
+      const list=Array.from(objects.values()).sort((x,y)=>Number(observed.has(y.id))-Number(observed.has(x.id))).slice(0,18);
       const index=new Map();
-      const compact=(rows,tag)=>rows.map(({id,...row},i)=>{
+      const compact=(rows,tag)=>rows.map((row,i)=>{
+        const id=row.id;
         const ref=tag+(i+1);index.set(id,ref);
-        return {ref,...row,...(observed.has(id)?{observed:true}:{})};
+        const item=Object.assign({ref},row);
+        delete item.id;
+        if(observed.has(id))item.observed=true;
+        return item;
       });
       const offeredObjects=compact(list,'O'),offeredPeople=compact(people,'P');
-      return {events:events.map((event,i)=>({...event,id:'E'+(i+1),
+      return {events:events.map((event,i)=>Object.assign({},event,{id:'E'+(i+1),
         member_id:index.get(event.member_id),
         existing_objects:event.existing_objects.map(id=>index.get(id)).filter(Boolean),
         existing_people:event.existing_people.map(id=>index.get(id)).filter(Boolean)})),
@@ -235,11 +240,11 @@
     },
 
     mergeVideoAssociation(row, edit) {
-      const objects=[...new Map([...(row.event_objects||[]),...edit.objects].map(item=>[item.id,{id:item.id,name:item.name}])).values()].slice(0,8);
-      const people=[...new Map([...(row.co_participants||[]),...edit.people.filter(item=>item.id!==row.member_id).map(item=>({member_id:item.id,name:item.name}))]
-        .map(item=>[item.member_id,item])).values()].slice(0,4);
+      const objects=Array.from(new Map((row.event_objects||[]).concat(edit.objects).map(item=>[item.id,{id:item.id,name:item.name}])).values()).slice(0,8);
+      const participants=edit.people.filter(item=>item.id!==row.member_id).map(item=>({member_id:item.id,name:item.name}));
+      const people=Array.from(new Map((row.co_participants||[]).concat(participants).map(item=>[item.member_id,item])).values()).slice(0,4);
       const unchanged=objects.length===(row.event_objects||[]).length&&people.length===(row.co_participants||[]).length;
-      return unchanged?null:{...row,event_objects:objects,co_participants:people};
+      return unchanged?null:Object.assign({},row,{event_objects:objects,co_participants:people});
     },
 
     videoPublicText(value) {
@@ -252,11 +257,11 @@
     },
 
     normalizeVideoPublicText(analysis) {
-      for(const field of ['caption','summary'])if(analysis[field])analysis[field]=rules.videoPublicText(analysis[field]);
-      for(const row of analysis.event_operations||[])for(const key of ['title','detail']){
+      for(let field of ['caption','summary'])if(analysis[field])analysis[field]=rules.videoPublicText(analysis[field]);
+      for(let row of analysis.event_operations||[])for(let key of ['title','detail']){
         if(row?.[key])row[key]=rules.videoPublicText(row[key]);
       }
-      for(const row of analysis.changes||[])if(row?.change)row.change=rules.videoPublicText(row.change);
+      for(let row of analysis.changes||[])if(row?.change)row.change=rules.videoPublicText(row.change);
       return analysis;
     },
 
@@ -274,8 +279,8 @@
     videoMotionEvents(offered, changes) {
       const events=new Map(offered.map(event=>[event.id,{id:event.id,member_id:event.member_id,
         subject:event.subject,objects:(event.objects||[]).map(item=>item.id),allowUnidentifiedActor:false}]));
-      for(const event of changes)events.set(event.id,event);
-      return [...events.values()];
+      for(let event of changes)events.set(event.id,event);
+      return Array.from(events.values());
     },
 
     refreshMotionTracks(prior, sightings, events, start, end) {
@@ -283,18 +288,22 @@
       const visible=(sightings||[]).filter(row=>row?.visible!==false&&typeof row?.confidence==='number'&&
         row.confidence>=.85&&row.confidence<=1&&row.person_track!=='left');
       const actors=visible.filter(row=>row.kind==='person'||row.kind==='pet');
-      for(const event of events){
+      for(let event of events){
         if(event.closed||event.person_changed||event.replaced_objects?.length){
-          for(const [key,row] of tracks)if(row.id===event.id&&(event.closed||
-            event.person_changed&&row.target==='actor'||event.replaced_objects?.includes(row.target)))tracks.delete(key);
+          for(let pair of tracks){
+            const previousTrack=pair[1];
+            if(previousTrack.id===event.id&&(event.closed||event.person_changed&&previousTrack.target==='actor'||
+              event.replaced_objects?.includes(previousTrack.target)))tracks.delete(pair[0]);
+          }
         }
         if(event.closed)continue;
         const actor=actors.find(row=>event.member_id&&row.member_id===event.member_id||
           event.pending_person_id&&row.pending_person_id===event.pending_person_id||
           event.subject&&row.name===event.subject&&actors.filter(x=>x.name===row.name).length===1);
-        const byTarget=[['actor',actor||(!event.member_id&&!event.pending_person_id&&event.allowUnidentifiedActor!==false&&actors.length===1&&events.filter(item=>!item.closed).length===1?actors[0]:null)],
-          ...(event.objects||[]).map(id=>[id,visible.find(row=>row.kind==='object'&&row.object_id===id)])];
-        for(const [target,row] of byTarget){
+        const trackedActor=actor||(!event.member_id&&!event.pending_person_id&&event.allowUnidentifiedActor!==false&&actors.length===1&&events.filter(item=>!item.closed).length===1?actors[0]:null);
+        const byTarget=[['actor',trackedActor]].concat((event.objects||[]).map(id=>[id,visible.find(row=>row.kind==='object'&&row.object_id===id)]));
+        for(let pair of byTarget){
+          const target=pair[0],row=pair[1];
           if(!row||!Number.isInteger(row.frame_no)||!Number.isFinite(row.frame_offset_ms))continue;
           const box=row.kind==='person'?row.person_bbox_2d:row.bbox_2d;
           if(!rules.validMotionBox(box))continue;
@@ -303,25 +312,25 @@
           tracks.set(key,{id:event.id,target,bbox_2d:box,at});
         }
       }
-      return [...tracks.values()].filter(row=>end-row.at<=120000).sort((a,b)=>b.at-a.at).slice(0,16);
+      return Array.from(tracks.values()).filter(row=>end-row.at<=120000).sort((a,b)=>b.at-a.at).slice(0,16);
     },
 
     buildMotionLayout(staticRegions, eventRegions) {
-      const regions=[...rules.normalizeMotionRegions(staticRegions),...eventRegions.filter(row=>rules.validMotionBox(row.bbox_2d))
-        .slice(0,16).map(row=>({role:'event',bbox_2d:row.bbox_2d}))];
+      const regions=rules.normalizeMotionRegions(staticRegions).concat(eventRegions.filter(row=>rules.validMotionBox(row.bbox_2d))
+        .slice(0,16).map(row=>({role:'event',bbox_2d:row.bbox_2d})));
       const weights=Array(2304).fill(4);
       const areas=regions.map(region=>({role:region.role,cells:[],tracked:false}));
       for(let i=0;i<2304;i++){
         const x=(i%64+.5)*1000/64,y=(Math.floor(i/64)+.5)*1000/36;
         const matched=[];
-        for(const [j,region] of regions.entries()){
-          const [l,t,r,b]=region.bbox_2d;
+        for(let j=0;j<regions.length;j++){
+          const [l,t,r,b]=regions[j].bbox_2d;
           if(x>=l&&x<r&&y>=t&&y<b)matched.push(j);
         }
         const contains=role=>matched.some(j=>regions[j].role===role);
         const suppressed=contains('suppress'),event=contains('event');
         weights[i]=suppressed?1:event?8:contains('activity')?6:4;
-        for(const j of matched){
+        for(let j of matched){
           if(event&&regions[j].role==='activity')areas[j].tracked=true;
           if(!suppressed)areas[j].cells.push(i);
         }
@@ -338,7 +347,7 @@
       const valid=b=>Array.isArray(b)&&b.length===4&&b.every(v=>Number.isInteger(v)&&v>=0&&v<=999)&&b[2]>b[0]&&b[3]>b[1];
       const rows=Array.isArray(analysis.sightings)?analysis.sightings:[];
       const persons=rows.filter(row=>row&&row.kind==='person'&&row.visible!==false&&row.person_track!=='left');
-      for(const row of rows){
+      for(let row of rows){
         if(!row||!row.bbox_2d&&!row.person_bbox_2d)continue;
         const offset=Number.isInteger(row.frame_no)&&row.frame_no>=1?offsets[row.frame_no-1]:undefined;
         const exact=Number.isFinite(offset);
@@ -352,8 +361,8 @@
           delete row.bbox_2d;delete row.person_bbox_2d;delete row.head_view;
         }
         if(row.head_view&&row.bbox_2d&&row.person_bbox_2d){
-          const a=row.bbox_2d,b=row.person_bbox_2d;
-          if(a[0]<b[0]-24||a[1]<b[1]-24||a[2]>b[2]+24||a[3]>b[3]+24||JSON.stringify(a)===JSON.stringify(b)){
+          const head=row.bbox_2d,body=row.person_bbox_2d;
+          if(head[0]<body[0]-24||head[1]<body[1]-24||head[2]>body[2]+24||head[3]>body[3]+24||JSON.stringify(head)===JSON.stringify(body)){
             delete row.bbox_2d;delete row.head_view;
           }
         }
@@ -381,7 +390,7 @@
     applyVideoIdentityReview(answer,rows,items,personIds,objectIds) {
       const parsed=portraitJson(answer),matches=parsed&&parsed.matches;
       const confirmed=[];
-      for(const item of items){
+      for(let item of items){
         const row=rows[item.index];
         if(!row)continue;
         if(item.kind==='person')row.member_id='';
@@ -446,14 +455,14 @@
         return eligible.filter(track=>close(track.box,b)).map(track=>track.id);
       });
       const counts={};
-      for(const ids of candidates)for(const id of ids)counts[id]=(counts[id]||0)+1;
+      for(let ids of candidates)for(let id of ids)counts[id]=(counts[id]||0)+1;
       const closed=interrupted?tracks.filter(track=>track.camera===camera).map(track=>track.id):
         eligible.filter(track=>(counts[track.id]||0)>1).map(track=>track.id);
       const matches=[];
       for(let i=0;i<rows.length;i++){
         const row=rows[i],ids=candidates[i];
         if(!boxes[i]&&!ids.length)continue;
-        if(ids.length>1){closed.push(...ids);continue}
+        if(ids.length>1){ids.forEach(id=>closed.push(id));continue}
         if(ids.length===1&&counts[ids[0]]===1){
           if(row.person_track==='left')closed.push(ids[0]);
           else matches.push({index:i,id:ids[0],box:boxes[i]||tracks.find(track=>track.id===ids[0]).box,spatial:!!boxes[i]});
