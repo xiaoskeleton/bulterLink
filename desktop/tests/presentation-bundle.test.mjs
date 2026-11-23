@@ -79,10 +79,10 @@ test('startup keeps the installed legacy pointer and prunes older package direct
 test('confirmed people and pet names replace description labels in video summaries',()=>{
  const source=readFileSync(resolve(project,'app/src/main/assets/monitoring-ui.js'),'utf8');
  const context={};vm.createContext(context);vm.runInContext(source,context);
- const state={data:{'people/a/profile':{name:'肖瑞'},'people/b/profile':{name:'包子',kind:'pet'},'people/c/profile':{name:'陌生宠物 1',status:'observed'}}};
+ const state={data:{'people/a/profile':{name:'林远'},'people/b/profile':{name:'豆豆',kind:'pet'},'people/c/profile':{name:'陌生宠物 1',status:'observed'}}};
  const row={kind:'video_observation',analysis:{sightings:[{kind:'person',member_id:'a'},{kind:'pet',member_id:'b'}]},media:{member_reference_ids:['a','b','c']}};
  const title=text=>context.monitorObservationTitle(state,row,text);
- assert.equal(title('看到一名戴眼镜男子（肖瑞）坐下，棕色卷毛狗（包子）走过去'),'看到肖瑞坐下，包子走过去');
- assert.equal(title('没有看到戴眼镜男子（P1），疑似棕色卷毛狗（包子）在门口'),'没有看到肖瑞，疑似包子在门口');
+ assert.equal(title('看到一名戴眼镜男子（林远）坐下，棕色卷毛狗（豆豆）走过去'),'看到林远坐下，豆豆走过去');
+ assert.equal(title('没有看到戴眼镜男子（P1），疑似棕色卷毛狗（豆豆）在门口'),'没有看到林远，疑似豆豆在门口');
  assert.equal(title('一只狗（P3）离开'),'一只狗（P3）离开');
 });

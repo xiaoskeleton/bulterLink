@@ -97,7 +97,7 @@ test('task requests receive only a short Wiki index and cannot maintain it',asyn
  assert.ok(!calls[0].tools.includes('wiki_check'));
  await write(node,'家庭/补充.md','这段正文只在打开文件时读取。');
  await node.agent.run({text:'看看家庭补充资料',text_input:true});
- assert.deepEqual(calls[1].prompt.wiki_index.entries,['家庭/']);
+ assert.deepEqual(calls[1].prompt.wiki_index,{available:true,count:1});
  assert.ok(!JSON.stringify(calls[1].prompt).includes('这段正文'));
  assert.ok(calls[1].tools.includes('wiki_check'));
  assert.ok(!calls[1].tools.includes('wiki_maintain'));

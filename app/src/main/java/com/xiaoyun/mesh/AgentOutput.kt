@@ -30,7 +30,7 @@ object AgentOutput{
   require(speechText("先说一遍。\n{\"reply\":\"只说一次。\",\"ignored\":false}")=="只说一次。")
   require(speechText("```json\n{\"reply\":\"明天多云。\"}\n```")=="明天多云。")
   require(speechText("PM2.5 是3。") == "PM2.5 是3。")
-  for(s in listOf("<tool_call><function=search><parameter=query>余杭天气</parameter></function></tool_call>","{\"query\":\"余杭天气\"}","正文 {\"reply\":", "{\"tool_calls\":[]}"))require(runCatching{speechText(s)}.isFailure)
+  for(s in listOf("<tool_call><function=search><parameter=query>鼓楼天气</parameter></function></tool_call>","{\"query\":\"鼓楼天气\"}","正文 {\"reply\":", "{\"tool_calls\":[]}"))require(runCatching{speechText(s)}.isFailure)
   require(voiceInstructionDecision(JSONObject().put("content","{\"is_instruction\":false}"))==false)
   require(voiceInstructionDecision(JSONObject().put("content","这段像旁人之间的对话"))==null)
   return JSONObject().put("instruction_flag_checked",true).put("synthetic",true).put("tool_protocol_blocked",true).put("reply_extracted",true).put("mixed_reply_single_speech",true)

@@ -1,8 +1,8 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {agentOutput} from '../src/agent-output.mjs';
 test('actual mixed weather answer yields one reply and no JSON speech',()=>{
- const raw='明天杭州晴到多云，气温7到18度。\n\n{"reply":"明天杭州晴到多云，气温7到18度，早晚注意保暖。","ignored":false}';
- assert.deepEqual(agentOutput(raw),{reply:'明天杭州晴到多云，气温7到18度，早晚注意保暖。',ignored:false});
+ const raw='明天南京晴到多云，气温7到18度。\n\n{"reply":"明天南京晴到多云，气温7到18度，早晚注意保暖。","ignored":false}';
+ assert.deepEqual(agentOutput(raw),{reply:'明天南京晴到多云，气温7到18度，早晚注意保暖。',ignored:false});
  assert.equal(agentOutput('```json\n{"reply":"好的。"}\n```').reply,'好的。');
  assert.equal(agentOutput('前文。 {"reply":"他说\"好\"。"}'.replace('他说"好"','他说\\"好\\"')).reply,'他说"好"。');
  assert.deepEqual(agentOutput('不能播。 {"reply":"不应朗读","ignored":true}'),{reply:'',ignored:true});

@@ -25,7 +25,7 @@ test('Two cameras in the same room have separate durable history, survive a proc
  const observe=async(node,id)=>{const m=new Media(node,id),end=Date.now();m.lastFrame={time:end};m.frames=async()=>({frames:[0,1,2,3].map(i=>({time_ms:end-3000+i*1000,jpeg:Buffer.from([255,216,255,217]).toString('base64')}))});await m.analyze([])};
  try{
   n.store.put('rooms/study',{id:'study',name:'书房'});
-  for(const id of ['camera-a','camera-b']){n.store.put('room-assignments/'+id,{room_id:'study'});n.store.put('terminal-labels/'+id,{device_id:id,name:id==='camera-a'?'mate30':'暗影精灵'})}
+  for(const id of ['camera-a','camera-b']){n.store.put('room-assignments/'+id,{room_id:'study'});n.store.put('terminal-labels/'+id,{device_id:id,name:id==='camera-a'?'测试手机':'书房电脑'})}
   n.knowledge.confirm({title:'感知纠错',body:'住户确认的纠错样本',quote:'这次看错了',source:'perception'});
   n.store.fileWrite('memory/perception-corrections.md','归档未确认的推测');
   install(n);await observe(n,'camera-a');await observe(n,'camera-b');
@@ -34,7 +34,7 @@ test('Two cameras in the same room have separate durable history, survive a proc
   await n.close();n=await create(root);install(n);await observe(n,'camera-a');
   assert.equal(requests[2].camera,'camera-a');assert.equal(requests[2].previous.analysis.caption,'观察 camera-a');assert(requests[2].elapsed_seconds>=0);
   n.store.put('observations/latest/camera-a',{camera:'camera-b',at:new Date().toISOString(),analysis:{summary:'不能混入的另一台摄像头'}});await observe(n,'camera-a');assert.equal(requests[3].previous,undefined);
-  const before=n.id;await n.command('terminal.rename',{name:'暗影精灵'});assert.equal(n.id,before);assert.equal(n.state().name,'暗影精灵');assert.equal(n.resources().name,'暗影精灵');
+  const before=n.id;await n.command('terminal.rename',{name:'书房电脑'});assert.equal(n.id,before);assert.equal(n.state().name,'书房电脑');assert.equal(n.resources().name,'书房电脑');
  }finally{await n.close()}
 });
 test('Recording uploads resume after process restart, recover old index-only sessions and commit only after the final marker',async()=>{

@@ -1,7 +1,6 @@
-param([string]$MeshNode="",[switch]$BundleSpeech,[switch]$BundleHome,[switch]$Release,[string]$Abi="",[int]$VersionCode=100,[switch]$Clean)
+param([string]$MeshNode="",[switch]$Release,[string]$Abi="",[int]$VersionCode=100,[switch]$Clean)
 $ErrorActionPreference='Stop'
 $projectRoot=$PSScriptRoot
-if($Release -and !$MeshNode){$BundleSpeech=$true;$BundleHome=$true}
 $toolRoot='E:/software/codex/Codex-Projects/Android-Camera/toolchain'
 $env:JAVA_HOME='C:/Program Files/Java/jdk-17'
 $env:GRADLE_USER_HOME=Join-Path $toolRoot 'gradle-home'
@@ -16,7 +15,7 @@ Push-Location $projectRoot
 try {
  $ErrorActionPreference='Continue'
  $gradleArgs=@('--no-daemon','--max-workers=2','--stacktrace',$(if($Release){'assembleRelease'}else{'assembleDebug'}),"-PmeshVersion=$VersionCode")
- if($Clean){$gradleArgs=@('clean')+$gradleArgs};if($MeshNode){$gradleArgs+="-PmeshNode=$MeshNode"};if($BundleSpeech){$gradleArgs+='-PbundleSpeech'};if($BundleHome){$gradleArgs+='-PbundleHome'};if($Abi){$gradleArgs+="-PmeshAbi=$Abi"}
+ if($Clean){$gradleArgs=@('clean')+$gradleArgs};if($MeshNode){$gradleArgs+="-PmeshNode=$MeshNode"};if($Abi){$gradleArgs+="-PmeshAbi=$Abi"}
  & "$toolRoot/gradle-8.9/bin/gradle.bat" @gradleArgs *> (Join-Path $projectRoot 'build.log')
  $code=$LASTEXITCODE;Get-Content (Join-Path $projectRoot 'build.log') -Tail 35;exit $code
 }finally{Pop-Location;$buildLock.Dispose()}

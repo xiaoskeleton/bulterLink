@@ -62,7 +62,10 @@ test('archive rolls selected historical observations into a relation without rep
   save(current,0);
   n.models.run=async(_,b)=>{
    const input=JSON.parse(b.request.messages.find(m=>m.role==='user').content).request;
-   assert(input.includes('profile_observations')&&input.includes(past));
+   assert(input.includes('archive_history')&&!input.includes(past));
+   const history=b.request.messages.find(m=>m.role==='tool');
+   if(!history)return {choices:[{message:{role:'assistant',tool_calls:[{id:'history',type:'function',function:{name:'read_context',arguments:'{"category":"archive_history"}'}}]}}]};
+   assert(history.content.includes(past));
    return receipt({relationships:[relation]});
   };
   assert.equal((await n.agent.archive({maxBatches:1})).events,1);

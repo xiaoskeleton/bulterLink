@@ -444,6 +444,7 @@ function settingsPage(main,s){
   ['终端名称',terminalDisplayName(s,{id:s.id,name:s.name}),'identity',()=>terminalNameEditor()],
   ['所在房间',s.room||'未设置','pin',terminalRoomPicker],
   ['助手名称',assistantName(),'cloud',assistantNameSettings],
+  ['天气地区',cfg('household').weather_location?.name||'未设置','pin',weatherLocationSettings],
   ['音色与语速','播报声音','audio',()=>nodeSettings('tts')],
   ['主题配色','控制界面','palette',()=>appearancePanel(modal('主题配色'))],
   ['待机与唤醒','待机画面、闲置时间','moon',standbySettings],
@@ -469,6 +470,17 @@ function settingsPage(main,s){
 }
 function privateSettings(title,fields){const d=modal(title),inputs={};d.append(el('p','留空保留现有配置；凭据仅加密保存在本机。','muted'));for(const[k,label,value]of fields)inputs[k]=field(d,label,value,/Key|Token/.test(k)?'password':'text');d.append(btn('保存连接',async()=>{const values=Object.fromEntries(Object.entries(inputs).filter(([,v])=>v.value.trim()).map(([k,v])=>[k,v.value.trim()]));if(!Object.keys(values).length)throw Error('请填写要更新的配置');await api('private',values);d.remove();notify('连接配置已保存')},'primary'))}
 function modelConnectionSettings(){const d=modal('模型与连接'),entries=[['文字模型',[['modelUrl','API 地址 /v1',''],['modelKey','API Key',''],['model','模型名称','']]],['视觉模型',[['visionUrl','视觉 API 地址 /v1',''],['visionKey','API Key',''],['visionModel','模型名称','']]],['公开搜索',[['searchUrl','HTTPS JSON 搜索接口','']]],['家庭认证',[['familyKey','已有家庭密钥（至少32字符）','']]]];for(const[name,fields]of entries)d.append(btn(name,()=>privateSettings(name,fields),'settings-row'));d.append(btn('登记米家 LAN 设备',()=>{const p=modal('米家局域网连接'),inputs={};for(const[k,label]of[['did','稳定设备 ID'],['name','名称'],['ip','局域网 IP'],['token','32位设备 Token'],['urn','MIoT 规格 URN'],['room','房间']])inputs[k]=field(p,label,'',k==='token'?'password':'text');p.append(btn('保存私有授权',async()=>{await api('miio.add',Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value])));p.remove();notify('设备已保存')},'primary'))}))}
+function weatherLocationSettings(){
+ const config=cfg('household').weather_location||{},d=modal('天气地区');
+ const name=field(d,'地区',config.name||''),latitude=field(d,'纬度',config.latitude??'','number'),longitude=field(d,'经度',config.longitude??'','number');
+ name.maxLength=80;latitude.step=longitude.step='any';
+ d.append(btn('保存',async()=>{
+  const label=name.value.trim(),lat=latitude.valueAsNumber,lon=longitude.valueAsNumber;
+  if(!label||!Number.isFinite(lat)||Math.abs(lat)>90||!Number.isFinite(lon)||Math.abs(lon)>180)throw Error('请输入地区名称和有效的经纬度');
+  await api('configure',{key:'household',patch:true,value:{weather_location:{name:label,latitude:lat,longitude:lon}}});
+  d.remove();scheduleRefresh();
+ },'primary'));
+}
 function standbySettings(){
  const d=modal('待机与唤醒'),select=el('select'),config=cfg('standby'),stored=standbyPlaylistSettings();
  const modes={black:'纯黑',eyes:'简约动态表情',camera:'摄像头画面',scenery:'风景照片',none:'不待机'};

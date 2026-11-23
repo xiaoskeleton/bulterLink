@@ -1,8 +1,8 @@
 package com.xiaoyun.mesh
 import java.nio.ByteBuffer
 import org.json.JSONObject
-/** Android port of Miloco visual_gate principles: area-reduced luma, >25 pixel delta, changed-pixel ratio and cross-frame baseline.
- * Reference: https://github.com/XiaoMi/xiaomi-miloco/blob/main/backend/miloco/src/miloco/perception/engine/gate/visual_gate.py
+/** On-device luma change detection with masking, exposure compensation, and a local tile check. The project was inspired by Miloco’s visual-gating approach.
+ * Design reference: https://github.com/XiaoMi/xiaomi-miloco/blob/main/backend/miloco/src/miloco/perception/engine/gate/visual_gate.py
  * No VLM/model call occurs here. */
 class VisualGate{
  private var previous:ByteArray?=null

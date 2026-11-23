@@ -1,0 +1,19 @@
+# Third-party notices
+
+## Miloco
+
+Xiaomi Miloco was a design reference for filtering frames on-device before model analysis. ButlerMesh's gate includes its own luma sampling, exposure normalization, masks, regional scoring, and state handling. This repository does not distribute the Miloco package or MiMo model weights under its license. The reference does not imply affiliation with Xiaomi.
+
+- [Miloco visual-gating reference](https://github.com/XiaoMi/xiaomi-miloco/blob/main/backend/miloco/src/miloco/perception/engine/gate/visual_gate.py)
+- [Xiaomi Miloco license](https://github.com/XiaoMi/xiaomi-miloco/blob/main/LICENSE.md)
+
+## Assets
+
+- [Landscape photo and video authors, sources, licenses, and changes](app/src/main/assets/standby-scenes/ATTRIBUTION.md)
+- [Chinese name readings data license](app/src/main/assets/speech-name-readings.LICENSE.txt)
+
+## Separately installed models and build dependencies
+
+The [model catalog](app/src/main/assets/local-models.json) identifies upstream repositories and download metadata. Each model remains subject to its own upstream terms. Model files, cloud credentials, and household data are not part of the source release or APK. Use the downloads and revisions identified in the catalog after reviewing the corresponding upstream licenses.
+
+The app and desktop have dependencies listed in their build and setup instructions. Each third-party dependency retains its own license. Build with dependencies obtained from upstream sources and include their applicable notices when distributing binaries.

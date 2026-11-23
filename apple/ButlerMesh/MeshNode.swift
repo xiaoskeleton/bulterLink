@@ -683,6 +683,18 @@ final class MeshNode {
                 UIScreen.main.brightness = CGFloat(max(0.01, value))
             }
             return ["applied": true]
+        case "configure" where data["key"] as? String == "household":
+            guard let value = data["value"] as? Fields, let weather = value["weather_location"] as? Fields,
+                  let name = weather["name"] as? String, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  name.count <= 80, let latitude = weather["latitude"] as? Double, let longitude = weather["longitude"] as? Double,
+                  latitude.isFinite, longitude.isFinite, abs(latitude) <= 90, abs(longitude) <= 180 else {
+                throw MeshError("请输入地区名称和有效的经纬度")
+            }
+            var household = try store.value("config/household") ?? [:]
+            household["weather_location"] = ["name": name, "latitude": latitude, "longitude": longitude]
+            try store.put("config/household", household, node: id)
+            changed?()
+            return ["saved": true]
         case "configure" where data["key"] as? String == "night_mode":
             guard let value = data["value"] as? Fields, let nodes = value["nodes"] as? [String: Fields], nodes.count <= 128 else { throw MeshError("夜间配置无效") }
             for config in nodes.values { _ = try rules.night("validate", [config]) }

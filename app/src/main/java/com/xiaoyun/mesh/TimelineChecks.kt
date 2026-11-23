@@ -15,7 +15,7 @@ object TimelineChecks{
   val fixture="fixture209-"+UUID.randomUUID().toString().take(8)
   val cameraA="$fixture-a"
   val cameraB="$fixture-b"
-  val name="山竹果$fixture"
+  val name="雪球果$fixture"
   val now=System.currentTimeMillis()-60000
   fun observation(camera:String,at:Long,phase:String,position:String="椅子旁")=JSONObject().put("camera",camera).put("started_ms",at-4000).put("ended_ms",at)
    .put("analysis",JSONObject().put("sightings",JSONArray().put(JSONObject().put("name",name).put("kind","pet").put("position",position).put("confidence",.95)))

@@ -19,6 +19,10 @@ ButlerMesh connects Android terminals and a Windows desktop node. It combines sm
 | `desktop/web` | Desktop browser integration |
 | `desktop/tests` | Desktop regression tests |
 
+## License
+
+Project source code is provided under the [Apache License 2.0](LICENSE). Model files are downloaded separately under their upstream terms. Third-party media and data retain the licenses in the [third-party notices](THIRD_PARTY_NOTICES.md).
+
 ## Development
 
 The desktop node uses Node.js 24+ and SQLite. Run `npm --prefix desktop test` from the repository root for the tracked desktop tests. Media tests generate images and audio/video clips with FFmpeg. Install FFmpeg or set `BUTLERMESH_FFMPEG` to its executable. The keyframe sheet test also uses Pillow in `desktop/.venv`. APK publication tests use synthetic bytes and exercise deployment after verification. Media and local speech features use a Python environment at `desktop/.venv` with the packages required by the worker being used, including `imageio-ffmpeg`, Pillow, NumPy, OpenCV, and sherpa-onnx.
@@ -31,7 +35,7 @@ Keep household data, installation credentials, signing material, and runtime dat
 
 Open **Model resources → Local models** on the terminal that will run the model. Compatible entries offer one-click installation. SenseVoice, ERes2NetV2/Pyannote and Silero use the existing ONNX runtime. Paraformer INT8 is available on suitable ARM64 Android devices. MOSS Transcribe Diarize and the CUDA Graph edition of Qwen3-TTS use a Windows PC with an NVIDIA BF16-capable GPU. The resource page displays the recommended memory, GPU and storage for each entry.
 
-The shared [model catalog](app/src/main/assets/local-models.json) contains upstream download locations, revisions and ONNX checksums. Android downloads and checks the files in app-private storage. Windows uses [the installer](desktop/src/install-local-model.py) to download the selected model and, for CUDA models, set up a separate Python environment under the node data directory. The Windows installer uses the desktop Python 3.10+ environment described above. Model weights and Python environments stay outside version control.
+The shared [model catalog](app/src/main/assets/local-models.json) contains upstream download locations, revisions and ONNX checksums. Android downloads and checks the files in app-private storage. Windows uses [the installer](desktop/src/install-local-model.py) to download the selected model and, for CUDA models, set up a separate Python environment under the node data directory. The Windows installer uses the desktop Python 3.10+ environment described above. Model files are not embedded in Android builds or committed to the repository. Existing app-private installations continue to work. On a fresh installation, choose a cloud route or install the optional local packs before enabling local speech. Model and Python environments stay outside version control.
 
 A successful installation keeps the existing model order and adds compatible speech routes to the family, or moves the selected model first if requested. The information flow page can adjust the order later. Speaker identification and VAD run alongside the speech pipeline on the provider terminal.
 
