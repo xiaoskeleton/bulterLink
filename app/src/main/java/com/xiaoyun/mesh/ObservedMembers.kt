@@ -211,7 +211,21 @@ internal class ObservedMembers(private val node: MeshNode) {
   val photo=JSONObject().put("type","image/jpeg").put("data",candidate.jpeg).put("media_id",mediaId)
    .put("input_device_id",camera).put("captured_at",Instant.ofEpochMilli(candidate.crop.frame.time).toString())
   val view=candidate.crop.selection?.optString("view")?:candidate.crop.row.optString("head_view")
-  val meta=node.memberAssets.saveMedia(id,photo,contentSha256=candidate.fingerprint,portraitVerified=verified,portraitView=view,supplemental=supplemental)
+  val meta=node.memberAssets.saveMedia(id,photo,contentSha256=candidate.fingerprint,portraitVerified=verified,portraitView=view,portraitRole=if(verified==null)"" else "avatar")
+  if(verified!=null){
+   val row=candidate.crop.row
+   val head=candidate.crop.selection?.optJSONArray("box")?:row.optJSONArray("bbox_2d")
+   val body=if(candidate.crop.selection==null)row.optJSONArray("person_bbox_2d") else candidate.crop.selection.optJSONArray("body")
+   val resolved=node.meshKernel.call("portraitBodyBounds",JSONArray().put(body).put(head).toString())
+   val bounds=if(resolved=="null")null else node.timeline.sceneKnowledge.box(JSONArray(resolved))
+   val frame=candidate.crop.frame
+   val cropped=bounds?.let{node.timeline.sceneKnowledge.crop(frame.jpeg,it)}
+   val bodyPhoto=cropped?:if(frame.jpeg.size<=700000)Base64.encodeToString(frame.jpeg,Base64.NO_WRAP)
+    else node.timeline.sceneKnowledge.crop(frame.jpeg,doubleArrayOf(0.0,0.0,1.0,1.0))
+   if(bodyPhoto!=null)node.memberAssets.saveMedia(id,JSONObject(photo.toString())
+    .put("data",bodyPhoto).put("media_id","$mediaId-body"),portraitView=view,supplemental=supplemental,
+    portraitRole="body",avatarMediaId=mediaId,originalFrame=cropped==null)
+  }
   if(!supplemental||node.meshKernel.call("preferObservedAvatar",JSONArray().put(value("people/$id/appearance")).put(view).toString())=="true")
    put("people/$id/appearance",JSONObject(meta.toString()).put("media_id",mediaId))
  }

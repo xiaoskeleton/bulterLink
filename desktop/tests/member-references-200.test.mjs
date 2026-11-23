@@ -135,7 +135,8 @@ test('a usable portrait opens one stranger profile and a better frame upgrades i
   assert.equal(n.store.value(stem+'appearance').portrait_verified,true);
   const sideId=n.store.value(stem+'appearance').media_id;
   assert.match(sideId,/^portrait-/);
-  assert.equal(n.domain.media(id).find(m=>m.id===sideId).supplemental,true);
+  assert.equal(n.domain.media(id).find(m=>m.id===sideId).portrait_role,'avatar');
+  assert.equal(n.domain.media(id).find(m=>m.id===sideId+'-body').supplemental,true);
   assert.equal(n.domain.memberSummary().members[id].photos,1);
   assert.equal(n.store.value(stem+'media/first').enabled,false);
   assert.equal(n.store.value(stem+'profile').first_seen_ms,start);
@@ -146,8 +147,9 @@ test('a usable portrait opens one stranger profile and a better frame upgrades i
   const frontId=n.store.value(stem+'appearance').media_id;
   assert.notEqual(frontId,sideId);
   assert.equal(n.store.value(stem+'appearance').portrait_view,'front');
-  await n.domain.memberUpdate({memberId:id,id:frontId,action:'media.promote'});
-  assert.equal(n.domain.media(id).find(m=>m.id===frontId).supplemental,false);
+  await n.domain.memberUpdate({memberId:id,id:frontId+'-body',action:'media.promote'});
+  assert.equal(n.domain.media(id).find(m=>m.id===frontId+'-body').supplemental,false);
+  await n.domain.memberUpdate({memberId:id,id:frontId+'-body',action:'media.primary'});
   assert.equal(n.store.value(stem+'appearance').media_id,frontId);
   assert.equal(n.domain.memberSummary().members[id].photos,2);
  }finally{n.store.close()}
@@ -206,6 +208,11 @@ test('stranger enrollment replaces a bad nominated box with a verified crop from
   const photo=n.store.value('people/'+row.member_id+'/appearance');
   assert.equal(photo.captured_at,new Date(clear.time_ms).toISOString());
   assert.deepEqual(fs.readFileSync(path.join(n.root,'members',row.member_id,'images',photo.file)),Buffer.from(expected,'base64'));
+  const bodyPhoto=n.store.value('people/'+row.member_id+'/media/first-body');
+  assert.equal(photo.portrait_role,'avatar');
+  assert.equal(bodyPhoto.portrait_role,'body');
+  assert.equal(bodyPhoto.avatar_media_id,photo.media_id);
+  assert.notDeepEqual(fs.readFileSync(path.join(n.root,'members',row.member_id,'images',bodyPhoto.file)),Buffer.from(expected,'base64'));
   assert.equal(tracked.candidates(clear.time_ms+100,0,()=>true)[0].at,clear.time_ms);
  }finally{n.store.close()}
 });

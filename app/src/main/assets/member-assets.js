@@ -75,7 +75,7 @@ async function memberAssetsPanel(memberId){
   if(active==='资料'){
    d.classList.add('member-profile-dialog');const editor=el('div',undefined,'person-editor'),identity=el('aside',undefined,'person-identity'),portrait=el('div',undefined,'person-editor-portrait'),appearance=state.data['people/'+memberId+'/appearance'];
    if(appearance){const photo=el('img');photo.alt=person.name;memberPortrait(photo,memberId,appearance);portrait.append(photo)}else{const symbol=el('span');symbol.innerHTML=terminalIcon(person.kind==='pet'?'pet':'person');portrait.append(symbol)}
-   const counts=el('div',undefined,'person-asset-counts'),known=memberSummaryCache[memberId]||(loading?null:{voices:info.voices.length,photos:info.media.filter(m=>m.type!=='video/mp4'&&!m.supplemental).length,videos:info.media.filter(m=>m.type==='video/mp4').length});
+   const counts=el('div',undefined,'person-asset-counts'),known=memberSummaryCache[memberId]||(loading?null:{voices:info.voices.length,photos:info.media.filter(m=>m.type!=='video/mp4'&&!m.supplemental&&m.portrait_role!=='avatar').length,videos:info.media.filter(m=>m.type==='video/mp4').length});
    const canVoice=person.kind!=='pet'&&person.status!=='observed';
    paintMemberCounts(counts,known,(key)=>{active=key==='voices'?'声纹':'形象';appearanceTab='gallery';return paint()},canVoice);
    identity.append(portrait,el('small',person.status==='observed'?'未登记档案':person.kind==='pet'?'宠物伙伴':'家庭成员'),counts);
@@ -108,7 +108,7 @@ async function memberAssetsPanel(memberId){
   d.classList.remove('member-profile-dialog');
   if(active==='声纹'){sourceChoice('audio','录音来源',audioDevice,v=>audioDevice=v);pane.append(toolbar(btn('录入声纹',async()=>{if(!audioDevice)throw Error('没有在线收音设备');await memberVoiceCapture(memberId,audioDevice,reload)},'primary'),btn('停止收听',()=>api('member.assets.stop'))),el('h3','已录入 '+info.voices.length+' 段'));
    for(const sample of info.voices){const row=el('section',undefined,'asset-row');row.append(el('strong',date(sample.recorded_at)+(sample.enabled?'':' · 已停用')),el('p',sample.source_label||sample.input_device_id||'来源设备未知','muted'));if(sample.duration_ms)row.append(el('small',(sample.duration_ms/1000).toFixed(1)+' 秒'));const play=btn('收听原录音',()=>api('member.assets.play',{memberId,id:sample.id,kind:'voice'}));play.disabled=!sample.has_audio;if(sample.audio_note)row.append(el('small',sample.audio_note));row.append(toolbar(play,btn(sample.enabled?'停用':'启用',async()=>{await api('member.assets.update',{memberId,id:sample.id,action:'voice.enable',enabled:!sample.enabled});await reload()}),removeButton('移除','voice.remove',sample.id)));pane.append(row)}return}
-  const formalMedia=info.media.filter(item=>!item.supplemental);
+  const formalMedia=info.media.filter(item=>!item.supplemental&&item.portrait_role!=='avatar');
   if(person.kind!=='pet'){
    const switcher=el('div',undefined,'member-tabs member-appearance-tabs');
    switcher.setAttribute('aria-label','形象资料分类');

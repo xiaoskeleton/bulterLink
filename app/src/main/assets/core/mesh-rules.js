@@ -102,8 +102,18 @@
     },
 
     isSupplementalPortrait(media) {
-      return !!media && (media.supplemental === true ||
+      return !!media && media.portrait_role !== 'avatar' && (media.supplemental === true ||
         (media.supplemental === undefined && media.portrait_verified === true && /^portrait-/.test(media.id || '')));
+    },
+
+    portraitBodyBounds(body, head) {
+      if (!Array.isArray(body) || body.length !== 4 || !body.every(n=>Number.isInteger(n) && n>=0 && n<=999)) return null;
+      const [left,top,right,bottom] = body;
+      const width=right-left,height=bottom-top;
+      if(width<25||height<50||!Array.isArray(head)||head.length!==4||
+         head[1]<top-25||head[3]>=bottom||head[2]<left||head[0]>right||height<1.5*(head[3]-head[1]))return null;
+      return [Math.max(0,Math.min(left,head[0])-Math.round(width*.25)),Math.max(0,Math.min(top,head[1])-Math.round(height*.09)),
+        Math.min(999,Math.max(right,head[2])+Math.round(width*.25)),Math.min(999,bottom+Math.round(height*.13))];
     },
 
     portraitPriority(view, verified) {

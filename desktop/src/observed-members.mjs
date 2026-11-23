@@ -103,13 +103,27 @@ async function verifyPortraits(node, crops, camera, anonymous) {
  }
 }
 
-function savePortrait(node,id,camera,frame,jpeg,fingerprint,mediaId,verified,view,supplemental=false){
- const file=mediaId+'.jpg',dir=path.join(node.root,'members',id,'images');
+function writePortraitMedia(node,id,camera,frame,jpeg,mediaId,details={}){
+ const file=mediaId+'.jpg',dir=path.join(node.root,'members',id,'images'),bytes=Buffer.from(jpeg,'base64');
  mkdirSync(dir,{recursive:true});
- writeFileSync(path.join(dir,file),Buffer.from(jpeg,'base64'));
- const meta={id:mediaId,content_sha256:fingerprint,member_id:id,file,type:'image/jpeg',asset_owner_id:node.id,input_device_id:camera,
-  captured_at:new Date(frame.time_ms).toISOString(),...(verified===undefined?{}:{portrait_verified:verified,portrait_view:view,supplemental})};
+ writeFileSync(path.join(dir,file),bytes);
+ const meta={id:mediaId,content_sha256:hash(bytes),member_id:id,file,type:'image/jpeg',asset_owner_id:node.id,input_device_id:camera,
+  captured_at:new Date(frame.time_ms).toISOString(),...details};
  node.store.put('people/'+id+'/media/'+mediaId,meta);
+ return meta;
+}
+
+export async function saveObservedPersonPhoto(node,id,camera,frame,avatarId,head,body,view,supplemental=false){
+ const region=box(rules.portraitBodyBounds(body,head));
+ const bodyPhoto=region?await crop(node.project,Buffer.from(frame.jpeg,'base64'),region):null;
+ return writePortraitMedia(node,id,camera,frame,bodyPhoto||frame.jpeg,avatarId+'-body',
+  {portrait_role:'body',avatar_media_id:avatarId,portrait_view:view,supplemental,...(bodyPhoto?{}:{original_frame:true})});
+}
+
+async function savePortrait(node,id,camera,frame,jpeg,mediaId,verified,head,body,view,supplemental=false){
+ const meta=writePortraitMedia(node,id,camera,frame,jpeg,mediaId,
+  verified===undefined?{}:{portrait_verified:verified,portrait_view:view,portrait_role:'avatar'});
+ if(verified!==undefined)await saveObservedPersonPhoto(node,id,camera,frame,mediaId,head,body,view,supplemental);
  if(!supplemental||rules.preferObservedAvatar(node.store.value('people/'+id+'/appearance'),view)){
   node.store.put('people/'+id+'/appearance',{...meta,media_id:mediaId});
  }
@@ -173,7 +187,7 @@ export async function observeNewMembers(node,analysis,frames,camera,start,tracki
   if(upgrade){
    const stem='people/'+id+'/',appearance=node.store.value(stem+'appearance');
    if(verified&&rules.canImproveObservedPortrait(row,profile,appearance,node.domain.media(id))){
-    savePortrait(node,id,camera,frame,jpeg,fingerprint,'portrait-'+fingerprint.slice(0,24),true,row.head_view,true);
+    await savePortrait(node,id,camera,frame,jpeg,'portrait-'+fingerprint.slice(0,24),true,row.bbox_2d,row.person_bbox_2d,row.head_view,true);
     const initial=node.store.value(stem+'media/first');
     if(initial?.portrait_verified===false&&initial.enabled!==false&&node.store.value(stem+'appearance')?.media_id!=='first')
      node.store.put(stem+'media/first',{...initial,enabled:false});
@@ -195,7 +209,8 @@ export async function observeNewMembers(node,analysis,frames,camera,start,tracki
    const number=numberObservedMembers(node.store,row.kind);
    profile={id,name:displayName(row.kind,number),observed_number:number,kind:row.kind,
     details:row.kind==='pet'&&typeof row.name==='string'?row.name.trim().slice(0,80):'',status:'observed',first_seen_ms:frame.time_ms,first_camera:camera};
-   savePortrait(node,id,camera,frame,jpeg,fingerprint,'first',person?verified:undefined,selectedHead?.head_view||row.head_view);
+   const visible=selectedHead||row;
+   await savePortrait(node,id,camera,frame,jpeg,'first',person?verified:undefined,visible.bbox_2d,visible.person_bbox_2d,visible.head_view);
    node.store.put(key(id),profile);
    node.emit({type:'changed',key:key(id)});
   }
