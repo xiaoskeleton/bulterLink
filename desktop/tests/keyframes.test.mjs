@@ -60,3 +60,12 @@ test('pure exposure oscillation no longer starts a clip, but local movement duri
  assert.ok(visualScore(dim,moving,width)>.02);
  assert.ok(visualScore(moving,dim,width)>.02);
 });
+
+test('structured native video includes explicitly numbered originals before reference images',()=>{
+ const content=visionRequest({},{kind:'video_clip',prompt:'check',structured_video:true,
+  video:{data:'clip'},frames:[{jpeg:'frame1'},{jpeg:'frame2'}],
+  references:[{type:'image_url',image_url:{url:'reference'}}]}, {inputs:['video','image']}).messages[0].content;
+ assert.deepEqual(content.flatMap(part=>part.type==='text'&&/^原图 \d+$/.test(part.text)?[part.text]:[]),['原图 1','原图 2']);
+ assert.deepEqual(content.filter(part=>part.type==='image_url').map(part=>part.image_url.url),['data:image/jpeg;base64,frame1','data:image/jpeg;base64,frame2','reference']);
+ assert.ok(content.some(part=>part.type==='video_url'));
+});

@@ -346,13 +346,21 @@ internal class ObservedMembers(private val node: MeshNode) {
    }
    row.put("name", profile.getString("name")).put("member_id", profile.getString("id"))
    if(row in anonymous)row.put("member_identity","new")
-   crop.selection?.let{pick->
-    row.put("bbox_2d",pick.getJSONArray("box")).put("head_view",pick.getString("view"))
-     .put("frame_offset_ms",frame.time-start).put("portrait_frame_ms",frame.time)
-    row.remove("person_bbox_2d")
-    pick.optJSONArray("body")?.let{row.put("person_bbox_2d",it)}
-   }
-   if(person&&analysis.optString("occupancy")!="empty")tracking?.seedObserved(row,frame,pose)
+   val tracked=crop.selection?.let{pick->
+    row.put("portrait_frame_ms",frame.time)
+    val located=JSONObject(row.toString()).put("bbox_2d",pick.getJSONArray("box")).put("head_view",pick.getString("view")).apply{
+     remove("person_bbox_2d")
+     pick.optJSONArray("body")?.let{put("person_bbox_2d",it)}
+    }
+    val index=frames.indexOfFirst{it.time==frame.time}
+    val keys=listOf("bbox_2d","person_bbox_2d","head_view","frame_no","frame_offset_ms")
+    if(index>=0){
+     located.put("frame_no",index+1).put("frame_offset_ms",frame.time-start)
+     for(key in keys)row.put(key,located.opt(key))
+    }else for(key in keys)row.remove(key)
+    located
+   }?:row
+   if(person&&analysis.optString("occupancy")!="empty")tracking?.seedObserved(tracked,frame,pose)
   }
  }
 

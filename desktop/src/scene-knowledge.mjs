@@ -494,7 +494,7 @@ export class SceneKnowledge{
    if(!Number.isInteger(offset)||offset<0||evidence.from_ms+offset>evidence.to_ms)continue;
    const target=evidence.from_ms+offset;
    const frame=frames.reduce((best,f)=>!best||Math.abs(f.time_ms-target)<Math.abs(best.time_ms-target)?f:best,null);
-   if(!frame||Math.abs(frame.time_ms-target)>400)continue;
+   if(!frame||Math.abs(frame.time_ms-target)>(row.frame_no?0:400))continue;
    const anchor=aligned.get(index);
    if(ambiguous.has(index))continue;
    if(hints&&!anchor&&(row.identity!=='new'||typeof row.identity_evidence!=='string'||!row.identity_evidence.trim()))continue;
@@ -766,9 +766,16 @@ export class SceneKnowledge{
   }
   return null;
  }
- async objectDuplicateEvidenceSheet(job,ids,includeImage){
+ async objectDuplicateEvidenceSheet(job,ids,includeImage,original){
   const unique=[...new Set(ids)];
   if(!unique.length||unique.length>12)throw Error('每次请选择 1 到 12 个物品');
+  if(original){
+   if(unique.length!==1||!archiveId.test(unique[0])||!job?.candidates.some(item=>item.id===unique[0]))throw Error('请选择本批的一件物品');
+   const id=unique[0],photo=this.objectDetail(id).images[0];
+   if(!photo)throw Error('该物品没有可核对的照片');
+   const {jpeg,...frame}=await this.objectPhotoOriginal(id,photo.id);
+   return {data:{id,photo_id:photo.id,...frame},images:['data:image/jpeg;base64,'+jpeg]};
+  }
   const results=await Promise.all(unique.map(id=>this.objectDuplicateEvidence(job,id,includeImage)));
   const pictures=results.flatMap(result=>result.images.map(url=>({id:result.data.id,jpeg:url.split(',')[1]})));
   if(!pictures.length)return {data:{items:results.map(row=>row.data)}};
@@ -797,6 +804,11 @@ export class SceneKnowledge{
   if(!Array.isArray(corrections)||corrections.length>16)throw Error('本批最多修订 16 件物品');
   for(const row of corrections){
    const {id,action,evidence,...fields}=row;
+   if(action==='reframe'){
+    if(!allowed.has(id)||!archiveId.test(id)||!box(row.bbox_2d)||!this.objectDetail(id).images.some(photo=>photo.id===row.photo_id))
+     throw Error('校正框需要本批物品、有效原图编号和新框');
+    continue;
+   }
    if(!allowed.has(id)||used.has(id)||typeof evidence!=='string'||!evidence.trim()||evidence.length>400||
      !['remove','edit'].includes(action))throw Error('修订需要本批独立物品 ID 和具体证据');
    const values=Object.entries(fields);
@@ -807,12 +819,27 @@ export class SceneKnowledge{
   }
   return {key:job.key,new_ids:job.new_ids,merges,corrections};
  }
- finishObjectDuplicates(plan){
+ async finishObjectDuplicates(plan){
+  for(const row of (plan.corrections||[]).filter(row=>row.action==='reframe')){
+   const photo=this.objectDetail(row.id).images.find(photo=>photo.id===row.photo_id);
+   if(!photo)continue;
+   const {jpeg:original}=await this.objectPhotoOriginal(row.id,photo.id).catch(()=>({}));
+   if(!original)continue;
+   const region=box(row.bbox_2d),jpeg=await crop(this.node.project,Buffer.from(original,'base64'),region);
+   if(!jpeg)continue;
+   const key=photo.archive_key,record=this.node.store.value(key);
+   if(!record?.images?.some(image=>image.at_ms===photo.at_ms&&image.jpeg===photo.jpeg))continue;
+   this.node.store.put(key,{...record,images:record.images.map(image=>image.at_ms===photo.at_ms&&image.jpeg===photo.jpeg
+    ?{...image,region,jpeg,photo_id:photo.id}:image)});
+   const lastKey='scene/object-last/'+photo.camera+'/'+hash(key),last=this.node.store.value(lastKey);
+   if(last?.at_ms===photo.at_ms)this.node.store.put(lastKey,{...last,box:row.bbox_2d});
+  }
   for(const merge of plan.merges){
    const groups=this.objectMergeGroups(),deleted=this.deletedObjectRoots(groups);
    if(merge.ids.every(id=>(this.node.store.value(id)?.name||this.tracks.events(id).length)&&!deleted.has(this.objectRoot(/^[a-f0-9]{24}$/.test(id)?'track:'+id:id,groups))))this.mergeObjects(merge.ids,undefined,merge.evidence);
   }
   for(const {id,action,evidence,...fields} of plan.corrections||[]){
+   if(action==='reframe')continue;
    const groups=this.objectMergeGroups();
    const root=this.objectRoot(archiveId.test(id)?id:'track:'+id,groups);
    if(this.deletedObjectRoots(groups).has(root))continue;
@@ -943,7 +970,7 @@ export class SceneKnowledge{
     const frame=stored||(backfill?await this.node.domain.route('monitor.frame',{event_key:seen.event_key,owner_node_id:op.node,index}):null);
     if(!frame?.jpeg)continue;
     if(backfill){this.retainObjectPhoto(event.camera,at,frame.jpeg);continue;}
-    const region=Number.isFinite(row?.frame_offset_ms)&&Math.abs(time(frames[index])-target)<=400&&box(row.bbox_2d);
+    const region=Number.isFinite(row?.frame_offset_ms)&&Math.abs(time(frames[index])-target)<=(row.frame_no?0:400)&&box(row.bbox_2d);
     const image=region?await crop(this.node.project,Buffer.from(frame.jpeg,'base64'),region):null;
     const source=image?'object_crop':'event_frame',jpeg=image||frame.jpeg;
     const original={event_key:seen.event_key,owner_node_id:op.node,index,box:region?row.bbox_2d:undefined,at_ms:time(frames[index])};
@@ -968,7 +995,7 @@ export class SceneKnowledge{
   for(const item of candidates){
    const fingerprint=hash(item.jpeg);
    if(seen.has(fingerprint)||angles.has(item.angle))continue;
-   seen.add(fingerprint);angles.add(item.angle);images.push({...item,id:fingerprint});
+   seen.add(fingerprint);angles.add(item.angle);images.push({...item,id:item.photo_id||fingerprint});
   }
   const events=trackIds.flatMap(track=>this.tracks.events(track)).sort((a,b)=>b.at_ms-a.at_ms).slice(0,16).map(event=>({...event,
    member_name:event.member_id?this.node.store.value('people/'+event.member_id+'/profile')?.name:undefined}));

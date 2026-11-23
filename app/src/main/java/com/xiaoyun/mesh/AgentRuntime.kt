@@ -75,6 +75,7 @@ class AgentRuntime(val node:MeshNode){
  var gatewayDelegated=false
  var mediaReads=0
  val pendingMedia=ArrayList<JSONObject>()
+ val archiveOriginals=HashSet<Pair<String,String>>()
  var objectReads=0
  fun executeTool(activeTools:JSONArray,name:String,args:JSONObject,callId:String):JSONObject {
   val toolStarted=System.currentTimeMillis();val receipt=try{require((0 until activeTools.length()).any{activeTools.getJSONObject(it).getJSONObject("function").getString("name")==name}){"当前模式未授权这个工具"}
@@ -103,6 +104,10 @@ class AgentRuntime(val node:MeshNode){
   .getOrElse{throw IllegalArgumentException("归档提交格式："+it.message)}
  require((review==null&&args.isNull("object_merges"))||(review!=null&&records.length()==0&&relationships.length()==0&&(args.isNull("object_merges")||args.optJSONArray("object_merges")!=null))){"仅在目录核对批次提交 object_merges"}
  require(args.isNull("object_corrections")||review!=null&&args.optJSONArray("object_corrections")!=null){"仅在目录核对批次提交 object_corrections"}
+ val corrections=args.optJSONArray("object_corrections")?:JSONArray()
+ require((0 until corrections.length()).map{corrections.getJSONObject(it)}.all{
+  it.optString("action")!="reframe"||(it.optString("id") to it.optString("photo_id")) in archiveOriginals
+ }){"校正前请读取对应原图"}
  val duplicates=review?.let{node.timeline.sceneKnowledge.objectDuplicatePlan(it,args.optJSONArray("object_merges")?:JSONArray(),args.optJSONArray("object_corrections")?:JSONArray())}
  require(wikiStaged.isNullOrEmpty()||args.opt("no_changes")!=true){"已暂存 Wiki，需提交 no_changes=false"}
  val noChanges=wikiStaged.isNullOrEmpty()&&records.length()==0&&relationships.length()==0&&organized==null&&(duplicates?.optJSONArray("merges")?.length()?:0)==0&&(duplicates?.optJSONArray("corrections")?.length()?:0)==0
@@ -128,6 +133,16 @@ class AgentRuntime(val node:MeshNode){
  val requested=args.optJSONArray("ids")
  val ids=(if(requested==null)listOf(args.getString("id"))else (0 until requested.length()).map{requested.getString(it)}).distinct()
  require(ids.size in 1..12){"每次请选择 1 到 12 个物品"}
+ if(args.optBoolean("original")){
+  require(ids.size==1){"请选择本批的一件物品"}
+  val frame=node.timeline.sceneKnowledge.objectDuplicateEvidence(job,ids.single(),original=true)
+  val jpeg=frame.getString("jpeg");frame.remove("jpeg")
+  archiveOriginals.add(frame.getString("id") to frame.getString("photo_id"))
+  val content=JSONArray().put(JSONObject().put("type","text").put("text","物品原图，仅用于校正返回的 photo_id 对应的框。"))
+   .put(JSONObject().put("type","image_url").put("image_url",JSONObject().put("url","data:image/jpeg;base64,$jpeg")))
+  pendingMedia.add(JSONObject().put("role","user").put("content",content))
+  return frame
+ }
  val items=JSONArray()
  val photos=mutableListOf<Pair<String,String>>()
  for(id in ids){

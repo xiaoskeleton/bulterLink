@@ -218,8 +218,14 @@ export async function observeNewMembers(node,analysis,frames,camera,start,tracki
   }
   row.name=profile.name;row.member_id=profile.id;
   if(anonymous.has(row))row.member_identity='new';
-  if(selectedHead)Object.assign(row,selectedHead,{frame_offset_ms:frame.time_ms-start,portrait_frame_ms:frame.time_ms});
-  if(person&&analysis.occupancy!=='empty')tracking?.track.seedObserved(row,frame,tracking.pose);
+  const tracked=selectedHead?{...row,...selectedHead}:row;
+  if(selectedHead){
+   row.portrait_frame_ms=frame.time_ms;
+   const index=frames.findIndex(f=>f.time_ms===frame.time_ms);
+   if(index>=0)Object.assign(row,selectedHead,{frame_no:index+1,frame_offset_ms:frame.time_ms-start});
+   else for(const key of ['frame_no','frame_offset_ms','bbox_2d','person_bbox_2d','head_view'])delete row[key];
+  }
+  if(person&&analysis.occupancy!=='empty')tracking?.track.seedObserved(tracked,frame,tracking.pose);
  }
 }
 

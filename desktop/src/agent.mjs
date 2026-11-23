@@ -123,6 +123,8 @@ export class Agent {
    if(!job&&args.object_organization!=null)throw Error('普通归档批次不能提交 object_organization');
    organized=job?this.n.timeline.sceneKnowledge.objectOrganizationPlan(job,args.object_organization):null;
    if(review&&(records.length||relationships.length)||!review&&(args.object_merges!=null||args.object_corrections!=null))throw Error('仅在目录核对批次提交 object_merges');
+   if(Array.isArray(args.object_corrections)&&args.object_corrections.some(row=>row?.action==='reframe'&&!ctx.archiveOriginals?.has(JSON.stringify([row.id,row.photo_id]))))
+    throw Error('校正前请读取对应原图');
    duplicates=review?this.n.timeline.sceneKnowledge.objectDuplicatePlan(review,args.object_merges,args.object_corrections):null;
    noChanges=!ctx.wikiStaged?.size&&!records.length&&!relationships.length&&!organized&&!duplicates?.merges.length&&!duplicates?.corrections.length;
    if(noChanges&&args.no_changes!==true)throw Error('空批次需明确传 no_changes=true，或提交有效的资料');
@@ -142,7 +144,7 @@ export class Agent {
  async tool(ctx,name,a,id){const n=this.n,d=n.domain,op=(x,b=a)=>d.route(x,b),operationId=ctx.turn+':'+id;switch(name){
  case 'escalate_archive':{if(ctx.mode!=='archive'||ctx.archiveEscalated)throw Error('仅归档可升级且每批最多一次');if(!['fact_conflict','wiki_conflict','complex_inference'].includes(a.reason)||!String(a.evidence||'').trim()||String(a.evidence).length>600)throw Error('需提供具体冲突证据');ctx.archiveEscalated=true;this.n.record('archive_escalation',{turn_id:ctx.turn,reason:a.reason,evidence:a.evidence});return{escalated:true,context_preserved:true,instruction:'继续当前归档批次。仅解决证据支持的冲突，最终仍须finish_archive，保持静默。'}}
  case 'query_entity_relations':return op('relations.list');case 'read_entity_relation':return op('relations.get');
- case 'read_archive_object':{if(!ctx.archiveBatch?.object_review)throw Error('仅目录核对批次可用');ctx.objectReads=(ctx.objectReads||0)+1;if(ctx.objectReads>6)throw Error('本批物品详情最多读取六次');return n.timeline.sceneKnowledge.objectDuplicateEvidenceSheet(ctx.archiveBatch.object_review,Array.isArray(a.ids)?a.ids:[a.id],a.include_image!==false);}
+ case 'read_archive_object':{if(!ctx.archiveBatch?.object_review)throw Error('仅目录核对批次可用');ctx.objectReads=(ctx.objectReads||0)+1;if(ctx.objectReads>6)throw Error('本批物品详情最多读取六次');const evidence=await n.timeline.sceneKnowledge.objectDuplicateEvidenceSheet(ctx.archiveBatch.object_review,Array.isArray(a.ids)?a.ids:[a.id],a.include_image!==false,a.original===true);if(a.original===true){ctx.archiveOriginals||=new Set();ctx.archiveOriginals.add(JSON.stringify([evidence.data.id,evidence.data.photo_id]))}return evidence;}
  case 'finish_archive':return this.completeArchive(ctx,a);case 'read_entity_profile':return ctx.mode==='archive'?d.route('records.profile',a):n.knowledge.lookup(a);
  case 'wiki_check':return op('wiki.check',{argv:a.argv});
  case 'wiki_maintain':{
@@ -246,7 +248,7 @@ export class Agent {
   else for(const update of plan.updates||[])this.n.knowledge.importDocument(update.path,update.text,Date.parse(plan.at)||0);
   if(plan.relationEntries?.length)this.n.store.eventDb.relations.apply(plan.relationEntries);
   if(plan.organized)this.n.timeline.sceneKnowledge.finishObjectOrganization(plan.organized);
-  if(plan.duplicates)this.n.timeline.sceneKnowledge.finishObjectDuplicates(plan.duplicates);
+  if(plan.duplicates)await this.n.timeline.sceneKnowledge.finishObjectDuplicates(plan.duplicates);
   for(const event of plan.sources){
    const key='archive/processed/'+event.id;
    if(!this.n.store.op(key))this.n.store.put(key,{at:stamp(),coordinator:this.n.id,source_key:event.source_key,source_clock:event.source_clock});

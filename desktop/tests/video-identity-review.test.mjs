@@ -33,8 +33,7 @@ test('a continuing event preserves its unique people and objects unless a change
  assert.equal(continued.event_operations[0].member_id,'known');
  assert.deepEqual(rules.continuingVideoObjects(continued.event_operations[0],offered[0].objects,[{id:'cup-b',name:'水杯'}]),offered[0].objects);
  const changed=structuredClone(base);
- Object.assign(changed.event_operations[0],{person_changed:true,person_change_evidence:'原本的人起身离开，另一人坐下',
-  replaced_object_ids:['cup-a'],object_change_evidence:'原杯子拿走，另一人拿来新的杯子'});
+ Object.assign(changed.event_operations[0],{person_changed:true,member_id:'different',replaced_object_ids:['cup-a']});
  assert.deepEqual(rules.applyVideoEventContinuity(changed,offered,'next-camera',people),[]);
  assert.equal(changed.sightings[1].object_id,undefined);
  assert.deepEqual(rules.continuingVideoObjects(changed.event_operations[0],offered[0].objects,[{id:'cup-b',name:'水杯'}]),[{id:'cup-b',name:'水杯'}]);
@@ -42,11 +41,21 @@ test('a continuing event preserves its unique people and objects unless a change
 
 test('ambiguous head boxes and off-frame object boxes are removed without discarding identity',()=>{
  const body=[470,190,580,330];
- const analysis={sightings:[{kind:'person',member_id:'known',confidence:.95,bbox_2d:body,person_bbox_2d:body,frame_offset_ms:0},
-  {kind:'object',confidence:.95,object_id:'example',bbox_2d:[120,200,150,250],frame_offset_ms:444}]};
+ const analysis={sightings:[{kind:'person',member_id:'known',confidence:.95,bbox_2d:body,person_bbox_2d:body,frame_no:1},
+  {kind:'object',confidence:.95,object_id:'example',bbox_2d:[120,200,150,250],frame_no:4,frame_offset_ms:1500}]};
  rules.validateVideoGeometry(analysis,[0,1500,3000]);
  assert.equal(analysis.sightings[0].bbox_2d,undefined);
  assert.equal(analysis.sightings[0].member_id,'known');
  assert.equal(analysis.sightings[1].bbox_2d,undefined);
  assert.equal(analysis.sightings[1].object_id,'example');
+});
+
+test('video geometry binds frames by number and derives the exact timestamp',()=>{
+ const bounds=[100,200,300,450];
+ const analysis={sightings:[{kind:'object',bbox_2d:bounds,frame_no:2,frame_offset_ms:60},
+  {kind:'object',bbox_2d:bounds,frame_offset_ms:500}]};
+ rules.validateVideoGeometry(analysis,[500,620]);
+ assert.deepEqual(analysis.sightings[0].bbox_2d,bounds);
+ assert.equal(analysis.sightings[0].frame_offset_ms,620);
+ assert.equal(analysis.sightings[1].bbox_2d,undefined);
 });

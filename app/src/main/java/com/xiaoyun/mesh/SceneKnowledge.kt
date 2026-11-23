@@ -613,7 +613,7 @@ internal class SceneKnowledge(private val node:MeshNode){
    if(offset !in 0..(evidence.getLong("to_ms")-start))continue
    val target=start+offset
    val frame=frames.minByOrNull{abs(it.time-target)}?:continue
-   if(abs(frame.time-target)>400)continue
+   if(abs(frame.time-target)>(if(row.has("frame_no"))0 else 400))continue
    val anchor=aligned[index]
    if(hints!=null&&anchor==null&&(row.optString("identity")!="new"||row.optString("identity_evidence").isBlank()))continue
    val fixed=if(hints==null&&!pose.optBoolean("pending"))ObjectIdentity.fixedMatch(row,prior,camera,pose.optInt("revision"),frame.time,used)else null
@@ -1005,8 +1005,14 @@ internal class SceneKnowledge(private val node:MeshNode){
   }
   return null
  }
- fun objectDuplicateEvidence(job:JSONObject,id:String,includeImage:Boolean=false):JSONObject{
+ fun objectDuplicateEvidence(job:JSONObject,id:String,includeImage:Boolean=false,original:Boolean=false):JSONObject{
   require(rows(job.optJSONArray("candidates"),Int.MAX_VALUE).any{it.optString("id")==id}){"请选择本批目录中的物品"}
+  if(original){
+   require(archiveId.matches(id)){"该物品没有可核对的照片"}
+   val photo=objectDetail(id).optJSONArray("images")?.optJSONObject(0)?:error("该物品没有可核对的照片")
+   val photoId=photo.getString("id")
+   return objectPhotoOriginal(id,photoId).put("id",id).put("photo_id",photoId)
+  }
   if(id.matches(Regex("[a-f0-9]{24}"))){
    val photo=if(includeImage)objectSummary(id).optString("image").takeIf{it.isNotBlank()} else null
    return JSONObject().put("id",id).put("events",JSONArray(tracks.events(id).take(8))).put("jpeg",photo)
@@ -1027,7 +1033,13 @@ internal class SceneKnowledge(private val node:MeshNode){
   require(corrections.length()<=16){"本批最多修订 16 件物品"}
   for(i in 0 until corrections.length()){
    val row=corrections.getJSONObject(i)
-   val id=row.getString("id");val action=row.getString("action");val evidence=row.getString("evidence")
+   val id=row.getString("id");val action=row.getString("action")
+   if(action=="reframe"){
+    require(id in allowed&&archiveId.matches(id)&&box(row.optJSONArray("bbox_2d"))!=null&&
+     rows(objectDetail(id).optJSONArray("images"),4).any{it.optString("id")==row.optString("photo_id")}){"校正框需要本批物品、有效原图编号和新框"}
+    continue
+   }
+   val evidence=row.getString("evidence")
    require(id in allowed&&used.add(id)&&action in listOf("remove","edit")&&evidence.trim().length in 1..400){"修订需要本批独立物品 ID 和具体证据"}
    val fields=row.keys().asSequence().filter{it !in listOf("id","action","evidence")}.toList()
    require(if(action=="remove")fields.isEmpty() else fields.isNotEmpty()&&fields.all{
@@ -1037,12 +1049,29 @@ internal class SceneKnowledge(private val node:MeshNode){
   return JSONObject().put("key",job.getString("key")).put("new_ids",job.getJSONArray("new_ids")).put("merges",merges).put("corrections",corrections)
  }
  fun finishObjectDuplicates(plan:JSONObject){
+  for(row in rows(plan.optJSONArray("corrections"),16).filter{it.optString("action")=="reframe"}){
+   val id=row.getString("id");val photoId=row.getString("photo_id")
+   val photo=rows(objectDetail(id).optJSONArray("images"),4).firstOrNull{it.optString("id")==photoId}?:continue
+   val original=runCatching{objectPhotoOriginal(id,photoId).getString("jpeg")}.getOrNull()?:continue
+   val bounds=row.getJSONArray("bbox_2d")
+   val region=box(bounds)?:continue
+   val jpeg=crop(android.util.Base64.decode(original,android.util.Base64.NO_WRAP),region)?:continue
+   val key=photo.getString("archive_key");val record=value(key);val at=photo.getLong("at_ms")
+   val images=rows(record.optJSONArray("images"),3)
+   val target=images.firstOrNull{it.optLong("at_ms")==at&&it.optString("jpeg")==photo.optString("jpeg")}?:continue
+   target.put("region",JSONArray(region.toList())).put("jpeg",jpeg).put("photo_id",photoId)
+   put(key,record.put("images",JSONArray(images)))
+   val lastKey="scene/object-last/"+photo.getString("camera")+"/"+hash(key)
+   val last=value(lastKey)
+   if(last.optLong("at_ms")==at)put(lastKey,last.put("box",bounds))
+  }
   for(merge in rows(plan.optJSONArray("merges"),5)){
    val ids=strings(merge.getJSONArray("ids"))
    val groups=objectMergeGroups();val deleted=deletedObjectRoots(groups)
    if(ids.all{(value(it).optString("name").isNotBlank()||tracks.events(it).isNotEmpty())&&objectRoot(if(it.matches(Regex("[a-f0-9]{24}")))"track:$it" else it,groups) !in deleted})mergeObjects(ids,true,merge.getString("evidence"))
   }
   for(row in rows(plan.optJSONArray("corrections"),16)){
+   if(row.optString("action")=="reframe")continue
    val id=row.getString("id");val evidence=row.getString("evidence");val groups=objectMergeGroups()
    val root=objectRoot(if(archiveId.matches(id))id else "track:$id",groups)
    if(root in deletedObjectRoots(groups))continue
@@ -1215,7 +1244,7 @@ internal class SceneKnowledge(private val node:MeshNode){
    }.getOrDefault("")else ""}
    if(jpeg.isBlank())continue
    if(backfill){retainObjectPhoto(camera,at,jpeg);continue}
-   val region=if(offset>=0&&abs(time(index)-target)<=400)box(row?.optJSONArray("bbox_2d"))else null
+   val region=if(offset>=0&&abs(time(index)-target)<=(if(row?.has("frame_no")==true)0 else 400))box(row?.optJSONArray("bbox_2d"))else null
    val image=region?.let{crop(Base64.decode(jpeg,Base64.NO_WRAP),it)}
    val source=if(image!=null)"object_crop" else "event_frame"
    val original=JSONObject().put("event_key",ref).put("owner_node_id",op.optString("node")).put("index",index)
@@ -1240,7 +1269,7 @@ internal class SceneKnowledge(private val node:MeshNode){
   val angles=HashSet<String>();val fingerprints=HashSet<String>()
   val images=candidates.filter{row->
    val fingerprint=hash(row.optString("jpeg"));val angle=row.optString("angle")
-   if(angle in angles||fingerprint in fingerprints)false else{angles.add(angle);fingerprints.add(fingerprint);row.put("id",fingerprint);true}
+   if(angle in angles||fingerprint in fingerprints)false else{angles.add(angle);fingerprints.add(fingerprint);row.put("id",row.optString("photo_id",fingerprint));true}
   }.take(4)
   val events=trackIds.flatMap(tracks::events).sortedByDescending{it.optLong("at_ms")}.take(16).map{row->
    val event=JSONObject(row.toString())

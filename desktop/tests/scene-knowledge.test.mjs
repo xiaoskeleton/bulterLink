@@ -211,3 +211,23 @@ test('a baseline inventory can archive more than six confirmed objects in one im
  assert.equal(archived,8);
  assert.deepEqual(scene.objectList({include_images:false}).items.map(item=>item.name).sort(),names.sort());
 });
+
+test('archive reframe uses the retained original and preserves the photo ID and event',async()=>{
+ const scene=fixture(),jpeg=fixtureJpeg();
+ await scene.archive('a',{sightings:[{kind:'object',name:'遥控器',room_position:'书桌左侧',visible:true,confidence:.96,
+  view_angle:'front',crop_quality:.92,bbox_2d:[200,200,450,450],frame_no:1,frame_offset_ms:500}]},
+ [{time_ms:1500,jpeg}],evidence(2000,'events/box-review'));
+ const {id}=scene.objectList().items[0],original=scene.objectDetail(id).images[0];
+ const job={key:'archive/object-review/box-fixture',new_ids:[id],candidates:[{id}]};
+ const receipt=await scene.objectDuplicateEvidenceSheet(job,[id],true,true);
+ assert.equal(receipt.data.photo_id,original.id);
+ assert.equal(receipt.images[0],'data:image/jpeg;base64,'+jpeg);
+ const bbox_2d=[400,320,660,600],correction={id,action:'reframe',photo_id:original.id,bbox_2d};
+ assert.throws(()=>scene.objectDuplicatePlan(job,[],[{...correction,photo_id:'wrong'}]));
+ await scene.finishObjectDuplicates(scene.objectDuplicatePlan(job,[],[correction]));
+ const updated=scene.objectDetail(id);
+ assert.equal(updated.images[0].id,original.id);
+ assert.equal(updated.images[0].evidence.event_key,'events/box-review');
+ assert.deepEqual(updated.last_seen.box,bbox_2d);
+ assert.deepEqual((await scene.objectPhotoOriginal(id,original.id)).box,bbox_2d);
+});

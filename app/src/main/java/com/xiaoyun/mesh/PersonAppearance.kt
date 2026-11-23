@@ -43,7 +43,7 @@ internal class PersonAppearance(private val node:MeshNode){
   val offset=row.optLong("frame_offset_ms",-1)
   if(offset<0)return null
   val at=start+offset
-  return frames.minByOrNull{abs(it.time-at)}?.takeIf{abs(it.time-at)<=400}
+  return frames.minByOrNull{abs(it.time-at)}?.takeIf{abs(it.time-at)<=(if(row.has("frame_no"))0 else 400)}
  }
  private fun crop(row:JSONObject,frame:ContinuousCamera.Frame):String?{
   val region=node.timeline.sceneKnowledge.box(row.optJSONArray("person_bbox_2d"))?:return null
@@ -107,7 +107,8 @@ internal class PersonAppearance(private val node:MeshNode){
    val pending=samples(id,pose,true)
    val duplicate=pending.firstOrNull{AppearanceSimilarity.distance(signature(it.value).orEmpty(),signature)<=12}
    if(duplicate!=null&&image.time-duplicate.value.optLong("at")<3600000)continue
-   saveKey(key(id,pose,true)+"/"+image.time,JSONObject().put("at",image.time).put("clothing",clothing).put("jpeg",jpeg).put("pose",pose).put("signature",JSONArray(signature)))
+   saveKey(key(id,pose,true)+"/"+image.time,JSONObject().put("at",image.time).put("clothing",clothing).put("jpeg",jpeg).put("pose",pose).put("signature",JSONArray(signature))
+    .put("original_jpeg",image.jpeg.takeIf{it.size<=180000}?.let{android.util.Base64.encodeToString(it,android.util.Base64.NO_WRAP)}))
    for(item in (pending.drop(1)+listOfNotNull(duplicate)).distinctBy{it.key})saveKey(item.key,null)
    if(clothing.isNotBlank()&&(clothingChanged||old==null||image.time-old.optLong("at")>=43200000)){
     val changes=analysis.optJSONArray("changes")?:JSONArray().also{analysis.put("changes",it)}
@@ -124,7 +125,7 @@ internal class PersonAppearance(private val node:MeshNode){
   val raw=node.route("model",data).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
   return JSONObject(raw.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
  }
- private data class AuditSample(val id:String,val pose:String,val source:String,val fresh:JSONObject,val old:JSONObject?,val duplicates:List<SampleChoice>)
+ private data class AuditSample(val id:String,val pose:String,val source:String,val fresh:JSONObject,val old:JSONObject?)
  fun archive():Boolean{
   val pending=node.store.prefix("person-appearance/pending/",4)
   val choices=pending.keys().asSequence().mapNotNull{source->
@@ -141,7 +142,7 @@ internal class PersonAppearance(private val node:MeshNode){
    if(signature==null){saveKey(source,null);return@mapNotNull null}
    val previous=samples(id,pose,false).take(4).mapNotNull{candidate->signature(candidate.value)?.let{candidate to it}}
    val duplicates=previous.filter{AppearanceSimilarity.distance(it.second,signature)<=12}.map{it.first}
-   AuditSample(id,pose,source,fresh,previous.firstOrNull{it.first !in duplicates}?.first?.value,duplicates)
+   AuditSample(id,pose,source,fresh,previous.firstOrNull{it.first !in duplicates}?.first?.value)
   }.toList()
   if(choices.isEmpty())return false
   val photos=mutableListOf<Pair<String,String>>()
@@ -155,21 +156,37 @@ internal class PersonAppearance(private val node:MeshNode){
   val indices=sheet.getJSONArray("indices")
   val tiles=JSONArray((0 until indices.length()).map{photos[indices.getInt(it)].first})
   val labels=JSONObject().put("catalog",catalog).put("columns",sheet.getInt("columns")).put("tiles",tiles)
-  val input=JSONArray().put(text("审核由露脸轨迹核实归属的背影、侧影候选。保留同姿势下明显不同且有代表性的衣着；相近重复图已预筛，新图清楚且更近时优先保留。模糊、裁切不全、遮挡或差异不足可以拒绝，无合格候选可全拒绝。只返回 JSON 对象 {\"keep_new\":[\"A1\"]}。画格资料：$labels")).put(image(sheet.getString("data")))
-  val result=request("archive",input,180).getJSONArray("keep_new")
+  val input=JSONArray().put(text("审核由露脸轨迹核实归属的背影、侧影候选。保留同姿势下明显不同且有代表性的衣着；相近重复图已预筛，新图清楚且更近时优先保留。模糊、裁切不全、遮挡或差异不足可以拒绝，无合格候选可全拒绝。只返回 JSON 对象 {\"keep_new\":[\"A1\"]}。明显裁错位置且值得恢复的候选，可额外返回一个 reframe 编号；不输出原因。画格资料：$labels")).put(image(sheet.getString("data")))
+  val audit=request("archive",input,180)
+  val result=audit.getJSONArray("keep_new")
   val keep=(0 until result.length()).map{result.getString(it)}.toSet()
   require(keep.all{id->choices.indices.any{id=="A"+(it+1)}}){"人物外观归档返回格式错误"}
+  if(!node.cluster.isLeader())return false
+  val suspect=choices.withIndex().firstOrNull{"A"+(it.index+1)==audit.optString("reframe")}
+  val corrected=suspect?.value?.let{sample->
+   val original=sample.fresh.optString("original_jpeg")
+   if(original.isBlank())return@let null
+   val angle=if(sample.pose=="rear")"背影" else "侧影"
+   val response=request("archive",JSONArray().put(text("复核下面原图的单一${angle}人物。仅在能唯一确定并清楚看到身体时返回 {\"bbox_2d\":[左,上,右,下]}，坐标按完整原图归一到 0–999，否则返回 {}。")).put(image(original)),120)
+   val region=node.timeline.sceneKnowledge.box(response.optJSONArray("bbox_2d"))?:return@let null
+   val jpeg=node.timeline.sceneKnowledge.crop(android.util.Base64.decode(original,android.util.Base64.NO_WRAP),region)
+    ?.takeIf{it.length<=100000}?:return@let null
+   val corrected=JSONObject(sample.fresh.toString()).put("jpeg",jpeg).apply{remove("signature")}
+   val updated=signature(corrected)?:return@let null
+   corrected.put("signature",JSONArray(updated))
+  }
   if(!node.cluster.isLeader())return false
   synchronized(this){
    for((index,row) in choices.withIndex()){
     val at=row.fresh.optLong("at")
     if(samples(row.id,row.pose,true).none{it.key==row.source&&it.value.optLong("at")==at})continue
     val active=profile(row.id)
-    val freshSignature=signature(row.fresh).orEmpty()
-    val duplicates=(row.duplicates+samples(row.id,row.pose,false).filter{AppearanceSimilarity.distance(signature(it.value).orEmpty(),freshSignature)<=12}).distinctBy{it.key}
-    if("A"+(index+1) in keep&&duplicates.none{it.value.optLong("at")>at}&&active!=null&&active.optString("status") !in setOf("observed","merged","removed")){
+    val accepted=if(index==suspect?.index)corrected else row.fresh.takeIf{"A"+(index+1) in keep}
+    val freshSignature=accepted?.let{signature(it)}.orEmpty()
+    val duplicates=samples(row.id,row.pose,false).filter{AppearanceSimilarity.distance(signature(it.value).orEmpty(),freshSignature)<=12}
+    if(accepted!=null&&duplicates.none{it.value.optLong("at")>at}&&active!=null&&active.optString("status") !in setOf("observed","merged","removed")){
      val destination=key(row.id,row.pose)+"/"+at
-     saveKey(destination,row.fresh)
+     saveKey(destination,JSONObject(accepted.toString()).apply{remove("original_jpeg")})
      for(old in duplicates)if(old.key!=destination)saveKey(old.key,null)
      for(old in samples(row.id,row.pose,false).drop(4))saveKey(old.key,null)
     }

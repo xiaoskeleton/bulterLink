@@ -239,10 +239,11 @@ test('stranger enrollment replaces a bad nominated box with a verified crop from
   await observeNewMembers(n,{sightings:[row]},[first,tail],n.id,start,{track:tracked,pose:0},[first,clear,tail]);
   assert.equal(calls,2);
   assert.match(row.member_id,/^observed-/);
-  assert.equal(row.frame_offset_ms,350);
+  assert.equal(row.frame_offset_ms,undefined);
+  assert.equal(row.frame_no,undefined);
   assert.equal(row.portrait_frame_ms,clear.time_ms);
-  assert.deepEqual(row.bbox_2d,bounds);
-  assert.deepEqual(row.person_bbox_2d,body);
+  assert.equal(row.bbox_2d,undefined);
+  assert.equal(row.person_bbox_2d,undefined);
   const photo=n.store.value('people/'+row.member_id+'/appearance');
   assert.equal(photo.captured_at,new Date(clear.time_ms).toISOString());
   assert.deepEqual(fs.readFileSync(path.join(n.root,'members',row.member_id,'images',photo.file)),Buffer.from(expected,'base64'));

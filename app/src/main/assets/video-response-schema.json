@@ -485,19 +485,11 @@
         "person_changed": {
           "type": "boolean"
         },
-        "person_change_evidence": {
-          "type": "string",
-          "maxLength": 180
-        },
         "replaced_object_ids": {
           "type": "array",
           "items": {
             "type": "string"
           }
-        },
-        "object_change_evidence": {
-          "type": "string",
-          "maxLength": 180
         },
         "member_id": {
           "type": "string"
@@ -668,10 +660,10 @@
           "minItems": 4,
           "maxItems": 4
         },
-        "frame_offset_ms": {
+        "frame_no": {
           "type": "integer",
-          "minimum": 0,
-          "maximum": 4000
+          "minimum": 1,
+          "description": "当前原图编号，从 1 开始。有框时必填。"
         },
         "identity": {
           "enum": [
@@ -743,6 +735,7 @@
         "name",
         "confidence"
       ],
+      "dependentRequired": {"person_bbox_2d": ["frame_no"]},
       "allOf": [
         {
           "if": {
@@ -759,7 +752,7 @@
             "required": [
               "visible",
               "bbox_2d",
-              "frame_offset_ms"
+              "frame_no"
             ]
           }
         },
@@ -798,7 +791,7 @@
               "identity_evidence",
               "visible",
               "bbox_2d",
-              "frame_offset_ms",
+              "frame_no",
               "crop_quality",
               "view_angle"
             ]
@@ -812,7 +805,7 @@
           },
           "then": {
             "required": [
-              "frame_offset_ms"
+              "frame_no"
             ]
           }
         }

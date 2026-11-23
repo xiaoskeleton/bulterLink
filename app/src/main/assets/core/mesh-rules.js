@@ -123,12 +123,11 @@
     },
 
     replacedVideoObject(op,id) {
-      return Array.isArray(op.replaced_object_ids)&&op.replaced_object_ids.includes(id)&&
-        typeof op.object_change_evidence==='string'&&op.object_change_evidence.trim().length>=8;
+      return Array.isArray(op.replaced_object_ids)&&op.replaced_object_ids.includes(id);
     },
 
     replacedVideoPerson(op) {
-      return op.person_changed===true&&typeof op.person_change_evidence==='string'&&op.person_change_evidence.trim().length>=8;
+      return op.person_changed===true;
     },
 
     reliableVideoObject(row) {
@@ -150,7 +149,11 @@
       const persons=rows.filter(row=>row&&row.kind==='person'&&row.visible!==false&&row.person_track!=='left');
       for(const row of rows){
         if(!row||!row.bbox_2d&&!row.person_bbox_2d)continue;
-        const exact=Number.isFinite(row.frame_offset_ms)&&offsets.some(offset=>Math.abs(offset-row.frame_offset_ms)<=120);
+        const offset=Number.isInteger(row.frame_no)&&row.frame_no>=1?offsets[row.frame_no-1]:undefined;
+        const exact=Number.isFinite(offset);
+        delete row.frame_offset_ms;
+        if(exact)row.frame_offset_ms=offset;
+        else delete row.frame_no;
         if(!exact||!valid(row.bbox_2d))delete row.bbox_2d;
         if(!exact||!valid(row.person_bbox_2d))delete row.person_bbox_2d;
         if(row.kind==='person'&&row.member_id&&row.bbox_2d&&row.person_bbox_2d&&

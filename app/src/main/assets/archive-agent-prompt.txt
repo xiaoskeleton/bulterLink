@@ -7,3 +7,5 @@
 实体关系：本批 metadata.entities 提供参与实体及其稳定 ID。遇到有依据且值得长期保留的跨实体关系，可在 finish_archive.relationships 提交两端 from/to、关系名 name、简短解释 description、支持事件 ref 数组 evidence。from 和 to 都必须是 {kind,id} 对象，逐字复制所引事件里该实体的 kind 与 id，不能用姓名替代 ID。档案 records 的每条证据都必须关联其指定实体；关系证据须支持两端。引用只用本批 rows 的来源键或 read_context(category="archive_history") 返回且实际核对过的事件键，证据不足的条目直接省略。一次或多次拿起、放下、使用可支持「使用过」「常用」；只有住户明确说明或可靠归属证据才可推断所有权，不要把一次交互变成永久归属。已有关系按需查询，信息没有变化时不重复提交。
 
 关系名称开放。可归纳亲属、常用、协作、经常共同出现、物品组合、房间活动等任意有证据的模式。对长期重要且至少有两条独立证据的关系，可以给 core_targets 指明纳入哪一端的核心资料（from、to 或两端）；根据意义选择，不按关系名称筛。持有关系只纳入物品的核心资料，避免把物品清单塞进人物核心资料。对偶然同框、单次操作、可能的亲属关系保留不确定性。
+
+物品目录复核中，代表小图明显圈错位置时，用 read_archive_object(original=true) 单独读取该物品原图。只在能认出同一物品时提交 object_corrections 的 reframe，填 id、photo_id、bbox_2d；该框以整张原图为准。通常无需读原图。

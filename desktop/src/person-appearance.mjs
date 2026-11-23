@@ -14,7 +14,7 @@ function frameAt(row,frames,start){
  if(!Number.isFinite(row.frame_offset_ms)||row.frame_offset_ms<0)return null;
  const at=start+row.frame_offset_ms;
  const frame=frames.reduce((best,f)=>!best||Math.abs(f.time_ms-at)<Math.abs(best.time_ms-at)?f:best,null);
- return frame&&Math.abs(frame.time_ms-at)<=400?frame:null;
+ return frame&&Math.abs(frame.time_ms-at)<=(row.frame_no?0:400)?frame:null;
 }
 function region(rect){return [rect[0]/1000,rect[1]/1000,(rect[2]-rect[0])/1000,(rect[3]-rect[1])/1000]}
 export function applyAppearanceIdentity(analysis,row,profile,confidence,score){
@@ -104,7 +104,7 @@ export class PersonAppearance {
    const duplicate=pending.find(s=>appearanceDistance(s.signature,signature)<=12);
    if(duplicate&&frame.time_ms-duplicate.at<3600000)continue;
    if(frame.time_ms<=(this.currentSample(id,angle)?.at||0)||frame.time_ms<=(this.n.store.value('person-appearance/removed/'+id+'/'+angle)?.at||0))continue;
-   this.n.store.put(key,{at:frame.time_ms,clothing,jpeg,pose:angle,signature});
+   this.n.store.put(key,{at:frame.time_ms,clothing,jpeg,pose:angle,signature,original_jpeg:frame.jpeg.length<=240000?frame.jpeg:undefined});
    const discard=new Set([...pending.slice(1).map(s=>s.key),...(duplicate?[duplicate.key]:[])]);
    for(const source of discard)this.n.store.put(source,null,{deleted:true});
    if(clothing&&(clothingChanged||!old||frame.time_ms-old.at>=43200000)){
@@ -131,7 +131,7 @@ export class PersonAppearance {
     if(oldSignature)previous.push({...old,signature:oldSignature});
    }
    const duplicates=previous.filter(old=>appearanceDistance(old.signature,signature)<=12);
-   choices.push({id,pose,source,sample:{...sample,signature},duplicates,
+   choices.push({id,pose,source,sample:{...sample,signature},
     previous:previous.find(old=>!duplicates.includes(old))});
   }
   if(!choices.length)return false;
@@ -141,19 +141,35 @@ export class PersonAppearance {
    return {id:'A'+(i+1),pose:p.pose,old_at:p.previous?.at,new_at:p.sample.at,old_clothing:p.previous?.clothing,new_clothing:p.sample.clothing};
   });
   const sheet=await this.n.models.memberReferences.sheet(photos.map(p=>p.jpeg),{objectGrid:true});
-  const content=[text('审核这些已经由露脸轨迹核实归属的背影、侧影候选。保留同姿势下明显不同且有代表性的衣着；相近重复图已预筛，新图清楚且更近时优先保留。模糊、裁切不全、遮挡或差异不足可以拒绝；无合格样本就都不要。返回 JSON 对象 {"keep_new":["A1"]}，仅列采纳的编号。姿势、画格与描述：'+JSON.stringify({catalog,columns:sheet.columns,tiles:sheet.indices.map(i=>photos[i].tag)})),image(sheet.data)];
+  const content=[text('审核这些已经由露脸轨迹核实归属的背影、侧影候选。保留同姿势下明显不同且有代表性的衣着；相近重复图已预筛，新图清楚且更近时优先保留。模糊、裁切不全、遮挡或差异不足可以拒绝；无合格样本就都不要。返回 JSON 对象 {"keep_new":["A1"]}，仅列采纳的编号。明显裁错位置且值得恢复的候选，另外返回一个 reframe 编号；不输出原因。姿势、画格与描述：'+JSON.stringify({catalog,columns:sheet.columns,tiles:sheet.indices.map(i=>photos[i].tag)})),image(sheet.data)];
   const result=await this.n.models.run('model',{_stage:'archive',_requires_image:true,request:{messages:[{role:'user',content}],tool_choice:'none',response_format:{type:'json_object'},max_tokens:180}});
-  const keep=JSON.parse(result.choices?.[0]?.message?.content||'null')?.keep_new;
+  const audit=JSON.parse(result.choices?.[0]?.message?.content||'null'),keep=audit?.keep_new;
   if(!Array.isArray(keep)||keep.some(id=>!catalog.some(row=>row.id===id)))throw Error('人物外观归档返回格式错误');
+  if(this.n.mesh.joined&&this.n.mesh.leader!==this.n.id)return false;
+  const suspect=choices[catalog.findIndex(row=>row.id===audit.reframe)];
+  let corrected;
+  if(suspect?.sample.original_jpeg){
+   const answer=await this.n.models.run('model',{_stage:'archive',_requires_image:true,request:{messages:[{role:'user',content:[
+    text('复核下面原图的单一'+(suspect.pose==='rear'?'背影':'侧影')+'人物。仅在能唯一确定并清楚看到身体时返回 {"bbox_2d":[左,上,右,下]}，坐标按完整原图归一到 0–999，否则返回 {}。'),image(suspect.sample.original_jpeg)
+   ]}],tool_choice:'none',response_format:{type:'json_object'},max_tokens:120}});
+   const rect=personBounds(JSON.parse(answer.choices?.[0]?.message?.content||'{}')?.bbox_2d);
+   const jpeg=rect?await crop(this.n.project,Buffer.from(suspect.sample.original_jpeg,'base64'),region(rect)):null;
+   if(jpeg&&jpeg.length<=100000){
+    const signature=await this.signature({jpeg});
+    if(signature)corrected={...suspect.sample,jpeg,signature};
+   }
+  }
   if(this.n.mesh.joined&&this.n.mesh.leader!==this.n.id)return false;
   for(const [i,p] of choices.entries()){
    if(this.n.store.value(p.source)?.at!==p.sample.at)continue;
    const removed=this.n.store.value('person-appearance/removed/'+p.id+'/'+p.pose)?.at||0;
-   if(keep.includes(catalog[i].id)&&p.sample.at>removed&&!this.n.store.value('person-appearance/sample-removed/'+p.id+'/'+p.pose+'/'+p.sample.at)&&!nodeProfileInactive(this.n.store.value('people/'+p.id+'/profile'))){
+   const accepted=p===suspect?corrected:keep.includes(catalog[i].id)?p.sample:null;
+   if(accepted&&p.sample.at>removed&&!this.n.store.value('person-appearance/sample-removed/'+p.id+'/'+p.pose+'/'+p.sample.at)&&!nodeProfileInactive(this.n.store.value('people/'+p.id+'/profile'))){
     const stem=this.key(p.id,p.pose),key=stem+'/'+p.sample.at;
-    const duplicates=[...p.duplicates,...this.samples(p.id,p.pose,false).filter(s=>appearanceDistance(s.signature,p.sample.signature)<=12)];
+    const duplicates=this.samples(p.id,p.pose,false).filter(s=>appearanceDistance(s.signature,accepted.signature)<=12);
     if(!duplicates.some(s=>s.at>p.sample.at)){
-     this.n.store.put(key,p.sample);
+     const {original_jpeg,...photo}=accepted;
+     this.n.store.put(key,photo);
      for(const old of new Map(duplicates.map(s=>[s.key,s])).values())if(old.key!==key)this.n.store.put(old.key,null,{deleted:true});
      for(const old of this.samples(p.id,p.pose,false).slice(4))this.n.store.put(old.key,null,{deleted:true});
     }

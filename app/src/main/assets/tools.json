@@ -1018,7 +1018,7 @@
     "function": {
       "name": "read_archive_object",
       "description": "批量核对目录中选定物品的最近动作、位置和证据，默认把可用代表小图拼成一张。photo_grid.tiles 是从左到右、从上到下的物品 ID。",
-      "parameters": {"type":"object","properties":{"ids":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"string"}},"id":{"type":"string"},"include_image":{"type":"boolean"}}}
+      "parameters": {"type":"object","properties":{"ids":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"string"}},"id":{"type":"string"},"include_image":{"type":"boolean"},"original":{"type":"boolean","description":"疑似偏框时，单独读取一件物品的有编号原图及当前框。"}}}
     }
   },
   {
@@ -1040,8 +1040,8 @@
           },
           "object_corrections": {
             "type":"array","maxItems":16,
-            "description":"仅目录核对批次。删除已证实的误识别，或修正名称、颜色、外观特征、位置。每项引用具体证据。",
-            "items":{"type":"object","properties":{"id":{"type":"string"},"action":{"type":"string","enum":["remove","edit"]},"evidence":{"type":"string","maxLength":400},"name":{"type":"string"},"color":{"type":"string"},"feature":{"type":"string"},"position":{"type":"string"}},"required":["id","action","evidence"]}
+            "description":"仅目录核对批次。删除已证实的误识别，或修正名称、颜色、外观特征、位置。确认偏框时选 reframe，填写刚用 original 查看过的 photo_id 和相对于这张原图的新 bbox_2d；该操作无需额外证据文案。",
+            "items":{"type":"object","properties":{"id":{"type":"string"},"action":{"type":"string","enum":["remove","edit","reframe"]},"photo_id":{"type":"string"},"bbox_2d":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"integer","minimum":0,"maximum":999}},"evidence":{"type":"string","maxLength":400},"name":{"type":"string"},"color":{"type":"string"},"feature":{"type":"string"},"position":{"type":"string"}},"required":["id","action"]}
           },
           "object_organization": {
             "type": "object",
