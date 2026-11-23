@@ -145,20 +145,20 @@ internal class ObservedMembers(private val node: MeshNode) {
   }
  }
 
- private data class Candidate(val row:JSONObject,val person:Boolean,val frame:ContinuousCamera.Frame,val jpeg:ByteArray,val id:String)
+ private data class Candidate(val row:JSONObject,val person:Boolean,val frame:ContinuousCamera.Frame,val jpeg:String,val id:String)
 
- private fun verifyPortraits(photos:List<ByteArray>): Set<Int> {
+ private fun verifyPortraits(photos:List<String>): Set<Int> {
   if(photos.isEmpty())return emptySet()
   return runCatching{
    val prompt=node.app.assets.open("portrait-verification-prompt.txt").bufferedReader().use{it.readText()}
-   val frames=photos.mapIndexed{index,jpeg->ContinuousCamera.Frame(index.toLong(),jpeg)}
+   val frames=photos.mapIndexed{index,jpeg->ContinuousCamera.Frame(index.toLong(),Base64.decode(jpeg,Base64.DEFAULT))}
    val answer=node.describeFrames(frames,prompt,attachMembers=false,maxTokens=80,keyframeMontage=false)
    val decisions=JSONArray(node.meshKernel.call("approvedObservedHeads",JSONArray().put(answer).put(photos.size).toString()))
    (0 until decisions.length()).map{decisions.getInt(it)}.toSet()
   }.onFailure{android.util.Log.w("ObservedMembers","Could not verify enrollment portraits",it)}.getOrDefault(emptySet())
  }
 
- @Synchronized fun observe(analysis: JSONObject, frames: List<ContinuousCamera.Frame>, camera: String, start: Long, tracking:VideoPersonTrack?=null,pose:Long=0,verify:(List<ByteArray>)->Set<Int> = ::verifyPortraits) {
+ @Synchronized fun observe(analysis: JSONObject, frames: List<ContinuousCamera.Frame>, camera: String, start: Long, tracking:VideoPersonTrack?=null,pose:Long=0,verify:(List<String>)->Set<Int> = ::verifyPortraits) {
   val sightings = analysis.optJSONArray("sightings") ?: return
   val rows = (0 until sightings.length()).mapNotNull { sightings.optJSONObject(it) }
   for (row in rows) {
