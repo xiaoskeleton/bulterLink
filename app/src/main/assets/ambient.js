@@ -35,7 +35,6 @@ function startStandbyPlaylist(panel,mode,items=standbyPlaylistItems(mode),second
  stopStandbyPlaylist();
  let timer,index=0,failures=0,active=null;
  const photo=mode==='local-photos'||mode==='scenery';
- const framed=mode==='scenic-videos'&&standbyPlaylistSettings().windowStyle!==false;
  const clear=()=>{clearTimeout(timer);if(active?.tagName==='VIDEO'){active.pause();active.removeAttribute('src');active.load()}active=null};
  const stop=()=>{clear();observer.disconnect();if(stopStandbyPlaylist===stop)stopStandbyPlaylist=()=>{}};
  const next=()=>{
@@ -52,10 +51,7 @@ function startStandbyPlaylist(panel,mode,items=standbyPlaylistItems(mode),second
    media.addEventListener('playing',()=>{failures=0},{once:true});
    media.addEventListener('ended',()=>{if(active===media)next()},{once:true});
   }
-  if(framed){
-   const windowFrame=el('div',undefined,'ambient-window');
-   windowFrame.append(media,el('div',undefined,'ambient-window-trim'));panel.replaceChildren(windowFrame);
-  }else panel.replaceChildren(media);
+  panel.replaceChildren(media);
   media.src=item.url;
  };
  const observer=new MutationObserver(()=>{if(panel.hidden||!panel.isConnected||(active&&!panel.contains(active)))stop()});
@@ -73,7 +69,6 @@ function standbyPlaylistEditor(panel,select,selection,rerender){
  };
  if(mode==='scenery'){interval('scenerySeconds',selection.scenerySeconds);return}
  if(mode==='scenic-videos'){
-  appendSwitch(panel,'虚拟窗框',selection.windowStyle,value=>{selection.windowStyle=value});
   standbyScenes.forEach(row=>appendSwitch(panel,row.name,selection.scenes.includes(row.id),value=>{
    selection.scenes=standbyScenes.filter(scene=>scene.id===row.id?value:selection.scenes.includes(scene.id)).map(scene=>scene.id);
   }));

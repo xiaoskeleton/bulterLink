@@ -479,7 +479,7 @@ function standbySettings(){
  d.append(el('label','待机显示'),select);
  const list=el('div',undefined,'standby-playlist-config');
  d.append(list);
- const selection={seconds:stored.seconds||8,scenerySeconds:stored.scenerySeconds||12,windowStyle:stored.windowStyle!==false,scenes:Array.isArray(stored.scenes)?stored.scenes:[...standbyScenes.map(row=>row.id)]};
+ const selection={seconds:stored.seconds||8,scenerySeconds:stored.scenerySeconds||12,scenes:Array.isArray(stored.scenes)?stored.scenes:[...standbyScenes.map(row=>row.id)]};
  const paint=()=>{if(d.isConnected)standbyPlaylistEditor(list,select,selection,paint)};
  window.standbyMediaChanged=paint;
  select.onchange=paint;paint();
