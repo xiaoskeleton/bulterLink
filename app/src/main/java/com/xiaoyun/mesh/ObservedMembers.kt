@@ -57,9 +57,11 @@ internal class ObservedMembers(private val node: MeshNode) {
  }
 
  private var nextNumberCheck=0L
+ private var nextPendingCleanup=0L
 
  fun tick(){
   val now=System.currentTimeMillis()
+  if(node.running&&now>=nextPendingCleanup){nextPendingCleanup=now+30000;PendingPeople.maintain(node)}
   if(now<nextNumberCheck||!node.running||!node.cluster.isLeader())return
   nextNumberCheck=now+30000
   for(kind in listOf("person","pet"))nextNumber(kind)

@@ -86,7 +86,7 @@
         b[2] - b[0] >= 25 && b[3] - b[1] >= 25;
     },
 
-    pendingPersonPlan(tracks, rows, at, pose, interrupted) {
+    pendingPersonPlan(tracks, rows, at, pose, interrupted, camera, offeredImages = []) {
       const boxes=rows.map(row=>{
         if(!row||row.kind!=='person'||(row.visible===false&&row.person_track!=='left')||!Number.isFinite(row.confidence)||row.confidence<.65||row.confidence>1)return null;
         const b=row.person_bbox_2d||(!row.head_view&&row.bbox_2d);
@@ -99,11 +99,20 @@
         if(Math.min(areaA,areaB)/Math.max(areaA,areaB)<.36)return false;
         return intersection/Math.min(areaA,areaB)>=.32||Math.hypot(l+r-x-z,t+d-y-w)<=120;
       };
-      const eligible=interrupted?[]:tracks.filter(track=>!track.closed&&track.pose===pose&&at>=track.at&&at-track.at<=90000);
-      const candidates=boxes.map(b=>b?eligible.filter(track=>close(track.box,b)).map(track=>track.id):[]);
+      const eligible=interrupted?[]:tracks.filter(track=>!track.closed&&track.camera===camera&&track.pose===pose&&at>=track.at&&at-track.at<=90000);
+      const imageIds=new Set(offeredImages);
+      const accepted=rows.map((row,i)=>{
+        if(!boxes[i]||row.person_track==='left'||!imageIds.has(row.pending_person_id)||
+          !Number.isFinite(row.pending_person_confidence)||row.pending_person_confidence<.95||
+          row.pending_person_confidence>1||typeof row.pending_person_evidence!=='string'||
+          row.pending_person_evidence.trim().length<8)return '';
+        return tracks.some(t=>t.id===row.pending_person_id && at>=t.at && at-t.at<=86400000)?row.pending_person_id:'';
+      });
+      const candidates=boxes.map((b,i)=>b?(accepted[i]?[accepted[i]]:eligible.filter(track=>close(track.box,b)).map(track=>track.id)):[]);
       const counts={};
       for(const ids of candidates)for(const id of ids)counts[id]=(counts[id]||0)+1;
-      const closed=interrupted?tracks.map(track=>track.id):eligible.filter(track=>(counts[track.id]||0)>1).map(track=>track.id);
+      const closed=interrupted?tracks.filter(track=>track.camera===camera).map(track=>track.id):
+        eligible.filter(track=>(counts[track.id]||0)>1).map(track=>track.id);
       const matches=[];
       for(let i=0;i<rows.length;i++){
         const row=rows[i],ids=candidates[i];
@@ -112,7 +121,7 @@
         if(ids.length===1&&counts[ids[0]]===1){
           if(row.person_track==='left')closed.push(ids[0]);
           else matches.push({index:i,id:ids[0],box:boxes[i]});
-        }else if(!ids.length&&!row.member_id&&row.person_track!=='left'&&!interrupted){
+        }else if(!row.member_id&&row.person_track!=='left'&&!interrupted){
           matches.push({index:i,id:'',box:boxes[i]});
         }
       }

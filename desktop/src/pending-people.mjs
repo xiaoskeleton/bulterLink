@@ -1,61 +1,93 @@
 import {randomUUID} from 'node:crypto';
 import rules from '../../app/src/main/assets/core/mesh-rules.js';
+import {box,crop} from './scene-knowledge.mjs';
+import {digest} from './crypto.mjs';
 
-const idleMs=300000, maxTracks=16, maxLinks=240;
+const idleMs=86400000, cleanupGrace=30000, maxLinks=240;
+const statePrefix='internal/pending-person/state/',samplePrefix='internal/pending-person/sample/',resolvedPrefix='internal/pending-person/resolved/',
+ linkPrefix='internal/pending-person/links/';
 const fields=['event_operations','activities'];
 const label=row=>String(row?.subject||row?.name||'').trim();
+const valid=id=>/^U[a-f0-9]{12}$/.test(id||'');
 
 export class PendingPeople{
- constructor(store){this.store=store;this.tracks=new Map();this.timer=null;this.current=[];this.operations=new Map()}
- prune(){
-  const now=Date.now();
-  for(const [id,track] of this.tracks)if(track.expires<=now)this.tracks.delete(id);
-  this.current=this.current.filter(entry=>entry.profile||this.tracks.has(entry.track.id));
-  for(const [op,track] of this.operations)if(!this.tracks.has(track.id))this.operations.delete(op);
-  clearTimeout(this.timer);
-  if(this.tracks.size)this.timer=setTimeout(()=>this.prune(),Math.max(1,Math.min(...[...this.tracks.values()].map(t=>t.expires))-now)).unref();
+ constructor(node,camera){
+  this.node=node;this.store=node.store;this.camera=camera;this.suffix=digest(camera).slice(0,16);
+  this.current=[];this.operations=new Map();
+ }
+ lookup(at){
+  const now=Date.now(),seen=new Map();
+  for(const t of Object.values(this.store.prefix(statePrefix,512))){
+   if(!valid(t.id)||t.expires<=now||at<t.at||at-t.at>idleMs)continue;
+   const old=seen.get(t.id),local=t.camera===this.camera&&!t.closed,oldLocal=old?.camera===this.camera&&!old.closed;
+   if(!old||(local!==oldLocal?local:t.at>old.at))seen.set(t.id,t);
+  }
+  return [...seen.values()].sort((a,b)=>b.at-a.at).slice(0,16);
  }
  context(at,pose){
-  this.prune();
-  return [...this.tracks.values()].filter(t=>!t.closed&&t.pose===pose&&at>=t.at&&at-t.at<=90000)
-   .sort((a,b)=>b.at-a.at).slice(0,8).map(t=>({id:t.id,at_ms:t.at,bbox_2d:t.box,label:t.label}));
+  const tracks=[],media=[],imageIds=[];
+  for(const row of this.lookup(at)){
+   if(this.store.value(resolvedPrefix+row.id))continue;
+   const local=row.camera===this.camera&&row.pose===pose&&!row.closed&&at-row.at<=90000;
+   const sample=this.store.value(samplePrefix+row.id+'/'+digest(row.camera).slice(0,16));
+   if(sample?.jpeg&&imageIds.length<2){
+    imageIds.push(row.id);
+    media.push({type:'text',text:'下一张是临时人物 '+row.id+' 在 '+row.camera+' 的历史参考截图，不是本次现场。'},
+     {type:'image_url',image_url:{url:'data:image/jpeg;base64,'+sample.jpeg}});
+   }
+   if(local||imageIds.includes(row.id))tracks.push({id:row.id,camera:row.camera,at_ms:row.at,bbox_2d:row.box,label:row.label,clothing:row.clothing,
+    reference_image:imageIds.includes(row.id),same_view:local});
+   if(tracks.length>=8)break;
+  }
+  return {tracks,media,imageIds};
  }
- advance(analysis,at,pose,originalLabels=[]){
-  this.prune();this.current=[];this.operations.clear();
+ advance(analysis,at,pose,originalLabels=[],offeredImages=[]){
+  this.current=[];this.operations.clear();
   const rows=analysis.sightings||[];
   const interrupted=analysis.occupancy==='empty'||analysis.invalid_frame===true||
    ['camera_repositioned','camera_rotated'].includes(analysis.scene_comparison?.type)||analysis.lens_obstruction?.coverage>=.5;
-  const plan=rules.pendingPersonPlan([...this.tracks.values()],rows,at,pose,interrupted);
-  for(const id of plan.closed){const track=this.tracks.get(id);if(track)track.closed=true}
+  const prior=this.lookup(at);
+  const plan=rules.pendingPersonPlan(prior,rows,at,pose,interrupted,this.camera,offeredImages);
+  for(const id of plan.closed){
+   const key=statePrefix+id+'/'+this.suffix,old=this.store.value(key);
+   if(old&&!old.closed)this.store.put(key,{...old,closed:true});
+  }
   for(const {index,id,box} of plan.matches){
    const row=rows[index];
-   const profile=row.member_id&&this.store.value('people/'+row.member_id+'/profile');
-   let track=this.tracks.get(id);
-   if(profile?.kind==='person'&&!['removed','merged'].includes(profile.status)&&track){
-    this.resolve(track,profile);this.tracks.delete(id);
+   const previous=prior.find(item=>item.id===id);
+   const resolved=id&&this.store.value(resolvedPrefix+id);
+   const member=row.member_id||resolved?.member_id;
+   const profile=member&&this.store.value('people/'+member+'/profile');
+   let track=previous;
+   if(profile?.kind==='person'&&!['removed','merged'].includes(profile.status)&&track&&(!resolved||resolved.member_id===profile.id)){
+    if(!resolved)this.store.put(resolvedPrefix+id,{member_id:profile.id,expires:Date.now()+2*idleMs});
+    PendingPeople.maintain(this.store);
+    if(!row.member_id){row.member_id=profile.id;row.name=profile.name;row.identity_basis='resolved_pending_track'}
     this.current.push({index,track,profile,labels:[originalLabels[index],label(row),track.label]});
    }else if(!row.member_id){
-    if(!track){
-     if(this.tracks.size>=maxTracks)this.tracks.delete([...this.tracks.values()].sort((a,b)=>a.at-b.at)[0].id);
-     track={id:'U'+randomUUID().replaceAll('-','').slice(0,12),links:new Map(),events:new Set()};
-     this.tracks.set(track.id,track);
-    }
-    Object.assign(track,{at,pose,box,label:label(row),expires:Date.now()+idleMs});
+    const useId=track?.id||'U'+randomUUID().replaceAll('-','').slice(0,12);
+    const old=this.store.value(statePrefix+useId+'/'+this.suffix);
+    track={...old,id:useId,camera:this.camera,at,pose,box,label:label(row),closed:false,
+     clothing:String(row.clothing||'').slice(0,80),offset:row.frame_offset_ms,expires:Date.now()+idleMs,
+     links:new Map(),events:new Set([...(old?.events||[]),...(previous?.events||[])])};
     this.current.push({index,track,labels:[originalLabels[index],track.label]});
    }
+  }
+  for(const row of rows)if(row&&typeof row==='object'){
+   delete row.pending_person_id;delete row.pending_person_confidence;delete row.pending_person_evidence;
   }
   for(const field of fields)for(const op of analysis[field]||[]){
    if(!op||typeof op!=='object')continue;
    const hint=op.pending_person_id;delete op.pending_person_id;
    if(op.member_id)continue;
    const same=this.current.filter(entry=>hint?entry.track.id===hint:
-    (label(op)&&entry.labels.includes(label(op)))||(op.event_id&&entry.track.events.has(op.event_id)));
+    (label(op)&&entry.labels.includes(label(op)))||
+    (op.event_id&&(Array.isArray(entry.track.events)?entry.track.events.includes(op.event_id):entry.track.events.has(op.event_id))));
    if(same.length!==1)continue;
    const {track,profile}=same[0];
    if(profile){op.member_id=profile.id;op.subject=profile.name}
    else this.operations.set(op,track);
   }
-  this.prune();
  }
  rememberObservation(key){
   for(const {index,track,profile} of this.current)if(!profile)this.add(track,key+'#'+index,{key,index});
@@ -70,17 +102,62 @@ export class PendingPeople{
   track.links.set(token,link);
   if(track.links.size>maxLinks)track.links.delete(track.links.keys().next().value);
  }
- resolve(track,profile){
-  for(const {key,index} of track.links.values()){
-   const original=this.store.value(key);
-   if(!original)continue;
+ async flush(frames=[],start=0){
+  for(const {track,profile} of this.current){
+   if(profile)continue;
+   const suffix=track.id+'/'+this.suffix,state=statePrefix+suffix,sample=samplePrefix+suffix;
+   const {links,events,offset,...summary}=track;
+   this.store.put(state,{...summary,events:[...events].slice(-maxLinks)});
+   if(links.size)this.store.put(linkPrefix+suffix+'/'+track.at,{links:[...links.values()]});
+   const old=this.store.value(sample);
+   if(old&&track.at-old.at<60000||!frames.length)continue;
+   const target=Number.isFinite(offset)?start+offset:track.at;
+   const frame=frames.reduce((best,f)=>!best||Math.abs(f.time_ms-target)<Math.abs(best.time_ms-target)?f:best,null);
+   const region=box(track.box);
+   if(!region||!frame||Math.abs(frame.time_ms-target)>1200)continue;
+   const jpeg=await crop(this.node.project,Buffer.from(frame.jpeg,'base64'),region);
+   if(jpeg&&jpeg.length<=40000)this.store.put(sample,{id:track.id,at:track.at,jpeg,expires:track.expires+60000});
+  }
+ }
+ static maintain(store){
+  const now=Date.now();
+  const groups=new Map();
+  for(const [key,row] of Object.entries(store.prefix(statePrefix,4096))){
+   if(!valid(row.id))continue;
+   if(!groups.has(row.id))groups.set(row.id,[]);
+   groups.get(row.id).push([key,row]);
+  }
+  for(const [id,rows] of groups){
+   const resolved=store.value(resolvedPrefix+id),profile=resolved&&store.value('people/'+resolved.member_id+'/profile');
+   const expired=rows.every(([,row])=>row.expires+cleanupGrace<=now);
+   if(!expired&&!profile)continue;
+   const linked=Object.entries(store.prefix(linkPrefix+id+'/',50000));
+   if(profile?.kind==='person'&&!['removed','merged'].includes(profile.status)){
+    for(const [key,row] of linked)if((row.links||[]).map(link=>PendingPeople.attribute(store,link,profile)).every(Boolean)){
+     store.put(key,null,{deleted:true});
+    }
+   }
+   if(expired){
+    for(const [key] of rows)store.put(key,null,{deleted:true});
+    for(const [key] of linked)if(store.value(key))store.put(key,null,{deleted:true});
+    for(const key of Object.keys(store.prefix(samplePrefix+id+'/',64)))store.put(key,null,{deleted:true});
+   }
+  }
+  for(const prefix of [samplePrefix,resolvedPrefix])for(const [key,row] of Object.entries(store.prefix(prefix,512))){
+   if(row.expires+cleanupGrace<=now)store.put(key,null,{deleted:true});
+  }
+ }
+ static attribute(store,{key,index},profile){
+   if(typeof key!=='string'||!(/^(events\/|life\/event-current\/)/.test(key)))return true;
+   const original=store.value(key);
+   if(!original)return false;
    const record=structuredClone(original);
    const row=index===undefined?record:record.analysis?.sightings?.[index];
-   if(!row||row.member_id)continue;
+   if(!row||row.member_id)return true;
    row.member_id=profile.id;
    if(index===undefined){row.subject=profile.name;row.verified_member=true}
    else{row.name=profile.name;row.identity_basis='resolved_pending_track'}
-   this.store.put(key,record);
-  }
+   store.put(key,record);
+   return true;
  }
 }
