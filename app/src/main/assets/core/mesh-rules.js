@@ -30,6 +30,36 @@
       return true;
     },
 
+    portraitFrameIndices(count) {
+      if (count < 1) return [];
+      const size = Math.min(6, count);
+      return Array.from({length:size}, (_, index) => size === 1 ? 0 : Math.round(index * (count - 1) / (size - 1)));
+    },
+
+    observedPortraitSelections(answer, count, frameCount) {
+      let parsed;
+      try { parsed = JSON.parse(answer); } catch (_) { return []; }
+      if (!parsed || !Array.isArray(parsed.selections)) return [];
+      const seen = new Set();
+      const views = ['front','three_quarter','side','rear_oblique'];
+      const results = [];
+      for (let index = 0; index < parsed.selections.length; index++) {
+        const row = parsed.selections[index];
+        if (!row || !Number.isInteger(row.candidate) || row.candidate < 1 || row.candidate > count ||
+            seen.has(row.candidate) || !Number.isInteger(row.frame) || row.frame < 1 || row.frame > frameCount ||
+            !views.includes(row.view) || !rules.observedHeadBounds(row.box)) continue;
+        if (results.some(prior => prior.frame === row.frame && prior.box.every((edge, i) => Math.abs(edge - row.box[i]) < 15))) continue;
+        seen.add(row.candidate);
+        results.push({candidate:row.candidate, frame:row.frame, view:row.view, box:row.box,
+          body:Array.isArray(row.body) && row.body.length === 4 &&
+            row.body.every(n => Number.isInteger(n) && n >= 0 && n <= 999) &&
+            row.body[0] < row.body[2] && row.body[1] < row.body[3] &&
+            row.body[0] <= row.box[0] && row.body[1] <= row.box[1] &&
+            row.body[2] >= row.box[2] && row.body[3] >= row.box[3] ? row.body : undefined});
+      }
+      return results;
+    },
+
     approvedObservedHeads(answer, count) {
       let parsed;
       try { parsed = JSON.parse(answer); } catch (_) { return []; }

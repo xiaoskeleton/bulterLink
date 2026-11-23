@@ -145,7 +145,28 @@ internal class ObservedMembers(private val node: MeshNode) {
   }
  }
 
- private data class Candidate(val row:JSONObject,val person:Boolean,val frame:ContinuousCamera.Frame,val jpeg:String,val id:String)
+ private data class PortraitCrop(val row:JSONObject,val frame:ContinuousCamera.Frame,val region:DoubleArray,val selection:JSONObject?=null)
+ private data class Candidate(val crop:PortraitCrop,val person:Boolean,val jpeg:String,val id:String)
+
+ private fun selectPortraits(rows:List<JSONObject>,frames:List<ContinuousCamera.Frame>,start:Long): List<PortraitCrop> {
+  if(rows.isEmpty())return emptyList()
+  return runCatching{
+   val indices=JSONArray(node.meshKernel.call("portraitFrameIndices",JSONArray().put(frames.size).toString()))
+   val sample=(0 until indices.length()).map{frames[indices.getInt(it)]}
+   val hints=rows.mapIndexed{index,row->JSONObject().put("candidate",index+1)
+    .put("clothing",row.optString("clothing").take(100)).put("position",row.optString("position").take(100))
+    .put("nearby_ms",row.optLong("frame_offset_ms")).put("rough_body",row.optJSONArray("person_bbox_2d"))}
+   val prompt=node.app.assets.open("portrait-selection-prompt.txt").bufferedReader().use{it.readText()}+"\n"+
+    JSONObject().put("frame_offsets_ms",JSONArray(sample.map{it.time-start})).put("hints",JSONArray(hints)).toString()
+   val answer=node.describeFrames(sample,prompt,attachMembers=false,maxTokens=420,keyframeMontage=false)
+   val picks=JSONArray(node.meshKernel.call("observedPortraitSelections",JSONArray().put(answer).put(rows.size).put(sample.size).toString()))
+   (0 until picks.length()).mapNotNull{index->
+    val pick=picks.getJSONObject(index)
+    val region=node.timeline.sceneKnowledge.box(pick.optJSONArray("box"))?:return@mapNotNull null
+    PortraitCrop(rows[pick.getInt("candidate")-1],sample[pick.getInt("frame")-1],region,pick)
+   }
+  }.onFailure{android.util.Log.w("ObservedMembers","Could not select best portrait frame",it)}.getOrDefault(emptyList())
+ }
 
  private fun verifyPortraits(photos:List<String>): Set<Int> {
   if(photos.isEmpty())return emptySet()
@@ -158,7 +179,7 @@ internal class ObservedMembers(private val node: MeshNode) {
   }.onFailure{android.util.Log.w("ObservedMembers","Could not verify enrollment portraits",it)}.getOrDefault(emptySet())
  }
 
- @Synchronized fun observe(analysis: JSONObject, frames: List<ContinuousCamera.Frame>, camera: String, start: Long, tracking:VideoPersonTrack?=null,pose:Long=0,verify:(List<String>)->Set<Int> = ::verifyPortraits) {
+ @Synchronized fun observe(analysis: JSONObject, frames: List<ContinuousCamera.Frame>, camera: String, start: Long, tracking:VideoPersonTrack?=null,pose:Long=0,portraitFrames:List<ContinuousCamera.Frame> = frames,verify:(List<String>)->Set<Int> = ::verifyPortraits) {
   val sightings = analysis.optJSONArray("sightings") ?: return
   val rows = (0 until sightings.length()).mapNotNull { sightings.optJSONObject(it) }
   for (row in rows) {
@@ -171,26 +192,37 @@ internal class ObservedMembers(private val node: MeshNode) {
   val additions = rows.filter {
    it.optString("kind") in setOf("person", "pet") && it.optString("member_identity") == "new" && it.optString("member_id").isBlank()
   }
-  val candidates=ArrayList<Candidate>()
+  val crops=ArrayList<PortraitCrop>()
+  val nominations=ArrayList<JSONObject>()
+  val reviewFrames=portraitFrames.distinctBy{it.time}.sortedBy{it.time}
   for (row in additions.take(4)) {
    val person=row.optString("kind")=="person"
    val minimumConfidence=if(person)0.0 else .9
    if (!row.optBoolean("visible", true) || row.optDouble("confidence") !in minimumConfidence..1.0) continue
-   val crop = (if(person)observedHeadBox(row) else node.timeline.sceneKnowledge.box(row.optJSONArray("bbox_2d"))) ?: continue
    val offset = row.optLong("frame_offset_ms", -1)
    if (offset < 0) continue
+   if(person&&reviewFrames.size>1){
+    if(row.optString("head_view") in setOf("front","three_quarter","side","rear_oblique"))nominations.add(row)
+    continue
+   }
+   val region = (if(person)observedHeadBox(row) else node.timeline.sceneKnowledge.box(row.optJSONArray("bbox_2d"))) ?: continue
    val target = start + offset
    val frame = frames.minByOrNull { abs(it.time - target) } ?: continue
    if (abs(frame.time - target) > 400) continue
-   val jpeg = node.timeline.sceneKnowledge.crop(frame.jpeg, crop) ?: continue
-   candidates.add(Candidate(row,person,frame,jpeg,"observed-"+hash(jpeg).take(24)))
+   crops.add(PortraitCrop(row,frame,region))
+  }
+  crops.addAll(selectPortraits(nominations,reviewFrames,start))
+  val candidates=crops.mapNotNull { crop ->
+   val jpeg=node.timeline.sceneKnowledge.crop(crop.frame.jpeg,crop.region)?:return@mapNotNull null
+   Candidate(crop,crop.row.optString("kind")=="person",jpeg,"observed-"+hash(jpeg).take(24))
   }
   val pending=candidates.filter{it.person&&value(profileKey(it.id))==null}
   val approved=if(pending.isEmpty()) emptySet() else verify(pending.map{it.jpeg})
   for(candidate in candidates){
    val index=pending.indexOf(candidate)
    if(index>=0&&index+1 !in approved)continue
-   val (row,person,frame,jpeg,id)=candidate
+   val (crop,person,jpeg,id)=candidate
+   val (row,frame)=crop
    val kind = row.getString("kind")
    var profile = value(profileKey(id))
    if (profile?.optString("status") == "removed") continue
@@ -216,6 +248,12 @@ internal class ObservedMembers(private val node: MeshNode) {
     put("people/$id/appearance", meta)
    }
    row.put("name", profile.getString("name")).put("member_id", profile.getString("id"))
+   crop.selection?.let{pick->
+    row.put("bbox_2d",pick.getJSONArray("box")).put("head_view",pick.getString("view"))
+     .put("frame_offset_ms",frame.time-start).put("portrait_frame_ms",frame.time)
+    row.remove("person_bbox_2d")
+    pick.optJSONArray("body")?.let{row.put("person_bbox_2d",it)}
+   }
    if(person&&analysis.optString("occupancy")!="empty")tracking?.seedObserved(row,frame,pose)
   }
  }

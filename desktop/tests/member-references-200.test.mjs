@@ -67,3 +67,42 @@ test('complete side profiles register a stranger and can continue across a turn 
   assert.equal(later.identity_basis,'observed_head');
  }finally{n.store.close()}
 });
+
+test('stranger enrollment replaces a bad nominated box with a verified crop from a clearer original frame',async()=>{
+ const {observeNewMembers}=await import('../src/observed-members.mjs');
+ const {box,crop}=await import('../src/scene-knowledge.mjs');
+ const {VideoPersonTrack}=await import('../src/video-person-track.mjs');
+ const n=make(),tracked=new VideoPersonTrack(),start=Date.now();
+ const still=(value,time_ms)=>({time_ms,jpeg:Buffer.concat([Buffer.from('P6\n320 240\n255\n'),Buffer.alloc(320*240*3,value)]).toString('base64')});
+ const first=still(90,start),clear=still(190,start+350),tail=still(60,start+700);
+ const bounds=[470,180,620,435],body=[420,160,700,900];
+ const expected=await crop(n.project,Buffer.from(clear.jpeg,'base64'),box(bounds));
+ const row={kind:'person',member_identity:'new',head_view:'rear_oblique',confidence:.9,visible:true,
+  clothing:'测试外套',bbox_2d:[85,30,164,172],person_bbox_2d:[85,30,246,500],frame_offset_ms:0};
+ let calls=0;
+ n.models.describe=async(images,prompt,options)=>{
+  calls++;
+  assert.deepEqual(options.references,[]);
+  if(calls===1){
+   assert.deepEqual(images.map(item=>item.jpeg),[first.jpeg,clear.jpeg,tail.jpeg]);
+   assert.match(prompt,/最佳|最适合/);
+   return JSON.stringify({selections:[{candidate:1,frame:2,view:'side',box:bounds,body}]});
+  }
+  assert.equal(calls,2);
+  assert.deepEqual(images.map(item=>item.jpeg),[expected]);
+  return '{"accepted":[1]}';
+ };
+ try{
+  await observeNewMembers(n,{sightings:[row]},[first,tail],n.id,start,{track:tracked,pose:0},[first,clear,tail]);
+  assert.equal(calls,2);
+  assert.match(row.member_id,/^observed-/);
+  assert.equal(row.frame_offset_ms,350);
+  assert.equal(row.portrait_frame_ms,clear.time_ms);
+  assert.deepEqual(row.bbox_2d,bounds);
+  assert.deepEqual(row.person_bbox_2d,body);
+  const photo=n.store.value('people/'+row.member_id+'/appearance');
+  assert.equal(photo.captured_at,new Date(clear.time_ms).toISOString());
+  assert.deepEqual(fs.readFileSync(path.join(n.root,'members',row.member_id,'images',photo.file)),Buffer.from(expected,'base64'));
+  assert.equal(tracked.candidates(clear.time_ms+100,0,()=>true)[0].at,clear.time_ms);
+ }finally{n.store.close()}
+});

@@ -60,6 +60,25 @@ function observedHeadBox(row){
  return box(bounds);
 }
 
+async function selectPortraits(node, rows, frames, start) {
+ if (!rows.length) return [];
+ const sample=rules.portraitFrameIndices(frames.length).map(index=>frames[index]);
+ const hints=rows.map((row,index)=>({candidate:index+1, clothing:String(row.clothing||'').slice(0,100),
+  position:String(row.position||'').slice(0,100), nearby_ms:row.frame_offset_ms, rough_body:row.person_bbox_2d}));
+ const prompt=readFileSync(path.join(node.project,'app/src/main/assets/portrait-selection-prompt.txt'),'utf8')
+  +'\n'+JSON.stringify({frame_offsets_ms:sample.map(frame=>frame.time_ms-start),hints});
+ try {
+  const answer=await node.models.describe(sample,prompt,{references:[],maxTokens:420,keyframeMontage:false});
+  return rules.observedPortraitSelections(answer,rows.length,sample.length).map(pick=>({
+   row:rows[pick.candidate-1], frame:sample[pick.frame-1],
+   region:box(pick.box), selectedHead:{bbox_2d:pick.box,head_view:pick.view,person_bbox_2d:pick.body}
+  }));
+ } catch(error) {
+  node.log('observed_portrait_selection',error.message);
+  return [];
+ }
+}
+
 async function verifyPortraits(node, crops) {
  if (!crops.length) return new Set();
  const prompt = readFileSync(path.join(node.project, 'app/src/main/assets/portrait-verification-prompt.txt'), 'utf8');
@@ -74,31 +93,41 @@ async function verifyPortraits(node, crops) {
  }
 }
 
-export async function observeNewMembers(node,analysis,frames,camera,start,tracking){
+export async function observeNewMembers(node,analysis,frames,camera,start,tracking,portraitFrames=frames){
  for(const row of analysis.sightings||[]){
   const profile=row?.member_id&&node.store.value(key(row.member_id));
   if(profile&&profile.kind===row.kind&&!['merged','removed'].includes(profile.status))row.name=profile.name;
  }
- const candidates=[];
+ const candidates=[], nominations=[], crops=[];
+ const reviewFrames=[...new Map(portraitFrames.map(frame=>[frame.time_ms,frame])).values()].sort((a,b)=>a.time_ms-b.time_ms);
  for(const row of (analysis.sightings||[]).filter(x=>x&&['person','pet'].includes(x.kind)&&x.member_identity==='new'&&!x.member_id).slice(0,4)){
   const person=row.kind==='person';
-  const region=person?observedHeadBox(row):box(row.bbox_2d);
-  if(!region||row.frame_offset_ms<0||!Number.isFinite(row.frame_offset_ms)||!Number.isFinite(row.confidence)||
+  if(row.frame_offset_ms<0||!Number.isFinite(row.frame_offset_ms)||!Number.isFinite(row.confidence)||
    row.confidence<(person?0:.9)||row.confidence>1||row.visible===false)continue;
+  if(person&&reviewFrames.length>1){
+   if(completeHeadViews.has(row.head_view))nominations.push(row);
+   continue;
+  }
+  const region=person?observedHeadBox(row):box(row.bbox_2d);
+  if(!region)continue;
   const target=start+row.frame_offset_ms;
   const frame=frames.reduce((best,f)=>!best||Math.abs(f.time_ms-target)<Math.abs(best.time_ms-target)?f:best,null);
-  if(!frame||Math.abs(frame.time_ms-target)>400)continue;
+  if(frame&&Math.abs(frame.time_ms-target)<=400)crops.push({row,frame,region});
+ }
+ crops.push(...await selectPortraits(node,nominations,reviewFrames,start));
+ for(const {row,frame,region,selectedHead} of crops){
+  if(!region)continue;
   const jpeg=await crop(node.project,Buffer.from(frame.jpeg,'base64'),region);
   if(!jpeg)continue;
   const fingerprint=hash(Buffer.from(jpeg,'base64'));
   const id='observed-'+fingerprint.slice(0,24);
-  candidates.push({row,person,frame,jpeg,fingerprint,id});
+  candidates.push({row,person:row.kind==='person',frame,jpeg,fingerprint,id,selectedHead});
  }
  const pending=candidates.filter(candidate=>candidate.person&&!node.store.value(key(candidate.id)));
  const approved=await verifyPortraits(node,pending);
  const awaitingReview=new Set(pending);
  for(const candidate of candidates){
-  const {row,person,frame,jpeg,fingerprint,id}=candidate;
+  const {row,person,frame,jpeg,fingerprint,id,selectedHead}=candidate;
   let profile=node.store.value(key(id));
   if(awaitingReview.has(candidate)&&!approved.has(candidate))continue;
   if(profile?.status==='removed')continue;
@@ -123,6 +152,7 @@ export async function observeNewMembers(node,analysis,frames,camera,start,tracki
    node.emit({type:'changed',key:key(id)});
   }
   row.name=profile.name;row.member_id=profile.id;
+  if(selectedHead)Object.assign(row,selectedHead,{frame_offset_ms:frame.time_ms-start,portrait_frame_ms:frame.time_ms});
   if(person&&analysis.occupancy!=='empty')tracking?.track.seedObserved(row,frame,tracking.pose);
  }
 }
