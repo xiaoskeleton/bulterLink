@@ -292,10 +292,10 @@ class AgentRuntime(val node:MeshNode){
 
  for(i in 0 until calls.length()){val call=calls.getJSONObject(i);val f=call.getJSONObject("function");val name=f.getString("name");val args=if(archiveBatch!=null&&name=="finish_archive")runCatching{JSONObject(f.optString("arguments","{}"))}.getOrDefault(JSONObject())else JSONObject(f.optString("arguments","{}"));val receipt=executeTool(activeTools,name,args,call.getString("id"));
  if(archiveBatch!=null&&name=="finish_archive"&&receipt.has("error")){
-  node.record("archive_submission_rejected",JSONObject().put("batch",archiveBatch.optString("batch")).put("turn_id",turnId).put("error",receipt.optString("error")))
   archiveCorrections++
   require(archiveCorrections<=2){"归档提交参数连续三次无效："+receipt.optString("error")}
-  receipt.put("instruction","在同一批次修正资料和证据后重交 finish_archive。")
+  node.record("archive_validation_feedback",JSONObject().put("batch",archiveBatch.optString("batch")).put("turn_id",turnId).put("reason",receipt.optString("error")).put("attempt",archiveCorrections))
+  receipt.put("instruction","在同一批次修正后重交。关系两端各填 {kind,id}，照抄事件提供的类型和稳定 ID。档案每条证据必须支持同一实体，关系证据须支持两端。无法核实就省略该条，可提交其余有效条目；全部省略时 no_changes=true。")
  };terminalResult?.let{return@synchronized it};messages.put(JSONObject().put("role","tool").put("tool_call_id",call.getString("id")).put("content",receipt.toString()));if(!deep&&name in listOf("set_device_power","set_device_property","device_service"))return@synchronized finish(if(receipt.has("error"))"没能操作成功："+receipt.optString("error") else"好的");if(!deep&&name!="delegate")fastQueryFinished=name!="search"||searchQueries.size>=2||finishFromEvidence}
  }
  throw Exception("达到${stepLimit}步资源上限，原始回执已保留；任务未确认完成")
@@ -364,7 +364,7 @@ class AgentRuntime(val node:MeshNode){
    val result=run("整理这组住户已合并的物品。\n"+job.toString(),"archive",archiveBatch=batch)
    require(result.optBoolean("archive_completed")){"待整理物品缺少归档回执"}
   }catch(error:Exception){
-   if(error is WikiDeferred||node.store.get("runtime/archive-commit")?.optBoolean("deleted")==false)throw error
+   if(!node.running||error is WikiDeferred||node.store.get("runtime/archive-commit")?.optBoolean("deleted")==false)throw error
    node.record("archive_object_error",JSONObject().put("batch",job.getString("key")).put("error",error.message))
   }
  }
@@ -377,7 +377,7 @@ class AgentRuntime(val node:MeshNode){
    val result=run("核对同房间的物品目录，先按物品或时间筛选相关证据。read_events 每页提供简要事件和来源键。证据不足的物品暂不合并。\n"+job.toString(),"archive",archiveBatch=batch)
    require(result.optBoolean("archive_completed")){"物品目录核对缺少归档回执"}
   }catch(error:Exception){
-   if(error is WikiDeferred||node.store.get("runtime/archive-commit")?.optBoolean("deleted")==false)throw error
+   if(!node.running||error is WikiDeferred||node.store.get("runtime/archive-commit")?.optBoolean("deleted")==false)throw error
    node.record("archive_object_error",JSONObject().put("batch",job.getString("key")).put("error",error.message));break
   }
  }

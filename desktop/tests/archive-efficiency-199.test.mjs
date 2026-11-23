@@ -104,6 +104,9 @@ test('invalid evidence leaves events pending and the model can correct its submi
    return calls(['finish_archive',{no_changes:false,records:[summary(events.map(event=>event.key))]}]);
   };
   await n.agent.archive();assert.equal(step,2);assert.equal(n.knowledge.read().records.length,1);
+  const feedback=Object.values(n.store.prefix('events/')).find(event=>event.kind==='archive_validation_feedback');
+  assert.match(feedback?.reason??'',/本批事件键/);
+  assert.deepEqual(n.store.errorQuery().records,[]);
  }finally{n.running=false;n.store.close()}
 });
 test('database commit resumes a saved plan without rerunning the model',async()=>{
