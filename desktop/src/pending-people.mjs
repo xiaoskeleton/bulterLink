@@ -44,6 +44,7 @@ export class PendingPeople{
  advance(analysis,at,pose,originalLabels=[],offeredImages=[]){
   this.current=[];this.operations.clear();
   const rows=analysis.sightings||[];
+  this.singlePerson=rows.filter(row=>row?.kind==='person'&&row.visible!==false&&row.person_track!=='left').length===1;
   const interrupted=analysis.occupancy==='empty'||analysis.invalid_frame===true||
    ['camera_repositioned','camera_rotated'].includes(analysis.scene_comparison?.type)||analysis.lens_obstruction?.coverage>=.5;
   const prior=this.lookup(at);
@@ -61,7 +62,6 @@ export class PendingPeople{
    let track=previous;
    if(profile?.kind==='person'&&!['removed','merged'].includes(profile.status)&&track&&(!resolved||resolved.member_id===profile.id)){
     if(!resolved)this.store.put(resolvedPrefix+id,{member_id:profile.id,expires:Date.now()+2*idleMs});
-    PendingPeople.maintain(this.store);
     if(!row.member_id){row.member_id=profile.id;row.name=profile.name;row.identity_basis='resolved_pending_track'}
     this.current.push({index,track,profile,labels:[originalLabels[index],label(row),track.label]});
    }else if(!row.member_id){
@@ -92,6 +92,17 @@ export class PendingPeople{
  rememberObservation(key){
   for(const {index,track,profile} of this.current)if(!profile)this.add(track,key+'#'+index,{key,index});
  }
+ bindExistingEvent(op,previous){
+  if(op.member_id||this.operations.has(op)||!this.singlePerson||this.current.length!==1||previous?.member_id||previous?.camera!==this.camera)return;
+  const oldEvidence=previous.evidence,entry=this.current[0];
+  if(!oldEvidence?.event_key||!Number.isFinite(oldEvidence.to_ms))return;
+  const shard=this.store.value(linkPrefix+entry.track.id+'/'+this.suffix+'/'+oldEvidence.to_ms);
+  if(!shard?.links?.some(link=>link.key===oldEvidence.event_key&&Number.isInteger(link.index)))return;
+  const oldPeople=this.store.value(oldEvidence.event_key)?.analysis?.sightings?.filter(row=>row?.kind==='person'&&row.visible!==false&&row.person_track!=='left');
+  if(oldPeople?.length!==1||oldPeople[0].member_id)return;
+  if(entry.profile){op.member_id=entry.profile.id;op.subject=entry.profile.name}
+  else this.operations.set(op,entry.track);
+ }
  rememberEvent(op,key,id){
   const track=this.operations.get(op);
   if(!track)return;
@@ -118,6 +129,7 @@ export class PendingPeople{
    const jpeg=await crop(this.node.project,Buffer.from(frame.jpeg,'base64'),region);
    if(jpeg&&jpeg.length<=40000)this.store.put(sample,{id:track.id,at:track.at,jpeg,expires:track.expires+60000});
   }
+  if(this.current.some(entry=>entry.profile))PendingPeople.maintain(this.store);
  }
  static maintain(store){
   const now=Date.now();

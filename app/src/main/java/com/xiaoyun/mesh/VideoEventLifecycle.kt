@@ -108,6 +108,7 @@ class VideoEventLifecycle(private val node:MeshNode){
    val observed=offset?.let{clip.start+kotlin.math.round(it).toLong()}?:clip.end
    if(old!=null&&observed<old.optLong("observed_ms")){lowUpdatesOnly=false;continue}
    val importance=priorities[priority]
+   pendingPeople?.bindExistingEvent(op,old)
    val member=op.optString("member_id");val profile=node.store.get("people/$member/profile")?.takeUnless{it.optBoolean("deleted")}?.optJSONObject("value")
    val related=LinkedHashMap<String,JSONObject>()
    old?.optJSONArray("event_objects")?.let{for(i in 0 until it.length()){val item=it.getJSONObject(i);related[item.getString("id")]=item}}

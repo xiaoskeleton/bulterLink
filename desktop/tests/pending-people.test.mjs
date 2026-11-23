@@ -22,10 +22,18 @@ test('synced pending history survives a restart and resolves across camera posit
   assert.equal(Object.values(n.store.prefix('people/')).length,0);
   const observation=n.record('video_observation',{at:new Date(at).toISOString(),analysis,camera});
   pending.rememberObservation(observation.key);
-  applyVideoEvents(n,analysis,{camera,start:at-100,end:at,room:'客厅'},observation.key,[],[],pending);
+  applyVideoEvents(n,analysis,{camera,start:at-100,end:at,room:'客厅'},observation.key,[],[]);
   await pending.flush([frame(at)],at);
   const context=pending.context(at+3000,1).tracks;
   assert.equal(context.length,1);
+  const first=Object.values(n.store.prefix('events/household-lifecycle/'))[0];
+  const update={action:'update',importance:'low',event_id:first.id,detail:'仍在阅读',offset_ms:0};
+  const next={sightings:[person('身份待确认',close)],event_operations:[update]};
+  pending.advance(next,at+3000,1);
+  const latest=n.record('video_observation',{at:new Date(at+3000).toISOString(),analysis:next,camera});
+  pending.rememberObservation(latest.key);
+  applyVideoEvents(n,next,{camera,start:at+2900,end:at+3000,room:'客厅'},latest.key,[{id:first.id}],[],pending);
+  await pending.flush();
   const [eventKey]=Object.keys(n.store.prefix('events/household-lifecycle/'));
   assert.equal(n.store.value(eventKey).member_id,'');
   assert(!JSON.stringify(n.store.value(observation.key)).includes(context[0].id));
@@ -41,6 +49,7 @@ test('synced pending history survives a restart and resolves across camera posit
   assert.equal(peer.store.value(eventKey).member_id,'');
   remote.advance({sightings:[{...matched,pending_person_confidence:.98}],scene_comparison:{type:'camera_rotated'}},
    at+5000,2,[],modelContext.imageIds);
+  await remote.flush();
   n.store.merge(peer.store.page().ops);
   assert.equal(n.store.value(eventKey).member_id,'person-1');
   assert.equal(n.store.value(observation.key).analysis.sightings[0].member_id,'person-1');

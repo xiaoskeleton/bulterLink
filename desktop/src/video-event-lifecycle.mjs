@@ -85,6 +85,7 @@ export function applyVideoEvents(node,analysis,clip,observationKey,offered,objec
   if(old&&observed_ms<old.observed_ms){lowUpdatesOnly=false;continue;}
   const importance=op.importance;
   const evidence={event_key:observationKey,source_device_id:clip.camera,owner_node_id:node.id,from_ms:clip.start,to_ms:clip.end};
+  pendingPeople?.bindExistingEvent(op,old);
   const member=text(op.member_id,80),profile=member&&node.store.value('people/'+member+'/profile');
   const requested=Array.isArray(op.object_ids)?op.object_ids.slice(0,8):[];
   const event_objects=[...new Map([...(old?.event_objects||[]),...requested.map(id=>objects.get(id)).filter(Boolean)].map(item=>[item.id,item])).values()].slice(0,8);

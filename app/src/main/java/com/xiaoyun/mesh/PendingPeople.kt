@@ -13,6 +13,8 @@ internal class PendingPeople(private val node:MeshNode,private val camera:String
  private val suffix=ScheduledTasks.hash(camera).take(16)
  private val operations=java.util.IdentityHashMap<JSONObject,Current>()
  private val current=mutableListOf<Current>()
+ private var singlePerson=false
+ private fun visiblePerson(row:JSONObject)=row.optString("kind")=="person"&&row.optBoolean("visible",true)&&row.optString("person_track")!="left"
  private fun lookup(at:Long):List<JSONObject>{
   val now=System.currentTimeMillis()
   val seen=linkedMapOf<String,JSONObject>()
@@ -50,6 +52,7 @@ internal class PendingPeople(private val node:MeshNode,private val camera:String
  @Synchronized fun advance(analysis:JSONObject,at:Long,pose:Long,originalLabels:List<String>,offeredImages:JSONArray=JSONArray()){
   current.clear();operations.clear()
   val rows=analysis.optJSONArray("sightings")?:JSONArray()
+  singlePerson=items(rows).count(::visiblePerson)==1
   val interrupted=analysis.optString("occupancy")=="empty"||analysis.optBoolean("invalid_frame")||
    analysis.optJSONObject("scene_comparison")?.optString("type") in listOf("camera_repositioned","camera_rotated")||
    (analysis.optJSONObject("lens_obstruction")?.optDouble("coverage")?:0.0)>=.5
@@ -70,7 +73,6 @@ internal class PendingPeople(private val node:MeshNode,private val camera:String
    if(profile?.optString("kind")=="person"&&profile.optString("status") !in setOf("removed","merged")&&previous!=null&&
     (resolved==null||resolved.optString("member_id")==member)){
     if(resolved==null)put(node,resolvedPrefix+id,JSONObject().put("member_id",member).put("expires",System.currentTimeMillis()+2*idleMs))
-    maintain(node)
     if(row.optString("member_id").isBlank())row.put("member_id",member).put("name",profile.getString("name")).put("identity_basis","resolved_pending_track")
     current.add(Current(index,previous,profile,listOf(originalLabels.getOrElse(index){""},label(row),previous.optString("label"))))
    }else if(row.optString("member_id").isBlank()){
@@ -101,6 +103,21 @@ internal class PendingPeople(private val node:MeshNode,private val camera:String
  @Synchronized fun rememberObservation(key:String){
   for(entry in current)if(entry.profile==null)add(entry,key+"#"+entry.index,JSONObject().put("key",key).put("index",entry.index))
  }
+ @Synchronized fun bindExistingEvent(op:JSONObject,previous:JSONObject?){
+  if(op.optString("member_id").isNotBlank()||operations.containsKey(op)||!singlePerson||current.size!=1||
+   previous==null||previous.optString("member_id").isNotBlank()||previous.optString("camera")!=camera)return
+  val entry=current.single()
+  val evidence=previous.optJSONObject("evidence")?:return
+  val original=evidence.optString("event_key").ifBlank{return}
+  val at=evidence.optLong("to_ms",-1)
+  if(at<0)return
+  val shard=value(node,linkPrefix+entry.track.getString("id")+"/"+suffix+"/"+at)?:return
+  if(items(shard.optJSONArray("links")).none{it.optString("key")==original&&it.has("index")})return
+  val people=items(value(node,original)?.optJSONObject("analysis")?.optJSONArray("sightings")).filter(::visiblePerson)
+  if(people.size!=1||people[0].optString("member_id").isNotBlank())return
+  if(entry.profile!=null)op.put("member_id",entry.profile.getString("id")).put("subject",entry.profile.getString("name"))
+  else operations[op]=entry
+ }
  @Synchronized fun rememberEvent(op:JSONObject,key:String,id:String){
   if(key.isBlank())return
   val entry=operations[op]?:return
@@ -128,6 +145,7 @@ internal class PendingPeople(private val node:MeshNode,private val camera:String
    if(jpg.length<=40000)put(node,samplePrefix+key,JSONObject().put("id",track.getString("id")).put("at",at)
     .put("jpeg",jpg).put("expires",track.getLong("expires")+60000))
   }
+  if(current.any{it.profile!=null})maintain(node)
  }
  companion object{
   private const val idleMs=86400000L
