@@ -74,6 +74,7 @@ export function applyVideoEvents(node,analysis,clip,observationKey,offered,objec
  const available=new Map(active(node.store,clip.end).map(row=>[row.id,row]));
  const objects=new Map(objectCandidates.flatMap(candidate=>[candidate.object_id,candidate.id,candidate.track_id].filter(Boolean).map(id=>[id,{id:candidate.track_id||candidate.id||candidate.object_id,name:candidate.name}])));
  const permitted=new Set(offered.map(row=>row.id)),seen=new Set();
+ const motionEvents=[];
  let highPriority=false;
  let lowUpdatesOnly=operations.length>0&&operations.length<=16;
  for(const [i,op] of operations.slice(0,16).entries()){
@@ -114,8 +115,11 @@ export function applyVideoEvents(node,analysis,clip,observationKey,offered,objec
    const key=current+id+'/'+digest(clip.camera).slice(0,16);
    if((node.store.value(key)?.observed_ms??-1)<=observed_ms){node.store.put(key,row);pendingPeople?.rememberEvent(op,key,id)}
   }
+  if(!instant)motionEvents.push({id,closed:action==='end'||create&&endTime!==null,member_id:row.member_id,
+   pending_person_id:op.pending_person_id,subject:row.subject,person_changed:rules.replacedVideoPerson(op),
+   objects:[...requested,...event_objects.map(item=>item.id)],replaced_objects:op.replaced_object_ids});
   highPriority||=importance==='high';
   lowUpdatesOnly&&=action==='update'&&importance==='low';
  }
- return {lowUpdatesOnly,highPriority};
+ return {lowUpdatesOnly,highPriority,motionEvents};
 }

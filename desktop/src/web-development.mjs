@@ -23,7 +23,7 @@ export function snapshotPresentation(node,presentation){
   if(!fs.existsSync(folder))continue;
   for(const entry of fs.readdirSync(folder,{withFileTypes:true})){
    const key=dir?dir+'/'+entry.name:entry.name;
-   if(entry.isFile()&&rules.presentationPath(key)&&(!dir||dir!=='core'||['core/device-presentation.js','core/night-mode.js'].includes(key)))
+   if(entry.isFile()&&rules.presentationPath(key)&&(!dir||dir!=='core'||['core/device-presentation.js','core/night-mode.js','core/mesh-rules.js'].includes(key)))
     files[key]=fs.readFileSync(path.join(folder,entry.name)).toString('base64');
   }
  }

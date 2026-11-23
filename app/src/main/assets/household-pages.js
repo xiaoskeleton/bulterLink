@@ -297,7 +297,7 @@ async function showVideoEventLifecycle(row){
     if(item.room&&item.room!=='未设置房间')meta.append(el('span',item.room));
     node.append(meta);
     if(item.camera)node.append(el('h3',monitorCameraName(state,item.camera)));
-    if(item.activity_context||item.text)node.append(el('p',item.activity_context||item.text));
+    if(item.activity_context||item.text)node.append(el('p',item.activity_context?MeshRules.videoPublicText(item.activity_context):item.text));
     if(item.evidence?.event_key)node.append(inlineEventRecording(item));
     fragment.append(node);
    }
@@ -368,7 +368,7 @@ function lifeActivityCard(row){
   const names=row.co_participants.map(p=>p.name).filter(Boolean);
   if(names.length)card.append(el('p','共同参与 · '+names.join('、')));
  }
- if(row.activity_context)card.append(el('p',row.activity_context));
+ if(row.activity_context)card.append(el('p',MeshRules.videoPublicText(row.activity_context)));
  if(['life_activity','life_journey','object_interaction'].includes(row.kind)||row.evidence?.event_key){
   const actions=el('div',undefined,'record-event-actions');
   appendEventLifecycleLink(actions,row,{compact:true});card.append(actions);

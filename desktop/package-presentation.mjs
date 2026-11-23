@@ -10,7 +10,7 @@ const files={};
 for(const dir of ['', 'art', 'core'])for(const entry of fs.readdirSync(path.join(assets,dir),{withFileTypes:true})){
  const key=dir?dir+'/'+entry.name:entry.name;
  if(!entry.isFile()||!rules.presentationPath(key))continue;
- if(dir==='core'&&!['core/device-presentation.js','core/night-mode.js'].includes(key))continue;
+ if(dir==='core'&&!['core/device-presentation.js','core/night-mode.js','core/mesh-rules.js'].includes(key))continue;
  files[key]=fs.readFileSync(path.join(assets,key)).toString('base64');
 }
 for(const name of ['desktop-ui.js','desktop.css'])

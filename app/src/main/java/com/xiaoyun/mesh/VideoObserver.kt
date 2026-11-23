@@ -23,6 +23,9 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
  private var reviewedQuietPeriod=0L
  private var lastSettledReview=0L
  private val reviewedFrameGate=ReviewedFrameGate()
+ private val motionZones=CameraMotionZones(node,feed.sourceId)
+ private var motionFrame:Pair<Long,ByteArray>?=null
+ private var motionEarlier:ByteArray?=null
  private val reviewedFrameMask=ScreenMask()
  private var reviewedFrameLoaded=false
  private var lastStableChangeReview=0L
@@ -87,7 +90,16 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
   if(!analysisEnabled&&manualSince==0L){stillness.reset();personTrack.clear();gate.reset();exerciseGate.reset();queue.forEach{it.video?.cancel(true)};queue.clear();cursor=now;return}
   val policy=JSONObject(settings.toString()).put("changeThreshold",settings.optDouble("changeThreshold",.02)*minOf(exerciseGate.thresholdScale(now),focuses.minOfOrNull{it.optDouble("thresholdScale",.5)}?:1.0))
   val screenRegion=node.timeline.effectiveScreenRegion(feed.sourceId,global.optJSONObject("cameras")?.optJSONObject(feed.sourceId))
-  for(f in feed.window(maxOf(cursor+1,now-15000),now)){cursor=f.time;runCatching{baseline.sample(f,screenRegion,manualSince);if(if(manualSince>0)baseline.lastSavedAt==f.time else baseline.stableAt(f.time))scene.settlePose(feed.sourceId,f.time,manualSince>0)}.onFailure{android.util.Log.w("SceneBaseline","Local calibration failed",it)};if(!analysisEnabled)continue;initialInventory(f);if(!busy&&f.time%1000<350)node.timeline.sceneKnowledge.quietReview(feed.sourceId,f,baseline,previous,previousAt);val watch=stillnessClip(f);val clip=watch?:reviewedFrameClip(f,settings.optDouble("changeThreshold",.02),screenRegion)?:gate.push(f,policy,focuses.isNotEmpty())?:(if(!reviewedFrameGate.hasReference)activitySettledClip(f.time)else null)?:continue
+  for(f in feed.window(maxOf(cursor+1,now-15000),now)){cursor=f.time;runCatching{baseline.sample(f,screenRegion,manualSince);if(if(manualSince>0)baseline.lastSavedAt==f.time else baseline.stableAt(f.time))scene.settlePose(feed.sourceId,f.time,manualSince>0)}.onFailure{android.util.Log.w("SceneBaseline","Local calibration failed",it)};if(!analysisEnabled)continue;initialInventory(f);if(!busy&&f.time%1000<350)node.timeline.sceneKnowledge.quietReview(feed.sourceId,f,baseline,previous,previousAt);val layout=motionZones.layout(f.time)
+   val luma=if(layout!=null)ReviewedFrameGate.luma(f.jpeg) else null
+   val previous=motionFrame
+   val mask=if(layout!=null)reviewedFrameMask.forFrame(screenRegion,0,64,36)else null
+   val thresholds=if(layout!=null&&luma!=null&&previous!=null&&f.time-previous.first<=2000)motionZones.thresholds(policy.optDouble("changeThreshold"),false)else null
+   val scored=if(thresholds!=null&&layout!=null&&luma!=null&&previous!=null)f.copy(score=motionZones.score(previous.second,luma,layout,thresholds,mask,motionEarlier))else f
+   val gatePolicy=if(thresholds!=null)JSONObject(policy.toString()).put("changeThreshold",thresholds.global)else policy
+   motionEarlier=previous?.second
+   motionFrame=luma?.let{f.time to it}
+   val watch=stillnessClip(f);val clip=watch?:reviewedFrameClip(f,settings.optDouble("changeThreshold",.02),screenRegion,layout,luma)?:gate.push(scored,gatePolicy,focuses.isNotEmpty())?:(if(!reviewedFrameGate.hasReference)activitySettledClip(f.time)else null)?:continue
    if(queue.size>=2){val discarded=queue.removeFirst();discarded.video?.cancel(true);val skipped=discarded.clip;node.record("video_gate_deferred",JSONObject().put("camera",feed.sourceId).put("started_ms",skipped.start).put("ended_ms",skipped.end).put("reason","analysis_backpressure").put("original_recording_retained",true))};val audio=if(settings.optBoolean("audioAnalysis",true))node.audioWindows.window(feed.sourceId,clip.start,clip.end)else JSONObject().put("audio_present",false).put("reason","disabled");val video=if(node.modelPolicy.needsVideo())node.pool.submit<JSONObject>{rawClip(clip)}else null;if(watch!=null)queue.addFirst(Job(clip,focuses,audio,video))else queue.add(Job(clip,focuses,audio,video))
   };stillness.expire(now);drain()
  }
@@ -106,7 +118,7 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
   val frames=feed.window(frame.time-4000,frame.time).ifEmpty{listOf(frame)}
   return VideoClipGate.Clip(frames,frames.first().time,frame.time,"stillness_review",stillness=reviews)
  }
- private fun reviewedFrameClip(frame:ContinuousCamera.Frame,threshold:Double,region:JSONArray?):VideoClipGate.Clip?{
+ private fun reviewedFrameClip(frame:ContinuousCamera.Frame,threshold:Double,region:JSONArray?,layout:CameraMotionZones.Layout?,sample:ByteArray?):VideoClipGate.Clip?{
   if(!reviewedFrameLoaded){
    reviewedFrameLoaded=true
    val saved=android.util.AtomicFile(reviewedFrameFile)
@@ -135,14 +147,18 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
   val maskKey=region.toString()
   if(maskKey!=reviewedMaskKey){reviewedMaskKey=maskKey;reviewedFrameGate.clearCandidate()}
   if(!reviewedFrameGate.hasReference)return null
-  val luma=ReviewedFrameGate.luma(frame.jpeg)?:return null
-  val change=reviewedFrameGate.score(frame.time,luma,frame.score,threshold,reviewedFrameMask.forFrame(region,0,64,36))
+  val luma=sample?:ReviewedFrameGate.luma(frame.jpeg)?:return null
+  val mask=reviewedFrameMask.forFrame(region,0,64,36)
+  val zone=layout?.let{motionZones.thresholds(threshold,true)}
+  val global=zone?.global?:threshold
+  val measure:((ByteArray,ByteArray)->Double)?=if(layout!=null&&zone!=null) { a,b->motionZones.score(a,b,layout,zone,mask) } else null
+  val change=reviewedFrameGate.score(frame.time,luma,frame.score,global,mask,measure)
   if(change<=0||busy||queue.isNotEmpty()||frame.time-lastStableChangeReview<12000)return null
   val frames=feed.window(frame.time-4000,frame.time)
   if(frames.size<2)return null
   gate.reset()
   lastStableChangeReview=frame.time
-  return VideoClipGate.Clip(frames,frames.first().time,frame.time,"stable_change_since_review",threshold,referenceChange=change,referenceAt=reviewedFrameGate.referenceAt,referenceJpeg=reviewedTailImage)
+  return VideoClipGate.Clip(frames,frames.first().time,frame.time,"stable_change_since_review",global,referenceChange=change,referenceAt=reviewedFrameGate.referenceAt,referenceJpeg=reviewedTailImage)
  }
  private fun rememberReviewedFrame(frame:ContinuousCamera.Frame){
   val luma=ReviewedFrameGate.luma(frame.jpeg)?:return
@@ -189,6 +205,11 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
   return true
  }
  @Synchronized private fun drain(){if(busy||queue.isEmpty()||!node.running)return;val job=queue.removeFirst();busy=true;node.pool.submit{try{analyze(job.clip,job.focuses,job.audio,job.video)}catch(e:Exception){exerciseGate.analyzed(null,job.clip.end);node.record("video_error",JSONObject().put("camera",feed.sourceId).put("error",e.message))}finally{synchronized(this){busy=false;drain()}}}}
+ private fun updateMotionZones(analysis:JSONObject,events:JSONArray,clip:VideoClipGate.Clip,offered:List<JSONObject>,pose:Long){
+  val tracks=motionZones.update(analysis,events,clip.start,clip.end,offered)
+  if(clip.reason.startsWith("ios_"))node.route("put",JSONObject().put("key","runtime/video-motion/"+feed.sourceId)
+   .put("value",JSONObject().put("pose",pose).put("at",clip.end).put("tracks",tracks)))
+ }
  private fun analyze(clip:VideoClipGate.Clip,focuses:List<JSONObject>,capturedAudio:JSONObject,capturedVideo:java.util.concurrent.Future<JSONObject>?){
   val selected=VideoKeyframes.select(clip.frames);if(selected.isEmpty())return
   val global=node.store.get("config/video")?.optJSONObject("value")?:JSONObject();val settings=JSONObject(global.toString());global.optJSONObject("cameras")?.optJSONObject(feed.sourceId)?.let{local->for(k in local.keys())settings.put(k,local.get(k))}
@@ -199,7 +220,7 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
   val screenProbe=node.timeline.requestScreen(feed.sourceId,clip.end)
   val currentAttention=focuses.isEmpty()&&activeAttention(System.currentTimeMillis()).isNotEmpty()
   if(clip.stillness!=null&&System.currentTimeMillis()-clip.end>90000){capturedVideo?.cancel(false);return}
-  val needsEveryClip=clip.reason in listOf("stillness_review","activity_settled","stable_change_since_review")||screenProbe||focuses.isNotEmpty()||currentAttention||reoriented||
+  val needsEveryClip=clip.reason in listOf("stillness_review","activity_settled","stable_change_since_review","ios_tail_review")||screenProbe||focuses.isNotEmpty()||currentAttention||reoriented||
    node.timeline.sceneKnowledge.manualSince(feed.sourceId)>0
   if(!exerciseGate.shouldAnalyze(clip.start,clip.end,peak,needsEveryClip)){
    capturedVideo?.cancel(false)
@@ -225,13 +246,13 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
   context.put("first_frame_objects",objectAnalysis.hints)
   node.householdAssist.context(feed.sourceId).takeIf{it.length()>0}?.let{context.put("household_followups",it)}
   node.householdAssist.lightContext(feed.sourceId).takeIf{it.length()>0}?.let{context.put("controllable_lights",it)}
-  if(clip.reason in listOf("activity_settled","stable_change_since_review"))context.put("activity_settled_check",true)
+  if(clip.reason in listOf("activity_settled","stable_change_since_review","ios_tail_review"))context.put("activity_settled_check",true)
   clip.stillness?.let{context.put("stillness_review",it)}
   stillness.context().takeIf{it.length()>0}?.let{context.put("active_stillness",it)}
   if(reoriented)context.put("orientation_changed_at_ms",orientationAt)
   val scene=baseline.referenceForAnalysis(clip.end){node.capture.recordings.detailFrame(feed.sourceId,it,null).getString("jpeg")};val sceneItems=objectAnalysis.references;for(i in 0 until pendingContext.images.length())sceneItems.put(pendingContext.images.get(i));if(clip.referenceJpeg==null)personAnchors.maxByOrNull{it.at}?.let{anchor->sceneItems.put(JSONObject().put("type","text").put("text","下一张是同机位上一张人物追踪现场帧，拍摄于 "+Instant.ofEpochMilli(anchor.at)+"，仅用于核对位置及动作连续性。")).put(JSONObject().put("type","image_url").put("image_url",JSONObject().put("url","data:image/jpeg;base64,"+android.util.Base64.encodeToString(anchor.jpeg,android.util.Base64.NO_WRAP))))};clip.referenceJpeg?.let{jpeg->val at=clip.referenceAt?:clip.start;context.put("review_tail_reference",JSONObject().put("captured_at",Instant.ofEpochMilli(at)).put("change_score",clip.referenceChange));sceneItems.put(JSONObject().put("type","text").put("text","下一张是上次送审的现场尾帧。请和本次视频对比，核对原位置的人、宠物和物品是否仍在；证据不足时说明不确定。")).put(JSONObject().put("type","image_url").put("image_url",JSONObject().put("url","data:image/jpeg;base64,"+android.util.Base64.encodeToString(jpeg,android.util.Base64.NO_WRAP))))};if(scene!=null){context.put("scene_reference",scene.first.put("image_attached",scene.second!=null));scene.second?.let{sceneItems.put(JSONObject().put("type","text").put("text","下一张是同机位以前的清晰画面（"+scene.first.optString("captured_at")+"），仅用于比较遮挡和场景变化。禁止当作当前画面或作为身份、位置证据。")).put(it)}};val support=if(clip.end-previousAt in 0..30000)node.timeline.sceneKnowledge.companion(feed.sourceId,previous?.optJSONObject("analysis")?.optJSONObject("related_view_request"),clip.start,clip.end,sceneItems)else null;val audit=JSONObject();context.put("night_lighting_rooms",node.nightSignals.destinations());val question=(if(compact)routinePrompt else prompt)+VideoAnalysis.promptContext(context);val video=capturedVideo?.get();fun describe(request:String,montage:Boolean)=node.describeFrames(selected,request,audio,video,audit,sceneItems,maxTokens=if(compact)1600 else 2200,keyframeStart=clip.start,referenceCamera=feed.sourceId,keyframeMontage=montage,structuredVideo=true,validateReply={VideoAnalysis.parse(it)})
   val text=describe(question,settings.optBoolean("keyframeMontage",true)&&focuses.none{it.optString("object_name").isNotBlank()})
-  for(k in audit.keys())audioMeta.put(k,audit.get(k));if(audioMeta.optBoolean("audio_present"))audioMeta.remove("reason");val parsed=try{VideoAnalysis.resolveMemberReferences(VideoAnalysis.parse(text),audit.optJSONArray("member_reference_ids"),personAnchors.map{it.memberId}.toSet())}catch(error:IllegalArgumentException){exerciseGate.inconclusive(clip.end);node.record("video_structured_error",JSONObject().put("camera",feed.sourceId).put("error",error.message).put("call_id",audit.optString("call_id")).put("model",audit.optString("model")).put("finish_reason",audit.optString("finish_reason")).put("first_attempt",audit.optJSONObject("first_attempt")).put("started_ms",clip.start).put("ended_ms",clip.end));return};rememberReviewedFrame(selected.last());val normalized=JSONObject(node.meshKernel.call("validateVideoGeometry",JSONArray().put(parsed).put(JSONArray(selected.map{it.time-clip.start})).put(pendingContext.tracks).toString()));normalized.optJSONArray("sightings")?.let{parsed.put("sightings",it)};val pendingLabels=parsed.optJSONArray("sightings")?.let{rows->(0 until rows.length()).map{rows.optJSONObject(it)?.optString("name").orEmpty()}}.orEmpty();val reviewed=identityReview.run(parsed,selected,feed.sourceId,ongoingEvents,objectAnalysis.hints,sceneItems);node.observedMembers.verifyPeople(parsed,selected,clip.start,audit.optJSONArray("member_reference_ids"),personTrack,pose,personAnchors,reviewed=reviewed);runCatching{node.personAppearance.save(parsed,selected,clip.start)}.onFailure{android.util.Log.w("PersonAppearance","Could not save sample",it)};runCatching{node.observedMembers.observe(parsed,selected,feed.sourceId,clip.start,personTrack,pose,clip.frames)}.onFailure{android.util.Log.w("ObservedMembers","Could not save photo",it)};pendingPeople.advance(parsed,clip.end,pose,pendingLabels,pendingContext.imageIds,ongoingEvents);if(scene?.second!=null&&baseline.classify(parsed.optJSONObject("scene_comparison"),clip.end))node.timeline.sceneKnowledge.observePose(feed.sourceId,parsed.optJSONObject("scene_comparison"),clip.end)
+  for(k in audit.keys())audioMeta.put(k,audit.get(k));if(audioMeta.optBoolean("audio_present"))audioMeta.remove("reason");val parsed=try{val raw=VideoAnalysis.resolveMemberReferences(VideoAnalysis.parse(text),audit.optJSONArray("member_reference_ids"),personAnchors.map{it.memberId}.toSet());JSONObject(node.meshKernel.call("normalizeVideoPublicText",JSONArray().put(raw).toString()))}catch(error:IllegalArgumentException){exerciseGate.inconclusive(clip.end);node.record("video_structured_error",JSONObject().put("camera",feed.sourceId).put("error",error.message).put("call_id",audit.optString("call_id")).put("model",audit.optString("model")).put("finish_reason",audit.optString("finish_reason")).put("first_attempt",audit.optJSONObject("first_attempt")).put("started_ms",clip.start).put("ended_ms",clip.end));return};rememberReviewedFrame(selected.last());val normalized=JSONObject(node.meshKernel.call("validateVideoGeometry",JSONArray().put(parsed).put(JSONArray(selected.map{it.time-clip.start})).put(pendingContext.tracks).toString()));normalized.optJSONArray("sightings")?.let{parsed.put("sightings",it)};val pendingLabels=parsed.optJSONArray("sightings")?.let{rows->(0 until rows.length()).map{rows.optJSONObject(it)?.optString("name").orEmpty()}}.orEmpty();val reviewed=identityReview.run(parsed,selected,feed.sourceId,ongoingEvents,objectAnalysis.hints,sceneItems);node.observedMembers.verifyPeople(parsed,selected,clip.start,audit.optJSONArray("member_reference_ids"),personTrack,pose,personAnchors,reviewed=reviewed);runCatching{node.personAppearance.save(parsed,selected,clip.start)}.onFailure{android.util.Log.w("PersonAppearance","Could not save sample",it)};runCatching{node.observedMembers.observe(parsed,selected,feed.sourceId,clip.start,personTrack,pose,clip.frames)}.onFailure{android.util.Log.w("ObservedMembers","Could not save photo",it)};pendingPeople.advance(parsed,clip.end,pose,pendingLabels,pendingContext.imageIds,ongoingEvents);if(scene?.second!=null&&baseline.classify(parsed.optJSONObject("scene_comparison"),clip.end))node.timeline.sceneKnowledge.observePose(feed.sourceId,parsed.optJSONObject("scene_comparison"),clip.end)
   node.publish(JSONObject().put("type","alert").put("persistent",true).put("source","video_error").put("text",""))
   parsed.remove("stillness_review")
   clip.stillness?.let{parsed.put("stillness_review",it)}
@@ -242,6 +263,7 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
   else if(System.currentTimeMillis()-clip.end<=90000)
    stillness.arm(parsed,node.rules.prompts(feed.sourceId),System.currentTimeMillis(),pose,clip.stillness,ongoingEvents.map{it.optString("id")}.toSet())
   if(VideoAnalysis.isUnchangedObservation(parsed)){
+   updateMotionZones(parsed,JSONArray(),clip,ongoingEvents,pose)
    pendingPeople.flush(selected,clip.start)
    exerciseGate.analyzed(parsed,clip.end,false,false)
    return
@@ -254,6 +276,7 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
   val eventKey=node.record("video_observation",event);if(eventKey.isNotBlank()){
    pendingPeople.rememberObservation(eventKey)
    val lifecycle=eventLifecycle.apply(parsed,clip,feed.sourceId,eventKey,ongoingEvents,objectAnalysis.hints,pendingPeople)
+   updateMotionZones(parsed,lifecycle.motionEvents,clip,ongoingEvents,pose)
    exerciseGate.analyzed(parsed,clip.end,lifecycle.lowUpdatesOnly,lifecycle.highPriority)
    node.timeline.observe(event,eventKey,pendingPeople)
    pendingPeople.flush(selected,clip.start)

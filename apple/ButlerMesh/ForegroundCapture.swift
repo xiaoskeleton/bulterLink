@@ -198,12 +198,12 @@ final class ForegroundCapture: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         let image = original.transformed(by: .init(scaleX: scale, y: scale))
         guard let jpeg = context.jpegRepresentation(of: image, colorSpace: CGColorSpaceCreateDeviceRGB(),
                                                    options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.7]) else { return }
-        let small = original.transformed(by: .init(scaleX: 32 / original.extent.width, y: 24 / original.extent.height))
-        var luma = [UInt8](repeating: 0, count: 768)
-        context.render(small, toBitmap: &luma, rowBytes: 32, bounds: CGRect(x: 0, y: 0, width: 32, height: 24),
+        let small = original.transformed(by: .init(scaleX: 64 / original.extent.width, y: 36 / original.extent.height))
+        var luma = [UInt8](repeating: 0, count: 2304)
+        context.render(small, toBitmap: &luma, rowBytes: 64, bounds: CGRect(x: 0, y: 0, width: 64, height: 36),
                        format: .L8, colorSpace: CGColorSpaceCreateDeviceGray())
         let delta = previousLuma.count == luma.count ?
-            Double(zip(previousLuma, luma).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }) / (768 * 255) : 0
+            Double(zip(previousLuma, luma).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }) / (2304 * 255) : 0
         previousLuma = luma
         frame(.init(jpeg: jpeg, time: now, difference: delta, luma: luma))
     }

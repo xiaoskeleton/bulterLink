@@ -74,7 +74,7 @@ class VideoEventLifecycle(private val node:MeshNode){
   return JSONObject().put("id",id).put("nodes",nodes).put("before",next)
  }
 
- data class Result(val lowUpdatesOnly:Boolean=false,val highPriority:Boolean=false)
+ data class Result(val lowUpdatesOnly:Boolean=false,val highPriority:Boolean=false,val motionEvents:JSONArray=JSONArray())
 
  internal fun apply(analysis:JSONObject,clip:VideoClipGate.Clip,camera:String,observation:String,offered:List<JSONObject>,objectHints:JSONObject=JSONObject(),pendingPeople:PendingPeople?=null):Result{
   val ops=analysis.optJSONArray("event_operations")?:return Result()
@@ -92,6 +92,7 @@ class VideoEventLifecycle(private val node:MeshNode){
   }
   val permitted=offered.map{it.getString("id")}.toSet()
   val seen=HashSet<String>()
+  val motionEvents=JSONArray()
   var highPriority=false
   var lowUpdatesOnly=ops.length()<=16
   for(i in 0 until minOf(16,ops.length())){
@@ -146,10 +147,19 @@ class VideoEventLifecycle(private val node:MeshNode){
     val currentKey=current+id+"/"+ScheduledTasks.hash(camera).take(16)
     if((node.store.get(currentKey)?.optJSONObject("value")?.optLong("observed_ms")?:-1)<=observed){put(currentKey,row);pendingPeople?.rememberEvent(op,currentKey,id)}
    }
+   if(!instant){
+    val ids=JSONArray()
+    op.optJSONArray("object_ids")?.let{for(j in 0 until it.length())ids.put(it.optString(j))}
+    for(j in 0 until related.length())ids.put(related.optJSONObject(j)?.optString("id"))
+    motionEvents.put(JSONObject().put("id",id).put("closed",action=="end"||create&&endTime!=null)
+     .put("member_id",row.optString("member_id")).put("pending_person_id",op.optString("pending_person_id"))
+     .put("subject",row.optString("subject")).put("person_changed",op.optBoolean("person_changed"))
+     .put("objects",ids).put("replaced_objects",op.optJSONArray("replaced_object_ids")))
+   }
    highPriority=highPriority||importance=="high"
    lowUpdatesOnly=lowUpdatesOnly&&action=="update"&&importance=="low"
   }
-  return Result(lowUpdatesOnly,highPriority)
+  return Result(lowUpdatesOnly,highPriority,motionEvents)
  }
 
  private fun put(key:String,value:JSONObject){node.route("put",JSONObject().put("key",key).put("value",value))}

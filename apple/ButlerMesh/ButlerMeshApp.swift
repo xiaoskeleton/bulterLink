@@ -383,7 +383,7 @@ private final class IOSPresentationBundle {
             let directory = folder.isEmpty ? source : source.appendingPathComponent(folder,isDirectory:true)
             for item in (try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey])) ?? [] {
                 let name = folder.isEmpty ? item.lastPathComponent : folder + "/" + item.lastPathComponent
-                if folder == "core", !["core/device-presentation.js","core/night-mode.js"].contains(name) { continue }
+                if folder == "core", !["core/device-presentation.js","core/night-mode.js","core/mesh-rules.js"].contains(name) { continue }
                 if ["desktop-ui.js","desktop.css"].contains(name) { continue }
                 guard allowed.firstMatch(in: name, range: NSRange(name.startIndex..<name.endIndex, in: name)) != nil,
                       (try? item.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }

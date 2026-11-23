@@ -68,7 +68,7 @@ internal class SceneKnowledge(private val node:MeshNode){
   val updated=active.filter{row->
    val id=row.getString("id")
    val pose=poses.getValue(id)
-   !pose.optBoolean("pending")&&saved?.optJSONObject(id)?.optInt("pose")!=pose.optInt("revision")
+   !pose.optBoolean("pending")&&(saved?.optJSONObject(id)?.optInt("pose")!=pose.optInt("revision")||saved?.optJSONObject(id)?.optJSONArray("motion_regions")==null)
   }
   val lastAttempt=value("scene/map-attempt").optLong("at")
   val manual=updated.any{row->poses.getValue(row.getString("id")).let{it.optLong("manual_ms")>0&&it.optLong("calibrated_ms")>lastAttempt}}
@@ -232,7 +232,12 @@ internal class SceneKnowledge(private val node:MeshNode){
      .put("visibility",visibility).put("historical_reveal",historical)
      .put("occluders",JSONArray(labels(region.optJSONArray("occluders"),4)))
    }
-   if(regions.isNotEmpty())cameras.put(id,JSONObject(input.toString()).put("anchors",JSONArray(labels(row.optJSONArray("anchors"),6))).put("regions",JSONArray(regions)))
+   if(regions.isNotEmpty()){
+    val motion=row.optJSONArray("motion_regions")?.let{JSONArray(node.meshKernel.call("normalizeMotionRegions",JSONArray().put(it).toString()))}
+     ?:old.optJSONObject(id)?.takeIf{it.optInt("pose")==input.optInt("pose")}?.optJSONArray("motion_regions")
+    cameras.put(id,JSONObject(input.toString()).put("anchors",JSONArray(labels(row.optJSONArray("anchors"),6)))
+     .put("regions",JSONArray(regions)).put("motion_regions",motion))
+   }
   }
   if(inputs.none{(id,input)->cameras.optJSONObject(id)?.optString("at")==input.optString("at")})return
   val overlaps=LinkedHashMap<String,JSONObject>()

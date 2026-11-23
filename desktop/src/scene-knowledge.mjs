@@ -203,7 +203,7 @@ export class SceneKnowledge{
   const state=JSON.stringify(ids.map(id=>[id,poses[id].revision||0,!!poses[id].pending]));
   if(this.roster!==state){this.roster=state;this.stableSince=now;return}
   const previous=n.store.value(mapKey,{});
-  const updated=active.filter(t=>!poses[t.id].pending&&previous.cameras?.[t.id]?.pose!==(poses[t.id].revision||0));
+  const updated=active.filter(t=>!poses[t.id].pending&&(previous.cameras?.[t.id]?.pose!==(poses[t.id].revision||0)||!Array.isArray(previous.cameras?.[t.id]?.motion_regions)));
   const lastAttempt=n.store.value(mapAttempt,{}).at||0;
   const manual=updated.some(t=>poses[t.id].manual_ms&&poses[t.id].calibrated_ms>lastAttempt);
   if(!updated.length||!manual&&(now-this.stableSince<stableMs||now-lastAttempt<15*60000))return;
@@ -307,7 +307,9 @@ export class SceneKnowledge{
      return {name:label(r.name),bbox_2d:r.bbox_2d,description:label(r.description),occluders:labels(r.occluders,4),
       visibility:['visible','occluded'].includes(r.visibility)?r.visibility:'unknown',...(historic?{historical_reveal:historic}:{})};
     });
-   if(regions.length)cameras[row.id]={...input,anchors:labels(row.anchors,6),regions};
+   if(regions.length)cameras[row.id]={...input,anchors:labels(row.anchors,6),regions,
+    motion_regions:Array.isArray(row.motion_regions)?meshRules.normalizeMotionRegions(row.motion_regions):
+     previous.cameras?.[row.id]?.pose===input.pose?previous.cameras[row.id].motion_regions:undefined};
   }
   const next=new Map();
   const relationKey=e=>[e.a.id+':'+sceneLabel(e.a.region),e.b.id+':'+sceneLabel(e.b.region)].sort().join('|');

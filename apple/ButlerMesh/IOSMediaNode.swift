@@ -29,6 +29,14 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
     private var analysing = false
     private var captureRevision = 0
     private var bootstrapped = false
+    private var zoneLayout: JSValue?
+    private var motionConfig: Fields = [:]
+    private var motionKey = Data()
+    private var motionConfigAt: Int64 = 0
+    private var reviewedFrame: CaptureFrame?
+    private var settleCandidate: CaptureFrame?
+    private var lastTailReview: Int64 = 0
+    private var lastSettleSample: Int64 = 0
     private var audioQueue: [CaptureAudio] = []
     private var audioBusy = false
     private(set) var nightCamera: Fields?
@@ -46,7 +54,7 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
     private var requestedAudio = false
     private(set) var error: String?
     var changed: (() -> Void)?
-    var onClip: (([CaptureFrame], Int64, Int64) async -> Bool)?
+    var onClip: (([CaptureFrame], Int64, Int64, String) async -> Bool)?
     var onSpeech: (([SpeechPiece], Data, Int64) async -> Void)?
     var saveVoice: ((String, [Float], Data, Int64) throws -> Void)?
     var onRecording: ((CaptureSegment) -> Void)?
@@ -72,6 +80,9 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
         super.init()
         speech.delegate = self
         js.evaluateScript(try String(contentsOf: assets.appendingPathComponent("core/video-clip-gate.js"), encoding: .utf8))
+        for name in ["core/mesh-rules.js", "core/visual-gate.js"] {
+            js.evaluateScript(try String(contentsOf: assets.appendingPathComponent(name), encoding: .utf8))
+        }
         guard js.exception == nil else { throw MeshError("无法加载共用画面检测") }
         resetGate()
         models.changed = { [weak self] in self?.changed?() }
@@ -139,6 +150,12 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
 
     private func clearSamples() {
         frameRing.removeAll()
+        motionConfigAt = 0
+        motionKey = Data()
+        zoneLayout = nil
+        reviewedFrame = nil
+        settleCandidate = nil
+        lastTailReview = 0
         buffer.removeAll()
         preRoll.removeAll()
         audioQueue.removeAll()
@@ -200,24 +217,91 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
         frameRing.append(frame)
         frameRing.removeAll { frame.time - $0.time > 25000 }
         if first { changed?() }
-        let config = gateConfig?() ?? [:]
-        let clip = gate.invokeMethod("push", withArguments: [["time": frame.time, "score": frame.difference], config, false])?.toDictionary() as? Fields
+        if motionConfigAt == 0 || frame.time - motionConfigAt >= 1000 {
+            updateMotionConfig(at: frame.time)
+        }
+        var policy = motionConfig
+        let base = (policy["changeThreshold"] as? NSNumber)?.doubleValue ?? 0.02
+        let sensors = js.objectForKeyedSubscript("MeshRules")
+        var score = frame.difference
+        var tailReview = false
+        if let layout = zoneLayout {
+            if let previous = frameRing.dropLast().last, frame.time - previous.time <= 2000,
+               let thresholds = sensors?.invokeMethod("motionZoneThresholds", withArguments: [base, false]) {
+                score = zoneScore(previous, frame, layout, thresholds)
+                policy["changeThreshold"] = thresholds.forProperty("global")?.toDouble()
+            }
+            if let reference = reviewedFrame,
+               let thresholds = sensors?.invokeMethod("motionZoneThresholds", withArguments: [base, true]) {
+                let threshold = thresholds.forProperty("global")?.toDouble() ?? 0.03
+                if zoneScore(reference, frame, layout, thresholds) >= threshold {
+                    if let candidate = settleCandidate, frame.time - lastSettleSample <= 1500,
+                       score < threshold, zoneScore(candidate, frame, layout, thresholds) < threshold {
+                        tailReview = frame.time - candidate.time >= 3000 && frame.time - lastTailReview >= 12000
+                    } else {
+                        settleCandidate = frame
+                    }
+                    lastSettleSample = frame.time
+                } else {
+                    settleCandidate = nil
+                }
+            }
+        }
+        let clip = gate.invokeMethod("push", withArguments: [["time": frame.time, "score": score], policy, false])?.toDictionary() as? Fields
         let firstObservation = !bootstrapped && frameRing.count >= 5 && frame.time >= nextClipAt
-        let periodic = bootstrapped && frame.time >= nextClipAt
-        guard !analysing, clip != nil || firstObservation || periodic, let onClip else { return }
-        let to = (clip?["end"] as? NSNumber)?.int64Value ?? frame.time
-        let from = (clip?["start"] as? NSNumber)?.int64Value ?? to - 2000
+        let periodic = zoneLayout == nil && bootstrapped && frame.time >= nextClipAt
+        guard !analysing, tailReview || clip != nil || firstObservation || periodic, let onClip else { return }
+        let to = tailReview ? frame.time : ((clip?["end"] as? NSNumber)?.int64Value ?? frame.time)
+        let from = tailReview ? to - 4000 : ((clip?["start"] as? NSNumber)?.int64Value ?? to - 2000)
+        if tailReview { lastTailReview = frame.time; resetGate() }
         let candidate = frames(from: from, to: to, limit: 6)
         guard !candidate.isEmpty else { return }
         analysing = true
         let revision = captureRevision
         Task {
             defer { analysing = false }
-            let accepted = await onClip(candidate, max(from, candidate.first?.time ?? from), to)
+            let accepted = await onClip(candidate, max(from, candidate.first?.time ?? from), to,
+                                        tailReview ? "stable_change_since_review" : "visual_change")
             guard revision == captureRevision else { return }
+            if accepted {
+                reviewedFrame = candidate.last
+                settleCandidate = nil
+            }
             bootstrapped = bootstrapped || accepted
             nextClipAt = frame.time + (accepted ? 60_000 : 5_000)
         }
+    }
+
+    private func updateMotionConfig(at: Int64) {
+        motionConfigAt = at
+        let fresh = gateConfig?() ?? [:]
+        let oldPose = (motionConfig["motion_pose"] as? NSNumber)?.int64Value
+        let pose = (fresh["motion_pose"] as? NSNumber)?.int64Value
+        if oldPose != pose {
+            reviewedFrame = nil
+            settleCandidate = nil
+            bootstrapped = false
+            nextClipAt = 0
+        }
+        motionConfig = fresh
+        let regions = fresh["motion_regions"] as? [Fields] ?? []
+        let tracks = fresh["motion_tracks"] as? [Fields] ?? []
+        let boxes = tracks.compactMap { row in row["bbox_2d"] as? [Int] }
+        let layoutInput: [Any] = [regions, boxes]
+        let wire = (try? JSONSerialization.data(withJSONObject: layoutInput, options: .sortedKeys)) ?? Data()
+        guard wire != motionKey else { return }
+        motionKey = wire
+        settleCandidate = nil
+        zoneLayout = regions.isEmpty && tracks.isEmpty ? nil :
+            js.objectForKeyedSubscript("MeshRules")?.invokeMethod("buildMotionLayout", withArguments: [regions, tracks])
+    }
+
+    private func zoneScore(_ old: CaptureFrame, _ frame: CaptureFrame, _ layout: JSValue, _ thresholds: JSValue) -> Double {
+        let previous = old.luma.map { Int($0) }
+        let current = frame.luma.map { Int($0) }
+        return js.objectForKeyedSubscript("MotionVision")?
+            .invokeMethod("measureMotionZones", withArguments: [previous, current, layout, thresholds])?
+            .forProperty("score")?.toDouble() ?? 0
     }
 
     private func receive(_ block: CaptureAudio) {

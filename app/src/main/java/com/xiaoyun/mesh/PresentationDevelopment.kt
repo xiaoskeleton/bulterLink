@@ -43,7 +43,7 @@ class PresentationDevelopment(private val node: MeshNode) {
                 else File(active.second, dir).list().orEmpty().toList()
             for (name in names) {
                 val key = if (dir.isEmpty()) name else "$dir/$name"
-                if (dir == "core" && key !in setOf("core/device-presentation.js", "core/night-mode.js")) continue
+                if (dir == "core" && key !in setOf("core/device-presentation.js", "core/night-mode.js", "core/mesh-rules.js")) continue
                 if (key in setOf("desktop.css", "desktop-ui.js")) continue
                 if (node.meshKernel.call("presentationPath", JSONArray().put(key).toString()) != "true") continue
                 val content = runCatching {

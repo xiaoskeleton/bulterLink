@@ -14,7 +14,7 @@ class VisualGate{
   previous=gray
   return if(old==null)0.0 else difference(old,gray,mask,earlier)
  }
- fun difference(old:ByteArray,gray:ByteArray,mask:BooleanArray?=null,earlier:ByteArray?=null,width:Int=if(gray.size==448*448)448 else gray.size):Double{
+ fun difference(old:ByteArray,gray:ByteArray,mask:BooleanArray?=null,earlier:ByteArray?=null,width:Int=if(gray.size==448*448)448 else gray.size,changedPixels:ByteArray?=null):Double{
   if(old.size!=gray.size||width<=0||gray.size%width!=0)return 0.0
   val count=gray.size
   var sx=0.0;var sy=0.0;var sxx=0.0;var sxy=0.0;var raw=0;var used=0
@@ -32,6 +32,7 @@ class VisualGate{
   if(kotlin.math.abs((sy-sx)/used)>=30||gain<.65||gain>1.5){
    // Filter a near-uniform exposure bounce only when the picture returns to its prior state.
    if(earlier!=null&&matchesEarlier(earlier,gray,mask,used)&&isUniformExposure(old,gray,mask,variance,sx/used,sy/used,sxy/used,used,width))return 0.0
+   changedPixels?.let{for(i in gray.indices)if(mask?.get(i)!=true&&kotlin.math.abs((gray[i].toInt() and 255)-(old[i].toInt() and 255))>25)it[i]=1}
    return raw.toDouble()/count
   }
   val height=count/width
@@ -56,6 +57,7 @@ class VisualGate{
    val tileRow=(row*6/height)*8
    for(j in 0 until visible)if(kotlin.math.abs(values[j]-median)>25){
     changed++
+    changedPixels?.set(start+positions[j],1)
     tiles[tileRow+positions[j]*8/width]++
    }
   }

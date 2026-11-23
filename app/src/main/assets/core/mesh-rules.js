@@ -143,6 +143,98 @@
       return Array.from(new Map([...old,...additions].map(item=>[item.id,item])).values()).slice(0,8);
     },
 
+    videoPublicText(value) {
+      if(typeof value!=='string')return value;
+      return value.replace(/(?:对比|相比|相较于)(?:上一|上次|前一)(?:次|段)?(?:送审)?(?:视频)?尾帧[，,：:\s]*/g,'')
+        .replace(/(?:由于|因|根据)?\s*(?:ongoing_events|event_id|frame_no|bbox_2d|first_frame_objects)[^。！？；]*[。！？；]?/gi,'')
+        .replace(/(?:当前|本段)画面中?[，,：:\s]*/g,'').replace(/身份未确认人员/g,'一人')
+        .replace(/([已还仍]?(?:无|没有)(?:人物|人员|人)(?:活动)?)[，,；](?:一人|该人员)离开(?:了)?该视野[。.]?/g,'$1。')
+        .replace(/区域已无(?:人物|人员)(?:活动)?/g,'现在没人').trim();
+    },
+
+    normalizeVideoPublicText(analysis) {
+      for(const field of ['caption','summary'])if(analysis[field])analysis[field]=rules.videoPublicText(analysis[field]);
+      for(const row of analysis.event_operations||[])for(const key of ['title','detail']){
+        if(row?.[key])row[key]=rules.videoPublicText(row[key]);
+      }
+      for(const row of analysis.changes||[])if(row?.change)row.change=rules.videoPublicText(row.change);
+      return analysis;
+    },
+
+    normalizeMotionRegions(rows) {
+      if(!Array.isArray(rows))return [];
+      return rows.filter(row=>row&&['activity','suppress'].includes(row.role)&&rules.validMotionBox(row.bbox_2d))
+        .slice(0,12).map(row=>({name:String(row.name||'').slice(0,60),role:row.role,bbox_2d:row.bbox_2d}));
+    },
+
+    validMotionBox(b) {
+      return Array.isArray(b)&&b.length===4&&b.every(n=>Number.isInteger(n)&&n>=0&&n<=999)&&
+        b[2]-b[0]>=40&&b[3]-b[1]>=40&&(b[2]-b[0])*(b[3]-b[1])<=400000;
+    },
+
+    videoMotionEvents(offered, changes) {
+      const events=new Map(offered.map(event=>[event.id,{id:event.id,member_id:event.member_id,
+        subject:event.subject,objects:(event.objects||[]).map(item=>item.id),allowUnidentifiedActor:false}]));
+      for(const event of changes)events.set(event.id,event);
+      return [...events.values()];
+    },
+
+    refreshMotionTracks(prior, sightings, events, start, end) {
+      const tracks=new Map(prior.map(row=>[row.id+'|'+row.target,row]));
+      const visible=(sightings||[]).filter(row=>row?.visible!==false&&typeof row?.confidence==='number'&&
+        row.confidence>=.85&&row.confidence<=1&&row.person_track!=='left');
+      const actors=visible.filter(row=>row.kind==='person'||row.kind==='pet');
+      for(const event of events){
+        if(event.closed||event.person_changed||event.replaced_objects?.length){
+          for(const [key,row] of tracks)if(row.id===event.id&&(event.closed||
+            event.person_changed&&row.target==='actor'||event.replaced_objects?.includes(row.target)))tracks.delete(key);
+        }
+        if(event.closed)continue;
+        const actor=actors.find(row=>event.member_id&&row.member_id===event.member_id||
+          event.pending_person_id&&row.pending_person_id===event.pending_person_id||
+          event.subject&&row.name===event.subject&&actors.filter(x=>x.name===row.name).length===1);
+        const byTarget=[['actor',actor||(!event.member_id&&!event.pending_person_id&&event.allowUnidentifiedActor!==false&&actors.length===1&&events.filter(item=>!item.closed).length===1?actors[0]:null)],
+          ...(event.objects||[]).map(id=>[id,visible.find(row=>row.kind==='object'&&row.object_id===id)])];
+        for(const [target,row] of byTarget){
+          if(!row||!Number.isInteger(row.frame_no)||!Number.isFinite(row.frame_offset_ms))continue;
+          const box=row.kind==='person'?row.person_bbox_2d:row.bbox_2d;
+          if(!rules.validMotionBox(box))continue;
+          const key=event.id+'|'+target,at=start+row.frame_offset_ms;
+          if(at>end||at<(tracks.get(key)?.at||0))continue;
+          tracks.set(key,{id:event.id,target,bbox_2d:box,at});
+        }
+      }
+      return [...tracks.values()].filter(row=>end-row.at<=120000).sort((a,b)=>b.at-a.at).slice(0,16);
+    },
+
+    buildMotionLayout(staticRegions, eventRegions) {
+      const regions=[...rules.normalizeMotionRegions(staticRegions),...eventRegions.filter(row=>rules.validMotionBox(row.bbox_2d))
+        .slice(0,16).map(row=>({role:'event',bbox_2d:row.bbox_2d}))];
+      const weights=Array(2304).fill(4);
+      const areas=regions.map(region=>({role:region.role,cells:[],tracked:false}));
+      for(let i=0;i<2304;i++){
+        const x=(i%64+.5)*1000/64,y=(Math.floor(i/64)+.5)*1000/36;
+        const matched=[];
+        for(const [j,region] of regions.entries()){
+          const [l,t,r,b]=region.bbox_2d;
+          if(x>=l&&x<r&&y>=t&&y<b)matched.push(j);
+        }
+        const contains=role=>matched.some(j=>regions[j].role===role);
+        const suppressed=contains('suppress'),event=contains('event');
+        weights[i]=suppressed?1:event?8:contains('activity')?6:4;
+        for(const j of matched){
+          if(event&&regions[j].role==='activity')areas[j].tracked=true;
+          if(!suppressed)areas[j].cells.push(i);
+        }
+      }
+      return {weights,areas:areas.filter(region=>region.role!=='suppress'&&!region.tracked&&region.cells.length>=12)};
+    },
+
+    motionZoneThresholds(base, tail) {
+      const scale=Math.max(.25,Math.min(5,base/.02));
+      return {global:.030*scale,activity:(tail ? .07 : .10)*scale,event:(tail ? .18 : .22)*scale};
+    },
+
     validateVideoGeometry(analysis, offsets, pending = []) {
       const valid=b=>Array.isArray(b)&&b.length===4&&b.every(v=>Number.isInteger(v)&&v>=0&&v<=999)&&b[2]>b[0]&&b[3]>b[1];
       const rows=Array.isArray(analysis.sightings)?analysis.sightings:[];

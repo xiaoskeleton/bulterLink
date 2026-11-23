@@ -143,7 +143,7 @@ final class MeshNode {
         media.changed = { [weak self] in self?.changed?() }
         media.gateConfig = { [weak self] in self?.videoConfig() ?? [:] }
         media.onSpeech = { [weak self] pieces, pcm, at in await self?.processSpeech(pieces, pcm: pcm, start: at) }
-        media.onClip = { [weak self] frames, from, to in await self?.sendClip(frames, from: from, to: to) ?? false }
+        media.onClip = { [weak self] frames, from, to, reason in await self?.sendClip(frames, from: from, to: to, reason: reason) ?? false }
         media.saveVoice = { [weak self] member, embedding, pcm, at in try self?.saveVoice(member, embedding, pcm: pcm, at: at) }
         media.onRecording = { [weak self] segment in self?.indexRecording(segment) }
 
@@ -601,7 +601,27 @@ final class MeshNode {
     private func videoConfig() -> Fields {
         let config = (try? store.value("config/video")) ?? [:]
         let override = (config["cameras"] as? [String: Fields])?[id] ?? [:]
-        return config.merging(override) { _, new in new }
+        var result = config.merging(override) { _, new in new }
+        let pose = (try? store.value("scene/pose/" + id)) ?? [:]
+        let revision = (pose["revision"] as? NSNumber)?.int64Value ?? 0
+        result["motion_pose"] = revision
+        if pose["pending"] as? Bool == true { return result }
+        let map = (try? store.value("scene/household")) ?? [:]
+        if let camera = (map["cameras"] as? [String: Fields])?[id],
+           (camera["pose"] as? NSNumber)?.int64Value == revision {
+            result["motion_regions"] = camera["motion_regions"]
+        }
+        if let motion = try? store.value("runtime/video-motion/" + id),
+           (motion["pose"] as? NSNumber)?.int64Value == revision,
+           let tracks = motion["tracks"] as? [Fields] {
+            let time = now()
+            result["motion_tracks"] = tracks.filter { row in
+                guard let at = (row["at"] as? NSNumber)?.int64Value, time - at <= 120_000,
+                      let event = row["id"] as? String else { return false }
+                return (try? store.value("life/event-ended/" + event)) == nil
+            }
+        }
+        return result
     }
 
     private func terminals() -> [Fields] {
@@ -1141,11 +1161,11 @@ final class MeshNode {
             ?? live.first { $0.1.resources["household_assist_host"] as? String == "android" }?.0
     }
 
-    private func sendClip(_ frames: [CaptureFrame], from: Int64, to: Int64) async -> Bool {
+    private func sendClip(_ frames: [CaptureFrame], from: Int64, to: Int64, reason: String) async -> Bool {
         guard running, let peer = live.first(where: {
             $0.1.resources["ios_capture_analysis"] as? Bool == true && $0.1.resources["vision"] as? Bool == true
         }) else { return false }
-        let payload: Fields = ["start_ms":from,"end_ms":to,"frames":frames.map{
+        let payload: Fields = ["start_ms":from,"end_ms":to,"reason":reason,"frames":frames.map{
             ["time_ms":$0.time,"jpeg":$0.jpeg.base64EncodedString(),"score":$0.difference]
         }]
         do {

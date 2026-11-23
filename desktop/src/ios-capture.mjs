@@ -30,7 +30,7 @@ export async function receiveIOSClip(node, payload, sender) {
  }
  if(entry.job||end<=entry.end)return {accepted:false};
  entry.end=end;
- entry.job=entry.media.analyze(attention,{frames,start,end,reason:'ios_foreground',remoteKeyframes:true},
+ entry.job=entry.media.analyze(attention,{frames,start,end,reason:payload.reason==='stable_change_since_review'?'stable_change_since_review':'ios_foreground',remoteKeyframes:true},
   {meta:{audio_present:false,reason:'not_attached'}})
   .catch(error=>{if(node.running)node.record('video_error',{camera:sender,error:error.message})})
   .finally(()=>{entry.job=null});
