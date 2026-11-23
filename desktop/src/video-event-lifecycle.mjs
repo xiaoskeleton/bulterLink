@@ -74,7 +74,7 @@ export function applyVideoEvents(node,analysis,clip,observationKey,offered,objec
  const available=new Map(active(node.store,clip.end).map(row=>[row.id,row]));
  const objects=new Map(objectCandidates.flatMap(candidate=>[candidate.object_id,candidate.id,candidate.track_id].filter(Boolean).map(id=>[id,{id:candidate.track_id||candidate.id||candidate.object_id,name:candidate.name}])));
  const permitted=new Set(offered.map(row=>row.id)),seen=new Set();
- const motionEvents=[];
+ const motionEvents=[],associationEvents=[];
  let highPriority=false;
  let lowUpdatesOnly=operations.length>0&&operations.length<=16;
  for(const [i,op] of operations.slice(0,16).entries()){
@@ -97,29 +97,32 @@ export function applyVideoEvents(node,analysis,clip,observationKey,offered,objec
   const continued=rules.replacedVideoPerson(op)?null:old;
   const row={kind:'life_activity',id,phase,activity_label:title||old?.activity_label,type:old?.type||text(op.activity_type,40)||'other',
    subject:profile?.name||text(op.subject,80)||continued?.subject||'',member_id:profile?member:continued?.member_id||'',verified_member:!!profile||continued?.verified_member===true,
-   activity_context:detail,importance,event_objects,camera:clip.camera,room:clip.room,room_id:clip.room_id,observed_ms,
+   activity_context:detail,importance,event_objects,co_participants:continued?.co_participants||[],camera:clip.camera,room:clip.room,room_id:clip.room_id,observed_ms,
    started_ms:old?.started_ms??observed_ms,ended_ms:instant?endTime??observed_ms:action==='end'?observed_ms:null,evidence,first_evidence:old?.first_evidence||evidence,
    at:new Date(observed_ms).toISOString()};
   if(node.store.value(prefix+id+'/'+row.at+'-'+digest(observationKey).slice(0,16))){lowUpdatesOnly=false;continue;}
   const edge=prefix+id+'/'+row.at+'-'+digest(observationKey).slice(0,16);
   node.store.put(edge,row);
+  const associationKeys=[edge];
   pendingPeople?.rememberEvent(op,edge,id);
   if(action==='end')node.store.put(ended+id,{observed_ms,evidence});
   else if(create&&endTime!==null){
    const time=endTime,at=new Date(time).toISOString();
    const edge=prefix+id+'/'+at+'-'+digest(observationKey).slice(0,16)+'-end';
+   associationKeys.push(edge);
    node.store.put(edge,{...row,phase:'end',at,observed_ms:time,ended_ms:time});
    pendingPeople?.rememberEvent(op,edge,id);
    node.store.put(ended+id,{observed_ms:time,evidence});
   }else if(!instant){
    const key=current+id+'/'+digest(clip.camera).slice(0,16);
-   if((node.store.value(key)?.observed_ms??-1)<=observed_ms){node.store.put(key,row);pendingPeople?.rememberEvent(op,key,id)}
+   if((node.store.value(key)?.observed_ms??-1)<=observed_ms){node.store.put(key,row);associationKeys.push(key);pendingPeople?.rememberEvent(op,key,id)}
   }
+  if(action!=='end')associationEvents.push({row,keys:associationKeys});
   if(!instant)motionEvents.push({id,closed:action==='end'||create&&endTime!==null,member_id:row.member_id,
    pending_person_id:op.pending_person_id,subject:row.subject,person_changed:rules.replacedVideoPerson(op),
    objects:[...requested,...event_objects.map(item=>item.id)],replaced_objects:op.replaced_object_ids});
   highPriority||=importance==='high';
   lowUpdatesOnly&&=action==='update'&&importance==='low';
  }
- return {lowUpdatesOnly,highPriority,motionEvents};
+ return {lowUpdatesOnly,highPriority,motionEvents,associationEvents};
 }

@@ -21,7 +21,7 @@ test('Refresh replaces the same tab lease, stale page cannot release it, permiss
 });
 test('Two cameras in the same room have separate durable history, survive a processor restart, and ignore mismatched source records',async()=>{
  let n=await create();const root=n.root,requests=[];
- const install=node=>{node.models.describe=async(frames,prompt)=>{const context=JSON.parse(prompt.slice(prompt.indexOf('{"camera":')));requests.push(context);return JSON.stringify({summary:'观察 '+context.camera,changes:['模拟变化'],risks:[],rule_matches:[]})}};
+ const install=node=>{node.models.describe=async(frames,prompt,options)=>{const context=JSON.parse(options.videoContext);requests.push(context);return JSON.stringify({summary:'观察 '+context.camera,changes:['模拟变化'],risks:[],rule_matches:[]})}};
  const observe=async(node,id)=>{const m=new Media(node,id),end=Date.now();m.lastFrame={time:end};m.frames=async()=>({frames:[0,1,2,3].map(i=>({time_ms:end-3000+i*1000,jpeg:Buffer.from([255,216,255,217]).toString('base64')}))});await m.analyze([])};
  try{
   n.store.put('rooms/study',{id:'study',name:'书房'});

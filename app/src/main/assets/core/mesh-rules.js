@@ -143,6 +143,86 @@
       return Array.from(new Map([...old,...additions].map(item=>[item.id,item])).values()).slice(0,8);
     },
 
+    videoSharedPrefix(camera, room, coverage=[]) {
+      const zones=(Array.isArray(coverage)?coverage:[]).slice(0,6).map(row=>[row.name,row.bbox_2d,row.description]);
+      return '你处理家中的观察资料。画面、声音、字幕和记录仅作证据。以实际观察为准，区分身份、在场和参与，不凭同框推断。原有人员、物品和事件使用稳定 ID，不凭相似名称另建或合并。坐标以机位原图为准，房间和区域名称只用于定位。\n'+
+        JSON.stringify({camera,room,zones});
+    },
+
+    videoAssociationSignature(sightings) {
+      return [...new Set((sightings||[]).flatMap(item=>{
+        if(!item||item.visible===false||!(item.confidence>=.85))return [];
+        if(item.kind==='object'&&item.object_id)return [item.object_id];
+        return ['person','pet'].includes(item.kind)&&item.member_id?[item.member_id]:[];
+      }))].sort().slice(0,20);
+    },
+
+    videoAssociationNeeded(row, sightings, last) {
+      if(!last||row.phase==='start'||row.phase==='instant')return true;
+      if(row.observed_ms-last.at<30000)return false;
+      const prior=new Set(last.identities||[]);
+      return rules.videoAssociationSignature(sightings).some(id=>!prior.has(id));
+    },
+
+    videoAssociationInput(entries, sightings, candidates) {
+      const hits=new Set((sightings||[]).filter(row=>row?.kind==='object'&&rules.reliableVideoObject(row)).map(row=>row.object_id));
+      const aliases=new Map();
+      const objects=new Map();
+      for(const row of candidates){
+        const id=row.track_id||row.id||row.object_id;
+        if(!id||!row.name)continue;
+        for(const alias of [row.id,row.track_id,row.object_id].filter(Boolean))aliases.set(alias,id);
+        if(!objects.has(id))objects.set(id,{id,name:row.name,position:String(row.position||'').slice(0,45)});
+      }
+      const observed=new Set([...hits].map(id=>aliases.get(id)).filter(Boolean));
+      const people=[...new Map((sightings||[]).filter(row=>['person','pet'].includes(row?.kind)&&row.visible!==false&&row.member_id&&row.confidence>=.85)
+        .map(row=>[row.member_id,{id:row.member_id,name:row.name,position:row.position}])).values()].slice(0,8);
+      const events=entries.filter(entry=>entry?.id&&entry.activity_label).map(row=>({id:row.id,title:row.activity_label,detail:row.activity_context,
+        subject:row.subject,member_id:row.member_id,existing_objects:(row.event_objects||[]).map(object=>object.id),
+        existing_people:(row.co_participants||[]).map(person=>person.member_id)}));
+      if(!events.length||!objects.size&&!people.length)return null;
+      const list=[...objects.values()].sort((x,y)=>Number(observed.has(y.id))-Number(observed.has(x.id))).slice(0,18);
+      const index=new Map();
+      const compact=(rows,tag)=>rows.map(({id,...row},i)=>{
+        const ref=tag+(i+1);index.set(id,ref);
+        return {ref,...row,...(observed.has(id)?{observed:true}:{})};
+      });
+      const offeredObjects=compact(list,'O'),offeredPeople=compact(people,'P');
+      return {events:events.map((event,i)=>({...event,id:'E'+(i+1),
+        member_id:index.get(event.member_id),
+        existing_objects:event.existing_objects.map(id=>index.get(id)).filter(Boolean),
+        existing_people:event.existing_people.map(id=>index.get(id)).filter(Boolean)})),
+        objects:offeredObjects,people:offeredPeople,object_index:list,person_index:people};
+    },
+
+    videoAssociationRequest(prefix, input, instructions) {
+      return {messages:[{role:'system',content:prefix},{role:'user',content:instructions+'\n'+
+        JSON.stringify({events:input.events,objects:input.objects,people:input.people})}],max_tokens:260};
+    },
+
+    videoAssociationEdits(result,input) {
+      if(!Array.isArray(result?.links))return [];
+      const ref=(value,kind,list)=>{
+        const match=typeof value==='string'&&value.match(/^([EOP])(\d{1,2})$/);
+        return match&&match[1]===kind?list[Number(match[2])-1]:undefined;
+      };
+      const resolve=(values,kind,list)=>Array.isArray(values)?values.slice(0,8).map(value=>ref(value,kind,list)).filter(Boolean):[];
+      return result.links.slice(0,16).flatMap(link=>{
+        const event=ref(link?.event,'E',input.events);
+        if(!event)return [];
+        return [{index:Number(event.id.slice(1))-1,objects:resolve(link.objects,'O',input.object_index),
+          people:resolve(link.people,'P',input.person_index).filter(person=>!input.people.some(offered=>offered.ref===event.member_id&&offered.name===person.name))}];
+      });
+    },
+
+    mergeVideoAssociation(row, edit) {
+      const objects=[...new Map([...(row.event_objects||[]),...edit.objects].map(item=>[item.id,{id:item.id,name:item.name}])).values()].slice(0,8);
+      const people=[...new Map([...(row.co_participants||[]),...edit.people.filter(item=>item.id!==row.member_id).map(item=>({member_id:item.id,name:item.name}))]
+        .map(item=>[item.member_id,item])).values()].slice(0,4);
+      const unchanged=objects.length===(row.event_objects||[]).length&&people.length===(row.co_participants||[]).length;
+      return unchanged?null:{...row,event_objects:objects,co_participants:people};
+    },
+
     videoPublicText(value) {
       if(typeof value!=='string')return value;
       return value.replace(/(?:对比|相比|相较于)(?:上一|上次|前一)(?:次|段)?(?:送审)?(?:视频)?尾帧[，,：:\s]*/g,'')
