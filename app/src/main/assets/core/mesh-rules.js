@@ -67,6 +67,15 @@
       return results;
     },
 
+    observedPortraitFormatError(answer, count, frameCount, requireUnmatched = []) {
+      const parsed = portraitJson(answer);
+      if (!parsed || !Array.isArray(parsed.selections)) return '顶层必须是对象 {"selections":[]}，不能只返回数组';
+      if (parsed.selections.length && rules.observedPortraitSelections(answer,count,frameCount,requireUnmatched).length !== parsed.selections.length) {
+        return '每一项必须有有效的 candidate、frame、view、box；无匹配复查还需要 unmatched:true。无法确认的候选请省略';
+      }
+      return '';
+    },
+
     canCheckAnonymousPortrait(row) {
       if (!row || row.kind !== 'person' || row.member_id || row.member_identity ||
           row.visible === false || ['left','rear'].includes(row.person_track) ||

@@ -82,8 +82,10 @@ test('continued anonymous sightings reach portrait review without a nomination',
   assert.match(prompt,/"check_unmatched":true/);
   assert.equal(options.referenceCamera,n.id);
   assert.equal(options.references,undefined);
+  assert.throws(()=>options.validateReply('[{"frame_index":4,"unmatched":true}]'),/顶层必须是对象/);
   const candidate={candidate:1,frame:1,view:'side',box:[580,165,640,245],body:[570,160,650,380]};
   if(calls===2)candidate.unmatched=true;
+  if(calls===2)assert.doesNotThrow(()=>options.validateReply(JSON.stringify({selections:[candidate]})));
   return JSON.stringify({selections:[candidate]});
  };
  try{

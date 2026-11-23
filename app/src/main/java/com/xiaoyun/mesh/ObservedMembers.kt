@@ -169,7 +169,11 @@ internal class ObservedMembers(private val node: MeshNode) {
    }
    val prompt=node.app.assets.open("portrait-selection-prompt.txt").bufferedReader().use{it.readText()}+"\n"+
     JSONObject().put("frame_offsets_ms",JSONArray(sample.map{it.time-start})).put("hints",JSONArray(hints)).toString()
-   val answer=node.describeFrames(sample,prompt,attachMembers=anonymous.isNotEmpty(),maxTokens=420,keyframeMontage=false,referenceCamera=camera)
+   val answer=node.describeFrames(sample,prompt,attachMembers=anonymous.isNotEmpty(),maxTokens=420,keyframeMontage=false,referenceCamera=camera,validateReply={reply->
+    val result=node.meshKernel.call("observedPortraitFormatError",JSONArray().put(reply).put(rows.size).put(sample.size).put(requireUnmatched).toString())
+    val error=JSONArray("["+result+"]").getString(0)
+    require(error.isBlank()){error}
+   })
    val picks=JSONArray(node.meshKernel.call("observedPortraitSelections",JSONArray().put(answer).put(rows.size).put(sample.size).put(requireUnmatched).toString()))
    (0 until picks.length()).mapNotNull{index->
     val pick=picks.getJSONObject(index)

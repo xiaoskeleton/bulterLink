@@ -73,7 +73,11 @@ async function selectPortraits(node, rows, frames, start, camera, anonymous) {
   +'\n'+JSON.stringify({frame_offsets_ms:sample.map(frame=>frame.time_ms-start),hints});
  try {
   const answer=await node.models.describe(sample,prompt,{
-   ...(requireUnmatched.length?{referenceCamera:camera}:{references:[]}),maxTokens:420,keyframeMontage:false});
+   ...(requireUnmatched.length?{referenceCamera:camera}:{references:[]}),maxTokens:420,keyframeMontage:false,
+   validateReply:reply=>{
+    const error=rules.observedPortraitFormatError(reply,rows.length,sample.length,requireUnmatched);
+    if(error)throw Error(error);
+   }});
   return rules.observedPortraitSelections(answer,rows.length,sample.length,requireUnmatched).map(pick=>({
    row:rows[pick.candidate-1], frame:sample[pick.frame-1],
    region:box(pick.box), selectedHead:{bbox_2d:pick.box,head_view:pick.view,person_bbox_2d:pick.body}
