@@ -1,6 +1,8 @@
 import {appearanceSignature,appearanceDistance} from './appearance-similarity.mjs';
 import {crop} from './scene-knowledge.mjs';
 import {personBounds} from './video-person-track.mjs';
+import {mkdirSync,writeFileSync} from 'node:fs';
+import path from 'node:path';
 
 const week=7*86400000;
 const image=jpeg=>({type:'image_url',image_url:{url:'data:image/jpeg;base64,'+jpeg}});
@@ -58,6 +60,19 @@ export class PersonAppearance {
   })};
   if(!poses.includes(pose))throw Error('无效的姿势');
   const sample=at==null?this.currentSample(memberId,pose):[...this.samples(memberId,pose,true),...this.samples(memberId,pose,false)].find(s=>s.at===at);
+  if(action==='promote'&&Number.isSafeInteger(at)&&at>0){
+   const id='supplement-'+pose+'-'+at,stem='people/'+memberId+'/media/';
+   if(!this.n.store.value(stem+id)){
+    if(!sample)throw Error('补充档案样本不存在');
+    const dir=path.join(this.n.root,'members',memberId,'images'),file=id+'.jpg';
+    mkdirSync(dir,{recursive:true});
+    writeFileSync(path.join(dir,file),Buffer.from(sample.jpeg,'base64'));
+    this.n.store.put(stem+id,{id,member_id:memberId,type:'image/jpeg',file,asset_owner_id:this.n.id,
+     input_device_id:sample.input_device_id||'',captured_at:new Date(at).toISOString()});
+   }
+   if(sample){this.n.store.put('person-appearance/sample-removed/'+memberId+'/'+pose+'/'+at,{at:Date.now()});this.n.store.put(sample.key,null,{deleted:true})}
+   return {ok:true,id};
+  }
   if(action==='get'&&sample&&(at==null||sample.at===at))return {data:sample.jpeg,type:'image/jpeg'};
   if(action==='delete'&&at!=null){
    if(sample){this.n.store.put('person-appearance/sample-removed/'+memberId+'/'+pose+'/'+at,{at:Date.now()});this.n.store.put(sample.key,null,{deleted:true})}

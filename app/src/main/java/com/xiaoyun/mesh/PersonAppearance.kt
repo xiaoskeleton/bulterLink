@@ -63,6 +63,17 @@ internal class PersonAppearance(private val node:MeshNode){
   val pose=b.optString("pose")
   require(pose in poses){"无效的姿势"}
   val selected=if(b.has("at"))(samples(id,pose,true)+samples(id,pose,false)).firstOrNull{it.value.optLong("at")==b.optLong("at")}else currentSample(id,pose)
+  if(action=="promote"&&b.optLong("at")>0){
+   val at=b.getLong("at")
+   val mediaId="supplement-$pose-$at"
+   if(node.store.get("people/$id/media/$mediaId")?.optBoolean("deleted")!=false){
+    val image=requireNotNull(selected?.value){"补充档案样本不存在"}
+    node.memberAssets.saveMedia(id,JSONObject().put("media_id",mediaId).put("type","image/jpeg").put("data",image.getString("jpeg"))
+     .put("captured_at",Instant.ofEpochMilli(at).toString()).put("input_device_id",image.optString("input_device_id")))
+   }
+   if(selected!=null){saveKey("person-appearance/sample-removed/$id/$pose/$at",JSONObject().put("at",System.currentTimeMillis()));saveKey(selected.key,null)}
+   return JSONObject().put("ok",true).put("id",mediaId)
+  }
   if(action=="delete"&&b.has("at")){
    if(selected!=null){saveKey("person-appearance/sample-removed/$id/$pose/"+b.optLong("at"),JSONObject().put("at",System.currentTimeMillis()));saveKey(selected.key,null)}
    return JSONObject().put("deleted",true)

@@ -33,7 +33,8 @@ test('complete side profiles register a stranger and can continue across a turn 
  let reviews=0;
  n.models.describe=async(crops,prompt,options)=>{
   assert(crops.every(crop=>crop.jpeg&&crop.jpeg!==frame.jpeg));
-  assert.deepEqual(options.references,[]);
+  if(reviews===0)assert.deepEqual(options.references,[]);
+  else assert.equal(options.referenceCamera,camera);
   assert.match(prompt,/陌生人候选照/);
   reviews++;
   return reviews===1?'{"accepted":[1]}':'{"accepted":[]}';
@@ -124,7 +125,7 @@ test('a usable portrait opens one stranger profile and a better frame upgrades i
   assert.equal(n.store.value(stem+'appearance').portrait_verified,false);
   assert.equal(track.candidates(start+3000,3,()=>true)[0].member_id,id);
   const next=frame(230,start+3000);
-  const later={...row,member_identity:undefined,head_view:'front',person_track:'continued'};
+  const later={...row,member_identity:undefined,head_view:'three_quarter',person_track:'continued'};
   await observeNewMembers(n,{sightings:[later]},[next],n.id,next.time_ms);
   assert.equal(calls,1);
   later.identity_basis='observed_head';
@@ -132,11 +133,41 @@ test('a usable portrait opens one stranger profile and a better frame upgrades i
   assert.equal(calls,2);
   assert.equal(later.member_id,id);
   assert.equal(n.store.value(stem+'appearance').portrait_verified,true);
-  assert.match(n.store.value(stem+'appearance').media_id,/^portrait-/);
+  const sideId=n.store.value(stem+'appearance').media_id;
+  assert.match(sideId,/^portrait-/);
+  assert.equal(n.domain.media(id).find(m=>m.id===sideId).supplemental,true);
+  assert.equal(n.domain.memberSummary().members[id].photos,1);
   assert.equal(n.store.value(stem+'media/first').enabled,false);
   assert.equal(n.store.value(stem+'profile').first_seen_ms,start);
   await observeNewMembers(n,{sightings:[later]},[next],n.id,next.time_ms+40000);
   assert.equal(calls,2);
+  const front=frame(175,start+45000);
+  await observeNewMembers(n,{sightings:[{...later,head_view:'front'}]},[front],n.id,front.time_ms);
+  const frontId=n.store.value(stem+'appearance').media_id;
+  assert.notEqual(frontId,sideId);
+  assert.equal(n.store.value(stem+'appearance').portrait_view,'front');
+  await n.domain.memberUpdate({memberId:id,id:frontId,action:'media.promote'});
+  assert.equal(n.domain.media(id).find(m=>m.id===frontId).supplemental,false);
+  assert.equal(n.store.value(stem+'appearance').media_id,frontId);
+  assert.equal(n.domain.memberSummary().members[id].photos,2);
+ }finally{n.store.close()}
+});
+
+test('promoting a body supplement preserves the original and removes it from supplements',async()=>{
+ const n=make(),id='fixture-member',at=Date.now();
+ const source='person-appearance/pending/'+id+'/side/'+at;
+ const jpeg=Buffer.from('example photograph').toString('base64');
+ n.store.put('people/'+id+'/profile',{id,kind:'person',name:'测试成员'});
+ n.store.put(source,{at,jpeg,pose:'side',input_device_id:'fixture-camera'});
+ try{
+  const request={memberId:id,pose:'side',at,action:'promote'};
+  const result=n.personAppearance.assets(request);
+  assert.deepEqual(n.personAppearance.assets(request),result);
+  assert.deepEqual(n.personAppearance.assets({memberId:id}).items,[]);
+  assert(!n.store.value('people/'+id+'/appearance'));
+  assert.equal(n.domain.memberSummary().members[id].photos,1);
+  const media=await n.domain.assetRead({memberId:id,id:result.id,kind:'media'});
+  assert.equal(media.data,jpeg);
  }finally{n.store.close()}
 });
 

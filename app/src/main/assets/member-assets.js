@@ -18,37 +18,50 @@ function manageObservedMember(person,dialog,action){
   confirmation.remove();dialog.remove();await render({force:true});
  },action==='merge'?'primary':'danger')));
 }
-async function showMemberAppearanceSupplements(pane,memberId){
+async function showMemberAppearanceSupplements(pane,memberId,media,includeBody,onPromoted){
  const list=el('div',undefined,'member-appearance-samples'),status=el('p','正在读取补充档案…','muted');
  status.setAttribute('role','status');pane.append(status,list);
  try{
-  const {items=[]}=await api('member.appearance.supplement',{memberId});
+  const {items=[]}=includeBody?await api('member.appearance.supplement',{memberId}):{};
+  const photos=[...items,...media.map(item=>({...item,pose:item.portrait_view,at:Date.parse(item.captured_at)}))]
+   .sort((a,b)=>(b.at||0)-(a.at||0));
   if(!pane.isConnected)return;
-  status.textContent=items.length?'':'暂无补充照片。';
-  for(const item of items){
+  status.textContent=photos.length?'':'暂无补充照片。';
+  for(const item of photos){
    const card=el('article',undefined,'member-photo-tile photo-ready'),figure=el('button',undefined,'member-photo-open'),photo=el('img');
-   const pose=item.pose==='rear'?'背影':'侧影';
+   const pose={rear:'背影',side:'侧影',front:'正脸',three_quarter:'斜侧脸',rear_oblique:'后斜侧影'}[item.pose]||'补充照片';
    figure.type='button';figure.setAttribute('aria-label','查看'+pose);photo.alt=pose;figure.append(photo);
    const request={memberId,pose:item.pose};
-   api('member.appearance.supplement',{...request,at:item.at,action:'get'}).then(asset=>{if(card.isConnected)photo.src='data:'+asset.type+';base64,'+asset.data}).catch(()=>{photo.alt=pose+'暂不可用'});
+   const read=item.id?api('member.assets.thumbnail',{memberId,id:item.id}):api('member.appearance.supplement',{...request,at:item.at,action:'get'});
+   read.then(asset=>{if(card.isConnected)photo.src='data:'+asset.type+';base64,'+asset.data}).catch(()=>{photo.alt=pose+'暂不可用'});
    figure.onclick=()=>{
     if(!photo.getAttribute('src'))return;
     const viewer=modal(pose,{stack:true}),large=el('img',undefined,'appearance-enlargement');large.src=photo.src;large.alt=pose;
     viewer.append(large,el('p',recordTimestamp(item.at),'muted'));
    };
    const footer=el('div',undefined,'photo-tile-footer');
-   footer.append(el('strong',pose),el('small',recordTimestamp(item.at)));
+   footer.append(el('strong',pose),el('small',item.at?recordTimestamp(item.at):'日期未记录'));
+   if(item.primary)card.append(el('span','当前形象','photo-primary-badge'));
    if(item.pending)footer.append(el('small','待归档审核'));
    if(item.clothing)footer.append(el('small',item.clothing));
    const remove=btn('删除',()=>{
     const confirmation=modal('删除补充档案',{stack:true});
     confirmation.append(el('p','确定删除这张'+pose+'补充照片？'),toolbar(btn('取消',()=>confirmation.remove()),btn('确认删除',async()=>{
-     await api('member.appearance.supplement',{...request,at:item.at,action:'delete'});
+     if(item.id)await api('member.assets.update',{memberId,id:item.id,action:'media.remove'});
+     else await api('member.appearance.supplement',{...request,at:item.at,action:'delete'});
      confirmation.remove();card.remove();
      if(!list.childElementCount)status.textContent='暂无补充照片。';
     },'danger')));
    });
-   const actions=el('div',undefined,'photo-tile-actions');actions.append(remove);footer.append(actions);
+   const promote=btn('转为正式照片',async()=>{
+    promote.disabled=true;
+    try{
+     if(item.id)await api('member.assets.update',{memberId,id:item.id,action:'media.promote'});
+     else await api('member.appearance.supplement',{...request,at:item.at,action:'promote'});
+     await onPromoted();
+    }finally{promote.disabled=false}
+   });
+   const actions=el('div',undefined,'photo-tile-actions');actions.append(promote,remove);footer.append(actions);
    card.append(figure,footer);list.append(card);
   }
  }catch(error){if(pane.isConnected)status.textContent=error.message}
@@ -62,7 +75,7 @@ async function memberAssetsPanel(memberId){
   if(active==='资料'){
    d.classList.add('member-profile-dialog');const editor=el('div',undefined,'person-editor'),identity=el('aside',undefined,'person-identity'),portrait=el('div',undefined,'person-editor-portrait'),appearance=state.data['people/'+memberId+'/appearance'];
    if(appearance){const photo=el('img');photo.alt=person.name;memberPortrait(photo,memberId,appearance);portrait.append(photo)}else{const symbol=el('span');symbol.innerHTML=terminalIcon(person.kind==='pet'?'pet':'person');portrait.append(symbol)}
-   const counts=el('div',undefined,'person-asset-counts'),known=memberSummaryCache[memberId]||(loading?null:{voices:info.voices.length,photos:info.media.filter(m=>m.type!=='video/mp4').length,videos:info.media.filter(m=>m.type==='video/mp4').length});
+   const counts=el('div',undefined,'person-asset-counts'),known=memberSummaryCache[memberId]||(loading?null:{voices:info.voices.length,photos:info.media.filter(m=>m.type!=='video/mp4'&&!m.supplemental).length,videos:info.media.filter(m=>m.type==='video/mp4').length});
    const canVoice=person.kind!=='pet'&&person.status!=='observed';
    paintMemberCounts(counts,known,(key)=>{active=key==='voices'?'声纹':'形象';appearanceTab='gallery';return paint()},canVoice);
    identity.append(portrait,el('small',person.status==='observed'?'未登记档案':person.kind==='pet'?'宠物伙伴':'家庭成员'),counts);
@@ -95,7 +108,8 @@ async function memberAssetsPanel(memberId){
   d.classList.remove('member-profile-dialog');
   if(active==='声纹'){sourceChoice('audio','录音来源',audioDevice,v=>audioDevice=v);pane.append(toolbar(btn('录入声纹',async()=>{if(!audioDevice)throw Error('没有在线收音设备');await memberVoiceCapture(memberId,audioDevice,reload)},'primary'),btn('停止收听',()=>api('member.assets.stop'))),el('h3','已录入 '+info.voices.length+' 段'));
    for(const sample of info.voices){const row=el('section',undefined,'asset-row');row.append(el('strong',date(sample.recorded_at)+(sample.enabled?'':' · 已停用')),el('p',sample.source_label||sample.input_device_id||'来源设备未知','muted'));if(sample.duration_ms)row.append(el('small',(sample.duration_ms/1000).toFixed(1)+' 秒'));const play=btn('收听原录音',()=>api('member.assets.play',{memberId,id:sample.id,kind:'voice'}));play.disabled=!sample.has_audio;if(sample.audio_note)row.append(el('small',sample.audio_note));row.append(toolbar(play,btn(sample.enabled?'停用':'启用',async()=>{await api('member.assets.update',{memberId,id:sample.id,action:'voice.enable',enabled:!sample.enabled});await reload()}),removeButton('移除','voice.remove',sample.id)));pane.append(row)}return}
-  if(person.kind!=='pet'&&person.status!=='observed'){
+  const formalMedia=info.media.filter(item=>!item.supplemental);
+  if(person.kind!=='pet'){
    const switcher=el('div',undefined,'member-tabs member-appearance-tabs');
    switcher.setAttribute('aria-label','形象资料分类');
    for(const [key,label] of [['gallery','照片与视频'],['supplement','补充档案']]){
@@ -103,16 +117,18 @@ async function memberAssetsPanel(memberId){
     tab.setAttribute('aria-pressed',String(appearanceTab===key));switcher.append(tab);
    }
    pane.append(switcher);
-   if(appearanceTab==='supplement'){showMemberAppearanceSupplements(pane,memberId);return}
+   if(appearanceTab==='supplement'){showMemberAppearanceSupplements(pane,memberId,info.media.filter(item=>item.supplemental),person.status!=='observed',async()=>{
+    appearanceTab='gallery';delete memberSummaryCache[memberId];await reload();scheduleRefresh();notify('已移到照片与视频');
+   });return}
   }
-  sourceChoice('video','采集来源',videoDevice,v=>videoDevice=v);pane.append(toolbar(btn('拍摄照片',async()=>{if(!videoDevice)throw Error('没有在线摄像头');memberPhotoCapture(memberId,videoDevice,reload)},'primary'),btn('录制视频',async()=>{if(!videoDevice)throw Error('没有在线摄像头');await api('member.enroll.media',{memberId,video:true,device:videoDevice});await reload()})),el('small',info.media.length+' 份形象资料','gallery-summary'));
+  sourceChoice('video','采集来源',videoDevice,v=>videoDevice=v);pane.append(toolbar(btn('拍摄照片',async()=>{if(!videoDevice)throw Error('没有在线摄像头');memberPhotoCapture(memberId,videoDevice,reload)},'primary'),btn('录制视频',async()=>{if(!videoDevice)throw Error('没有在线摄像头');await api('member.enroll.media',{memberId,video:true,device:videoDevice});await reload()})),el('small',formalMedia.length+' 份形象资料','gallery-summary'));
   const gallery=el('div',undefined,'member-photo-wall'),queue=[];let fetching=0;pane.append(gallery);
   function pump(){while(fetching<2&&queue.length){const job=queue.shift();if(!job.tile.isConnected||active!=='形象')continue;fetching++;api('member.assets.thumbnail',{memberId,id:job.item.id}).then(asset=>{if(!job.tile.isConnected)return;job.image.src='data:'+asset.type+';base64,'+asset.data;job.image.onload=()=>job.tile.classList.add('photo-ready')}).catch(e=>{job.tile.classList.add('photo-error');job.image.alt=e.message}).finally(()=>{fetching--;pump()})}}
   async function zoom(item){const viewer=el('div',undefined,'member-media-viewer'),close=btn('×',()=>viewer.remove(),'media-viewer-close'),content=el('div',undefined,'media-viewer-content');close.setAttribute('aria-label','关闭大图');content.append(el('p','正在读取原件…'));viewer.append(close,content);viewer.onclick=e=>{if(e.target===viewer)viewer.remove()};viewer.onkeydown=e=>{if(e.key==='Escape'){e.stopPropagation();viewer.remove()}};d.append(viewer);close.focus();try{const asset=await api('member.assets.get',{memberId,id:item.id,kind:'media'});if(!viewer.isConnected)return;const media=el(item.type==='video/mp4'?'video':'img');media.src='data:'+asset.type+';base64,'+asset.data;if(item.type==='video/mp4'){media.controls=true;media.autoplay=true}media.alt='形象原件';content.replaceChildren(media,el('small',date(item.captured_at)+' · '+(item.source_label||'来源未知')))}catch(e){content.replaceChildren(el('p',e.message))}}
   if(typeof IntersectionObserver!=='undefined')galleryObserver=new IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting){galleryObserver.unobserve(entry.target);const job=entry.target._photoJob;if(job)queue.push(job)}pump()},{root:d,rootMargin:'180px'});
-  for(const item of info.media){const tile=el('article',undefined,'member-photo-tile'),video=item.type==='video/mp4',visual=el('button',undefined,'member-photo-open');visual.setAttribute('aria-label',video?'播放形象视频':'放大照片');visual.onclick=()=>zoom(item);if(video){visual.innerHTML=terminalIcon('camera');visual.append(el('span','播放视频'));tile.classList.add('video-tile')}else{const image=el('img');image.alt='形象照片';image.decoding='async';visual.append(image);tile._photoJob={tile,item,image}}tile.append(visual);if(item.primary)tile.append(el('span','当前形象','photo-primary-badge'));
+  for(const item of formalMedia){const tile=el('article',undefined,'member-photo-tile'),video=item.type==='video/mp4',visual=el('button',undefined,'member-photo-open');visual.setAttribute('aria-label',video?'播放形象视频':'放大照片');visual.onclick=()=>zoom(item);if(video){visual.innerHTML=terminalIcon('camera');visual.append(el('span','播放视频'));tile.classList.add('video-tile')}else{const image=el('img');image.alt='形象照片';image.decoding='async';visual.append(image);tile._photoJob={tile,item,image}}tile.append(visual);if(item.primary)tile.append(el('span','当前形象','photo-primary-badge'));
    const foot=el('div',undefined,'photo-tile-footer');const stamp=el('small',item.captured_at?new Date(item.captured_at).toLocaleDateString('zh-CN'):'日期未记录');stamp.title=date(item.captured_at)+' · '+(item.source_label||item.input_device_id||'来源未知');foot.append(stamp);const actions=el('div',undefined,'photo-tile-actions');if(!item.primary)actions.append(btn('设为形象',async()=>{await api('member.assets.update',{memberId,id:item.id,action:'media.primary'});memberPortraits.clear();await reload();scheduleRefresh()}));actions.append(removeButton('移除','media.remove',item.id));foot.append(actions);tile.append(foot);gallery.append(tile);if(!video){if(galleryObserver)galleryObserver.observe(tile);else queue.push(tile._photoJob)}}pump();
-  if(!info.media.length&&!loading)pane.append(el('p','还没有形象照片，拍一张即可开始。','muted'));
+  if(!formalMedia.length&&!loading)pane.append(el('p','还没有形象照片，拍一张即可开始。','muted'));
 
  }
  async function reload(){const revision=++loadRevision,info=await api('member.assets.list',{memberId});if(revision!==loadRevision)return;loading=false;if(d.isConnected){if(active==='资料'&&(profileDirty||d.contains(document.activeElement)&&document.activeElement.matches('input,textarea'))){infoCache=info;memberDetailsCache.set(memberId,info)}else await paint(info)}}

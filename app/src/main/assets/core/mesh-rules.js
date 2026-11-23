@@ -101,12 +101,29 @@
       return {accepted, usable:indices(parsed && parsed.usable).filter(id => !accepted.includes(id))};
     },
 
-    canImproveObservedPortrait(row, profile, appearance) {
+    isSupplementalPortrait(media) {
+      return !!media && (media.supplemental === true ||
+        (media.supplemental === undefined && media.portrait_verified === true && /^portrait-/.test(media.id || '')));
+    },
+
+    portraitPriority(view, verified) {
+      return (verified ? 10 : 0) + Math.max(0,['rear_oblique','side','three_quarter','front'].indexOf(view));
+    },
+
+    canImproveObservedPortrait(row, profile, appearance, samples = []) {
       return !!row && row.kind === 'person' && row.visible !== false && row.person_track !== 'left' &&
         ['observed_head','continuous_visual_track','appearance_review','face'].includes(row.identity_basis) &&
-        !!profile && profile.status === 'observed' && !!appearance && appearance.portrait_verified === false &&
-        appearance.media_id === 'first' && rules.observedHeadBounds(row.bbox_2d) &&
-        ['front','three_quarter','side','rear_oblique'].includes(row.head_view);
+        !!profile && (profile.status === 'observed' || (profile.status === 'family' && /^observed-/.test(profile.id || ''))) &&
+        rules.observedHeadBounds(row.bbox_2d) && ['front','three_quarter','side','rear_oblique'].includes(row.head_view) &&
+        !samples.some(photo=>photo.portrait_verified === true && photo.portrait_view === row.head_view) &&
+        !(appearance && appearance.portrait_verified === true && appearance.portrait_view === row.head_view);
+    },
+
+    preferObservedAvatar(appearance, view) {
+      if (!appearance) return true;
+      if (appearance.portrait_manual === true || !/^(first$|portrait-)/.test(appearance.media_id || '')) return false;
+      const previous = rules.portraitPriority(appearance.portrait_view, appearance.portrait_verified !== false);
+      return rules.portraitPriority(view,true) > previous;
     },
 
     observedHeadBounds(bounds) {
