@@ -89,17 +89,17 @@ async function selectPortraits(node, rows, frames, start, anonymous) {
 }
 
 async function verifyPortraits(node, crops, camera, anonymous) {
- if (!crops.length) return {accepted:[],usable:[]};
+ if (!crops.length) return {accepted:[],usable:[],distinct:[]};
  const compare=crops.flatMap((candidate,index)=>anonymous.has(candidate.row)?[index+1]:[]);
  const prompt = readFileSync(path.join(node.project, 'app/src/main/assets/portrait-verification-prompt.txt'), 'utf8')
   +(compare.length?'\n需先排除已有成员和陌生档案的候选编号：'+compare.join('、'):'');
  try {
   const answer = await node.models.describe(crops.map(candidate => ({jpeg:candidate.jpeg})), prompt,
-   {...(compare.length?{referenceCamera:camera}:{references:[]}),maxTokens:80,keyframeMontage:false});
+   {...(compare.length?{referenceCamera:camera}:{references:[]}),maxTokens:compare.length?180:80,keyframeMontage:false});
   return rules.reviewObservedPortraits(answer,crops.length);
  } catch (error) {
   node.log('observed_portrait_review', error.message);
-  return {accepted:[],usable:[]};
+  return {accepted:[],usable:[],distinct:[]};
  }
 }
 
@@ -177,9 +177,10 @@ export async function observeNewMembers(node,analysis,frames,camera,start,tracki
  }
  const pending=candidates.filter(candidate=>candidate.person&&(candidate.upgrade||!node.store.value(key(candidate.id))));
  const knownPerson=Object.values(node.store.prefix('people/%/profile',200))
-  .some(profile=>profile.kind==='person'&&!['removed','merged'].includes(profile.status));
+  .some(profile=>profile.kind==='person'&&!['removed','merged'].includes(profile.status)&&
+   (node.store.value('people/'+profile.id+'/appearance')||node.domain.media(profile.id).some(photo=>photo.type==='image/jpeg')));
  const compare=knownPerson?new Set([...anonymous,...pending.filter(candidate=>!candidate.upgrade).map(candidate=>candidate.row)]):anonymous;
- const {accepted,usable}=await verifyPortraits(node,pending,camera,compare);
+ const {accepted,usable,distinct}=await verifyPortraits(node,pending,camera,compare);
  for(const candidate of candidates){
   const {row,person,frame,jpeg,fingerprint,id,selectedHead,upgrade}=candidate;
   let profile=node.store.value(key(id));
@@ -196,6 +197,7 @@ export async function observeNewMembers(node,analysis,frames,camera,start,tracki
    continue;
   }
   if(index&&!verified&&!usable.includes(index))continue;
+  if(index&&knownPerson&&compare.has(row)&&!distinct.includes(index))continue;
   if(profile?.status==='removed')continue;
   if(profile?.status==='merged'){
    const visited=new Set([id]);

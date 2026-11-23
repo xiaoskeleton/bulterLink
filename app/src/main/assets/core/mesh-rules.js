@@ -98,7 +98,8 @@
       const indices = rows => Array.isArray(rows)
         ? Array.from(new Set(rows.filter(id => Number.isInteger(id) && id >= 1 && id <= count))) : [];
       const accepted = indices(parsed && parsed.accepted);
-      return {accepted, usable:indices(parsed && parsed.usable).filter(id => !accepted.includes(id))};
+      return {accepted, usable:indices(parsed && parsed.usable).filter(id => !accepted.includes(id)),
+        distinct:indices(parsed && parsed.distinct)};
     },
 
     isSupplementalPortrait(media) {

@@ -105,6 +105,29 @@ test('continued anonymous sightings reach portrait review without a nomination',
  }finally{n.store.close()}
 });
 
+test('a usable distant face that cannot be distinguished from a known person stays anonymous',async()=>{
+ const {observeNewMembers}=await import('../src/observed-members.mjs');
+ const n=make(),start=Date.now();
+ const frame={time_ms:start,jpeg:Buffer.concat([Buffer.from('P6\n320 240\n255\n'),Buffer.alloc(320*240*3,170)]).toString('base64')};
+ const row={kind:'person',name:'待确认',visible:true,confidence:.85,member_identity:'new',
+  head_view:'side',bbox_2d:[420,250,475,345],frame_offset_ms:0};
+ n.store.put('people/known/profile',{id:'known',kind:'person',status:'family'});
+ n.store.put('people/known/appearance',{media_id:'first'});
+ let distinct=[];
+ n.models.describe=async(_frames,prompt,options)=>{
+  assert.match(prompt,/需先排除已有成员/);
+  assert.equal(options.referenceCamera,n.id);
+  return JSON.stringify({accepted:[],usable:[1],distinct});
+ };
+ try{
+  await observeNewMembers(n,{sightings:[row]},[frame],n.id,start);
+  assert.equal(row.member_id,undefined);
+  distinct=[1];
+  await observeNewMembers(n,{sightings:[row]},[frame],n.id,start);
+  assert.match(row.member_id,/^observed-/);
+ }finally{n.store.close()}
+});
+
 test('a usable portrait opens one stranger profile and a better frame upgrades its reference',async()=>{
  const {observeNewMembers}=await import('../src/observed-members.mjs');
  const {VideoPersonTrack}=await import('../src/video-person-track.mjs');

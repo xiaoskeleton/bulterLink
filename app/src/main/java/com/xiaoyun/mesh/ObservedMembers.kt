@@ -147,7 +147,7 @@ internal class ObservedMembers(private val node: MeshNode) {
 
  private data class PortraitCrop(val row:JSONObject,val frame:ContinuousCamera.Frame,val region:DoubleArray,val selection:JSONObject?=null)
  private data class Candidate(val crop:PortraitCrop,val person:Boolean,val jpeg:String,val id:String,val fingerprint:String,val upgrade:Boolean)
- internal data class PortraitReview(val accepted:Set<Int> = emptySet(),val usable:Set<Int> = emptySet())
+ internal data class PortraitReview(val accepted:Set<Int> = emptySet(),val usable:Set<Int> = emptySet(),val distinct:Set<Int> = emptySet())
  private val portraitAttempts=HashMap<String,Long>()
  private val anonymousChecks=HashMap<String,Long>()
 
@@ -190,13 +190,13 @@ internal class ObservedMembers(private val node: MeshNode) {
    val prompt=node.app.assets.open("portrait-verification-prompt.txt").bufferedReader().use{it.readText()}+
     if(compare.isNotEmpty())"\n需先排除已有成员和陌生档案的候选编号："+compare.joinToString("、") else ""
    val frames=photos.mapIndexed{index,jpeg->ContinuousCamera.Frame(index.toLong(),Base64.decode(jpeg,Base64.DEFAULT))}
-   val answer=node.describeFrames(frames,prompt,attachMembers=compare.isNotEmpty(),maxTokens=80,keyframeMontage=false,referenceCamera=camera)
+   val answer=node.describeFrames(frames,prompt,attachMembers=compare.isNotEmpty(),maxTokens=if(compare.isEmpty())80 else 180,keyframeMontage=false,referenceCamera=camera)
    val decisions=JSONObject(node.meshKernel.call("reviewObservedPortraits",JSONArray().put(answer).put(photos.size).toString()))
    fun indices(field:String):Set<Int>{
     val rows=decisions.getJSONArray(field)
     return (0 until rows.length()).map(rows::getInt).toSet()
    }
-   PortraitReview(indices("accepted"),indices("usable"))
+   PortraitReview(indices("accepted"),indices("usable"),indices("distinct"))
   }.onFailure{android.util.Log.w("ObservedMembers","Could not verify enrollment portraits",it)}.getOrDefault(PortraitReview())
  }
 
@@ -286,7 +286,13 @@ internal class ObservedMembers(private val node: MeshNode) {
   val pending=candidates.filter{it.person&&(it.upgrade||value(profileKey(it.id))==null)}
   val photos=pending.map{it.jpeg}
   val profiles=node.store.prefix("people/%/profile",200)
-  val knownPerson=profiles.keys().asSequence().mapNotNull(profiles::optJSONObject).any{it.optString("kind")=="person"&&it.optString("status") !in setOf("removed","merged")}
+  val knownPerson=profiles.keys().asSequence().mapNotNull(profiles::optJSONObject).any{
+   val id=it.optString("id")
+   it.optString("kind")=="person"&&it.optString("status") !in setOf("removed","merged")&&
+    (value("people/$id/appearance")!=null||node.store.prefix("people/$id/media/",32).let{photos->
+     photos.keys().asSequence().any{key->photos.optJSONObject(key)?.optString("type")=="image/jpeg"}
+    })
+  }
   val compare=pending.mapIndexedNotNull{index,candidate->if(candidate.crop.row in anonymous||knownPerson&&!candidate.upgrade)index+1 else null}
   val review=if(photos.isEmpty()) PortraitReview() else verify?.invoke(photos)?:verifyPortraits(photos,camera,compare)
   for(candidate in candidates){
@@ -303,6 +309,7 @@ internal class ObservedMembers(private val node: MeshNode) {
     continue
    }
    if(index!=0&&!verified&&index !in review.usable)continue
+   if(index!=0&&knownPerson&&index in compare&&index !in review.distinct)continue
    val kind = row.getString("kind")
    var profile = value(profileKey(id))
    if (profile?.optString("status") == "removed") continue
