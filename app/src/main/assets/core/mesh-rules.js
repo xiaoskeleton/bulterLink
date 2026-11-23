@@ -66,10 +66,20 @@
       return results;
     },
 
-    approvedObservedHeads(answer, count) {
+    reviewObservedPortraits(answer, count) {
       const parsed = portraitJson(answer);
-      if (!parsed || !Array.isArray(parsed.accepted)) return [];
-      return Array.from(new Set(parsed.accepted.filter(id => Number.isInteger(id) && id >= 1 && id <= count)));
+      const indices = rows => Array.isArray(rows)
+        ? Array.from(new Set(rows.filter(id => Number.isInteger(id) && id >= 1 && id <= count))) : [];
+      const accepted = indices(parsed && parsed.accepted);
+      return {accepted, usable:indices(parsed && parsed.usable).filter(id => !accepted.includes(id))};
+    },
+
+    canImproveObservedPortrait(row, profile, appearance) {
+      return !!row && row.kind === 'person' && row.visible !== false && row.person_track !== 'left' &&
+        ['observed_head','continuous_visual_track','appearance_review','face'].includes(row.identity_basis) &&
+        !!profile && profile.status === 'observed' && !!appearance && appearance.portrait_verified === false &&
+        appearance.media_id === 'first' && rules.observedHeadBounds(row.bbox_2d) &&
+        ['front','three_quarter','side','rear_oblique'].includes(row.head_view);
     },
 
     observedHeadBounds(bounds) {

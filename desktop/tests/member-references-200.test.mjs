@@ -34,7 +34,7 @@ test('complete side profiles register a stranger and can continue across a turn 
  n.models.describe=async(crops,prompt,options)=>{
   assert(crops.every(crop=>crop.jpeg&&crop.jpeg!==frame.jpeg));
   assert.deepEqual(options.references,[]);
-  assert.match(prompt,/即将保存/);
+  assert.match(prompt,/陌生人候选照/);
   reviews++;
   return reviews===1?'{"accepted":[1]}':'{"accepted":[]}';
  };
@@ -65,6 +65,42 @@ test('complete side profiles register a stranger and can continue across a turn 
   delete later.member_identity;
   await verifyVideoPeople(n,{sightings:[later]},[next],next.time_ms,[side.member_id],{track,pose,prior:[]});
   assert.equal(later.identity_basis,'observed_head');
+ }finally{n.store.close()}
+});
+
+test('a usable portrait opens one stranger profile and a better frame upgrades its reference',async()=>{
+ const {observeNewMembers}=await import('../src/observed-members.mjs');
+ const {VideoPersonTrack}=await import('../src/video-person-track.mjs');
+ const n=make(),track=new VideoPersonTrack(),start=Date.now();
+ const frame=(shade,time_ms)=>({time_ms,jpeg:Buffer.concat([Buffer.from('P6\n320 240\n255\n'),Buffer.alloc(320*240*3,shade)]).toString('base64')});
+ const row={kind:'person',name:'匿名人员',visible:true,confidence:.95,member_identity:'new',
+  head_view:'side',bbox_2d:[140,170,310,430],person_bbox_2d:[125,155,435,860],frame_offset_ms:0};
+ const a={sightings:[row]},first=frame(100,start);
+ let calls=0;
+ n.models.describe=async()=>{
+  calls++;
+  return calls===1?'{"accepted":[],"usable":[1]}':'{"accepted":[1],"usable":[]}';
+ };
+ try{
+  await observeNewMembers(n,a,[first],n.id,start,{track,pose:3});
+  const id=row.member_id,stem='people/'+id+'/';
+  assert.match(id,/^observed-/);
+  assert.equal(n.store.value(stem+'appearance').portrait_verified,false);
+  assert.equal(track.candidates(start+3000,3,()=>true)[0].member_id,id);
+  const next=frame(230,start+3000);
+  const later={...row,member_identity:undefined,head_view:'front',person_track:'continued'};
+  await observeNewMembers(n,{sightings:[later]},[next],n.id,next.time_ms);
+  assert.equal(calls,1);
+  later.identity_basis='observed_head';
+  await observeNewMembers(n,{sightings:[later]},[next],n.id,next.time_ms);
+  assert.equal(calls,2);
+  assert.equal(later.member_id,id);
+  assert.equal(n.store.value(stem+'appearance').portrait_verified,true);
+  assert.match(n.store.value(stem+'appearance').media_id,/^portrait-/);
+  assert.equal(n.store.value(stem+'media/first').enabled,false);
+  assert.equal(n.store.value(stem+'profile').first_seen_ms,start);
+  await observeNewMembers(n,{sightings:[later]},[next],n.id,next.time_ms+40000);
+  assert.equal(calls,2);
  }finally{n.store.close()}
 });
 

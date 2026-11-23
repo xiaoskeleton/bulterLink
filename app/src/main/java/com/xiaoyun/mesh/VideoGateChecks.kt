@@ -14,10 +14,11 @@ class VideoGateChecks(val node:MeshNode){
    .put("person_bbox_2d",JSONArray(listOf(100,150,440,900)))
   val back=JSONObject(side.toString()).put("head_view","rear")
   val cropped=JSONObject(side.toString()).put("bbox_2d",JSONArray(listOf(0,170,310,430)))
-  node.observedMembers.observe(JSONObject().put("sightings",JSONArray(listOf(back,cropped,side))),listOf(frame),node.id,at,track,1){setOf(1)}
+  node.observedMembers.observe(JSONObject().put("sightings",JSONArray(listOf(back,cropped,side))),listOf(frame),node.id,at,track,1){ObservedMembers.PortraitReview(usable=setOf(1))}
   require(!back.has("member_id")&&!cropped.has("member_id"))
   val id=side.optString("member_id")
   require(id.startsWith("observed-")&&node.store.get("people/$id/appearance")!=null)
+  require(node.store.get("people/$id/appearance")?.getJSONObject("value")?.getBoolean("portrait_verified")==false)
   val next=frame.copy(time=at+4000)
   val prior=track.candidates(next.time,1){true}
   require(prior.single().memberId==id&&!prior.single().faceAnchored)
@@ -26,6 +27,10 @@ class VideoGateChecks(val node:MeshNode){
    .put("person_bbox_2d",JSONArray(listOf(105,155,445,901)))
   node.observedMembers.verifyPeople(JSONObject().put("sightings",JSONArray(listOf(turned))),listOf(next),next.time,null,track,1,prior)
   require(turned.optString("member_id")==id&&turned.optString("identity_basis")=="continuous_visual_track")
+  turned.put("head_view","front").put("bbox_2d",JSONArray(listOf(130,170,400,480)))
+  node.observedMembers.observe(JSONObject().put("sightings",JSONArray(listOf(turned))),listOf(next),node.id,next.time,track,1){ObservedMembers.PortraitReview(accepted=setOf(1))}
+  val portrait=node.store.get("people/$id/appearance")!!.getJSONObject("value")
+  require(portrait.getBoolean("portrait_verified")&&portrait.getString("media_id").startsWith("portrait-"))
  }
  private fun checkExposureAndContext(){
   val width=448

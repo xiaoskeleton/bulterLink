@@ -146,7 +146,9 @@ internal class ObservedMembers(private val node: MeshNode) {
  }
 
  private data class PortraitCrop(val row:JSONObject,val frame:ContinuousCamera.Frame,val region:DoubleArray,val selection:JSONObject?=null)
- private data class Candidate(val crop:PortraitCrop,val person:Boolean,val jpeg:String,val id:String)
+ private data class Candidate(val crop:PortraitCrop,val person:Boolean,val jpeg:String,val id:String,val fingerprint:String,val upgrade:Boolean)
+ internal data class PortraitReview(val accepted:Set<Int> = emptySet(),val usable:Set<Int> = emptySet())
+ private val portraitAttempts=HashMap<String,Long>()
 
  private fun selectPortraits(rows:List<JSONObject>,frames:List<ContinuousCamera.Frame>,start:Long): List<PortraitCrop> {
   if(rows.isEmpty())return emptyList()
@@ -168,18 +170,33 @@ internal class ObservedMembers(private val node: MeshNode) {
   }.onFailure{android.util.Log.w("ObservedMembers","Could not select best portrait frame",it)}.getOrDefault(emptyList())
  }
 
- private fun verifyPortraits(photos:List<String>): Set<Int> {
-  if(photos.isEmpty())return emptySet()
+ private fun verifyPortraits(photos:List<String>): PortraitReview {
+  if(photos.isEmpty())return PortraitReview()
   return runCatching{
    val prompt=node.app.assets.open("portrait-verification-prompt.txt").bufferedReader().use{it.readText()}
    val frames=photos.mapIndexed{index,jpeg->ContinuousCamera.Frame(index.toLong(),Base64.decode(jpeg,Base64.DEFAULT))}
    val answer=node.describeFrames(frames,prompt,attachMembers=false,maxTokens=80,keyframeMontage=false)
-   val decisions=JSONArray(node.meshKernel.call("approvedObservedHeads",JSONArray().put(answer).put(photos.size).toString()))
-   (0 until decisions.length()).map{decisions.getInt(it)}.toSet()
-  }.onFailure{android.util.Log.w("ObservedMembers","Could not verify enrollment portraits",it)}.getOrDefault(emptySet())
+   val decisions=JSONObject(node.meshKernel.call("reviewObservedPortraits",JSONArray().put(answer).put(photos.size).toString()))
+   fun indices(field:String):Set<Int>{
+    val rows=decisions.getJSONArray(field)
+    return (0 until rows.length()).map(rows::getInt).toSet()
+   }
+   PortraitReview(indices("accepted"),indices("usable"))
+  }.onFailure{android.util.Log.w("ObservedMembers","Could not verify enrollment portraits",it)}.getOrDefault(PortraitReview())
  }
 
- @Synchronized fun observe(analysis: JSONObject, frames: List<ContinuousCamera.Frame>, camera: String, start: Long, tracking:VideoPersonTrack?=null,pose:Long=0,portraitFrames:List<ContinuousCamera.Frame> = frames,verify:(List<String>)->Set<Int> = ::verifyPortraits) {
+ private fun canImprove(row:JSONObject,id:String):Boolean=node.meshKernel.call("canImproveObservedPortrait",
+  JSONArray().put(row).put(value(profileKey(id))).put(value("people/$id/appearance")).toString())=="true"
+
+ private fun savePortrait(candidate:Candidate,camera:String,mediaId:String,verified:Boolean?){
+  val id=candidate.id
+  val photo=JSONObject().put("type","image/jpeg").put("data",candidate.jpeg).put("media_id",mediaId)
+   .put("input_device_id",camera).put("captured_at",Instant.ofEpochMilli(candidate.crop.frame.time).toString())
+  val meta=node.memberAssets.saveMedia(id,photo,contentSha256=candidate.fingerprint,portraitVerified=verified)
+  put("people/$id/appearance",JSONObject(meta.toString()).put("media_id",mediaId))
+ }
+
+ @Synchronized fun observe(analysis: JSONObject, frames: List<ContinuousCamera.Frame>, camera: String, start: Long, tracking:VideoPersonTrack?=null,pose:Long=0,portraitFrames:List<ContinuousCamera.Frame> = frames,verify:(List<String>)->PortraitReview = ::verifyPortraits) {
   val sightings = analysis.optJSONArray("sightings") ?: return
   val rows = (0 until sightings.length()).mapNotNull { sightings.optJSONObject(it) }
   for (row in rows) {
@@ -192,16 +209,21 @@ internal class ObservedMembers(private val node: MeshNode) {
   val additions = rows.filter {
    it.optString("kind") in setOf("person", "pet") && it.optString("member_identity") == "new" && it.optString("member_id").isBlank()
   }
+  portraitAttempts.entries.removeAll{start>=it.value}
+  val upgrades=rows.filter{row->
+   val id=row.optString("member_id")
+   id.isNotBlank()&&id !in portraitAttempts&&canImprove(row,id)
+  }
   val crops=ArrayList<PortraitCrop>()
   val nominations=ArrayList<JSONObject>()
   val reviewFrames=portraitFrames.distinctBy{it.time}.sortedBy{it.time}
-  for (row in additions.take(4)) {
+  for (row in (additions+upgrades).take(4)) {
    val person=row.optString("kind")=="person"
    val minimumConfidence=if(person)0.0 else .9
    if (!row.optBoolean("visible", true) || row.optDouble("confidence") !in minimumConfidence..1.0) continue
    val offset = row.optLong("frame_offset_ms", -1)
    if (offset < 0) continue
-   if(person&&reviewFrames.size>1){
+   if(person&&row.optString("member_id").isBlank()&&reviewFrames.size>1){
     if(row.optString("head_view") in setOf("front","three_quarter","side","rear_oblique"))nominations.add(row)
     continue
    }
@@ -214,15 +236,29 @@ internal class ObservedMembers(private val node: MeshNode) {
   crops.addAll(selectPortraits(nominations,reviewFrames,start))
   val candidates=crops.mapNotNull { crop ->
    val jpeg=node.timeline.sceneKnowledge.crop(crop.frame.jpeg,crop.region)?:return@mapNotNull null
-   Candidate(crop,crop.row.optString("kind")=="person",jpeg,"observed-"+hash(jpeg).take(24))
+   val fingerprint=hash(jpeg)
+   val existing=crop.row.optString("member_id")
+   if(existing.isNotBlank()){
+    if(existing in portraitAttempts||value("people/$existing/appearance")?.optString("content_sha256")==fingerprint)return@mapNotNull null
+    portraitAttempts[existing]=start+30000
+   }
+   Candidate(crop,crop.row.optString("kind")=="person",jpeg,existing.ifBlank{"observed-"+fingerprint.take(24)},fingerprint,existing.isNotBlank())
   }
-  val pending=candidates.filter{it.person&&value(profileKey(it.id))==null}
-  val approved=if(pending.isEmpty()) emptySet() else verify(pending.map{it.jpeg})
+  val pending=candidates.filter{it.person&&(it.upgrade||value(profileKey(it.id))==null)}
+  val review=if(pending.isEmpty()) PortraitReview() else verify(pending.map{it.jpeg})
   for(candidate in candidates){
-   val index=pending.indexOf(candidate)
-   if(index>=0&&index+1 !in approved)continue
-   val (crop,person,jpeg,id)=candidate
+   val index=pending.indexOf(candidate)+1
+   val verified=index in review.accepted
+   val (crop,person,_,id)=candidate
    val (row,frame)=crop
+   if(candidate.upgrade){
+    if(verified&&canImprove(row,id)){
+     savePortrait(candidate,camera,"portrait-"+candidate.fingerprint.take(24),true)
+     value("people/$id/media/first")?.let{put("people/$id/media/first",JSONObject(it.toString()).put("enabled",false))}
+    }
+    continue
+   }
+   if(index!=0&&!verified&&index !in review.usable)continue
    val kind = row.getString("kind")
    var profile = value(profileKey(id))
    if (profile?.optString("status") == "removed") continue
@@ -240,12 +276,9 @@ internal class ObservedMembers(private val node: MeshNode) {
     val number = nextNumber(kind)
     profile = JSONObject().put("id", id).put("name", displayName(kind,number)).put("observed_number",number).put("kind", kind).put("details", if(kind=="pet")row.optString("name").trim().take(80) else "")
      .put("status", "observed").put("first_seen_ms", frame.time).put("first_camera", camera)
-    val photo = JSONObject().put("type", "image/jpeg").put("data", jpeg).put("media_id", "first")
-     .put("input_device_id", camera).put("captured_at", Instant.ofEpochMilli(frame.time).toString())
     // The media writer validates its member, so publish the profile before saving the sample.
     put(profileKey(id), profile)
-    val meta = node.memberAssets.saveMedia(id, photo).put("media_id", "first").put("portrait_verified",person)
-    put("people/$id/appearance", meta)
+    savePortrait(candidate,camera,"first",if(person)verified else null)
    }
    row.put("name", profile.getString("name")).put("member_id", profile.getString("id"))
    crop.selection?.let{pick->

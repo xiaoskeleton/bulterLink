@@ -10,6 +10,7 @@ const hash=value=>createHash('sha256').update(value).digest('hex');
 const key=id=>'people/'+id+'/profile';
 const active=p=>p?.status==='observed';
 const displayName=(kind,number)=>(kind==='pet'?'陌生宠物':'陌生人')+' '+number;
+const portraitAttempts=new WeakMap();
 
 function facePortrait(project,jpeg){
  return new Promise(resolve=>{
@@ -80,17 +81,26 @@ async function selectPortraits(node, rows, frames, start) {
 }
 
 async function verifyPortraits(node, crops) {
- if (!crops.length) return new Set();
+ if (!crops.length) return {accepted:[],usable:[]};
  const prompt = readFileSync(path.join(node.project, 'app/src/main/assets/portrait-verification-prompt.txt'), 'utf8');
  try {
   const answer = await node.models.describe(crops.map(candidate => ({jpeg:candidate.jpeg})), prompt,
    {references:[], maxTokens:80, keyframeMontage:false});
-  const accepted = rules.approvedObservedHeads(answer, crops.length);
-  return new Set(accepted.map(index => crops[index - 1]));
+  return rules.reviewObservedPortraits(answer,crops.length);
  } catch (error) {
   node.log('observed_portrait_review', error.message);
-  return new Set();
+  return {accepted:[],usable:[]};
  }
+}
+
+function savePortrait(node,id,camera,frame,jpeg,fingerprint,mediaId,verified){
+ const file=mediaId+'.jpg',dir=path.join(node.root,'members',id,'images');
+ mkdirSync(dir,{recursive:true});
+ writeFileSync(path.join(dir,file),Buffer.from(jpeg,'base64'));
+ const meta={id:mediaId,content_sha256:fingerprint,member_id:id,file,type:'image/jpeg',asset_owner_id:node.id,input_device_id:camera,
+  captured_at:new Date(frame.time_ms).toISOString(),...(verified===undefined?{}:{portrait_verified:verified})};
+ node.store.put('people/'+id+'/media/'+mediaId,meta);
+ node.store.put('people/'+id+'/appearance',{...meta,media_id:mediaId});
 }
 
 export async function observeNewMembers(node,analysis,frames,camera,start,tracking,portraitFrames=frames){
@@ -100,11 +110,17 @@ export async function observeNewMembers(node,analysis,frames,camera,start,tracki
  }
  const candidates=[], nominations=[], crops=[];
  const reviewFrames=[...new Map(portraitFrames.map(frame=>[frame.time_ms,frame])).values()].sort((a,b)=>a.time_ms-b.time_ms);
- for(const row of (analysis.sightings||[]).filter(x=>x&&['person','pet'].includes(x.kind)&&x.member_identity==='new'&&!x.member_id).slice(0,4)){
+ const attempts=portraitAttempts.get(node)||new Map();
+ portraitAttempts.set(node,attempts);
+ for(const [id,until] of attempts)if(start>=until)attempts.delete(id);
+ const additions=(analysis.sightings||[]).filter(x=>x&&['person','pet'].includes(x.kind)&&x.member_identity==='new'&&!x.member_id);
+ const upgrades=(analysis.sightings||[]).filter(row=>row?.member_id&&!attempts.has(row.member_id)&&
+  rules.canImproveObservedPortrait(row,node.store.value(key(row.member_id)),node.store.value('people/'+row.member_id+'/appearance')));
+ for(const row of [...additions,...upgrades].slice(0,4)){
   const person=row.kind==='person';
   if(row.frame_offset_ms<0||!Number.isFinite(row.frame_offset_ms)||!Number.isFinite(row.confidence)||
    row.confidence<(person?0:.9)||row.confidence>1||row.visible===false)continue;
-  if(person&&reviewFrames.length>1){
+  if(person&&!row.member_id&&reviewFrames.length>1){
    if(completeHeadViews.has(row.head_view))nominations.push(row);
    continue;
   }
@@ -120,16 +136,29 @@ export async function observeNewMembers(node,analysis,frames,camera,start,tracki
   const jpeg=await crop(node.project,Buffer.from(frame.jpeg,'base64'),region);
   if(!jpeg)continue;
   const fingerprint=hash(Buffer.from(jpeg,'base64'));
-  const id='observed-'+fingerprint.slice(0,24);
-  candidates.push({row,person:row.kind==='person',frame,jpeg,fingerprint,id,selectedHead});
+  const upgrade=Boolean(row.member_id),id=row.member_id||'observed-'+fingerprint.slice(0,24);
+  const appearance=upgrade?node.store.value('people/'+id+'/appearance'):null;
+  if(upgrade&&(attempts.has(id)||appearance?.content_sha256===fingerprint))continue;
+  if(upgrade)attempts.set(id,start+30000);
+  candidates.push({row,person:row.kind==='person',frame,jpeg,fingerprint,id,selectedHead,upgrade});
  }
- const pending=candidates.filter(candidate=>candidate.person&&!node.store.value(key(candidate.id)));
- const approved=await verifyPortraits(node,pending);
- const awaitingReview=new Set(pending);
+ const pending=candidates.filter(candidate=>candidate.person&&(candidate.upgrade||!node.store.value(key(candidate.id))));
+ const {accepted,usable}=await verifyPortraits(node,pending);
  for(const candidate of candidates){
-  const {row,person,frame,jpeg,fingerprint,id,selectedHead}=candidate;
+  const {row,person,frame,jpeg,fingerprint,id,selectedHead,upgrade}=candidate;
   let profile=node.store.value(key(id));
-  if(awaitingReview.has(candidate)&&!approved.has(candidate))continue;
+  const index=pending.indexOf(candidate)+1,verified=accepted.includes(index);
+  if(upgrade){
+   const stem='people/'+id+'/',appearance=node.store.value(stem+'appearance');
+   if(verified&&rules.canImproveObservedPortrait(row,profile,appearance)){
+    savePortrait(node,id,camera,frame,jpeg,fingerprint,'portrait-'+fingerprint.slice(0,24),true);
+    const initial=node.store.value(stem+'media/first');
+    if(initial)node.store.put(stem+'media/first',{...initial,enabled:false});
+    node.emit({type:'changed',key:stem+'appearance'});
+   }
+   continue;
+  }
+  if(index&&!verified&&!usable.includes(index))continue;
   if(profile?.status==='removed')continue;
   if(profile?.status==='merged'){
    const visited=new Set([id]);
@@ -143,11 +172,7 @@ export async function observeNewMembers(node,analysis,frames,camera,start,tracki
    const number=numberObservedMembers(node.store,row.kind);
    profile={id,name:displayName(row.kind,number),observed_number:number,kind:row.kind,
     details:row.kind==='pet'&&typeof row.name==='string'?row.name.trim().slice(0,80):'',status:'observed',first_seen_ms:frame.time_ms,first_camera:camera};
-   const file='first.jpg',dir=path.join(node.root,'members',id,'images');
-   mkdirSync(dir,{recursive:true});writeFileSync(path.join(dir,file),Buffer.from(jpeg,'base64'));
-   const meta={id:'first',content_sha256:fingerprint,member_id:id,file,type:'image/jpeg',asset_owner_id:node.id,input_device_id:camera,captured_at:new Date(frame.time_ms).toISOString(),...(person?{portrait_verified:true}:{})};
-   node.store.put('people/'+id+'/media/first',meta);
-   node.store.put('people/'+id+'/appearance',{...meta,media_id:'first'});
+   savePortrait(node,id,camera,frame,jpeg,fingerprint,'first',person?verified:undefined);
    node.store.put(key(id),profile);
    node.emit({type:'changed',key:key(id)});
   }
