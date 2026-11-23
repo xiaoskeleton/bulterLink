@@ -14,7 +14,7 @@ class VideoGateChecks(val node:MeshNode){
    .put("person_bbox_2d",JSONArray(listOf(100,150,440,900)))
   val back=JSONObject(side.toString()).put("head_view","rear")
   val cropped=JSONObject(side.toString()).put("bbox_2d",JSONArray(listOf(0,170,310,430)))
-  node.observedMembers.observe(JSONObject().put("sightings",JSONArray(listOf(back,cropped,side))),listOf(frame),node.id,at,track,1)
+  node.observedMembers.observe(JSONObject().put("sightings",JSONArray(listOf(back,cropped,side))),listOf(frame),node.id,at,track,1){setOf(1)}
   require(!back.has("member_id")&&!cropped.has("member_id"))
   val id=side.optString("member_id")
   require(id.startsWith("observed-")&&node.store.get("people/$id/appearance")!=null)

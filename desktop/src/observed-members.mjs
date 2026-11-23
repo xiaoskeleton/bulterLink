@@ -1,9 +1,10 @@
 import {desktopPython} from './desktop-platform.mjs';
 import {createHash} from 'node:crypto';
-import {mkdirSync,rmSync,writeFileSync} from 'node:fs';
+import {mkdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {box,crop} from './scene-knowledge.mjs';
+import rules from '../../app/src/main/assets/core/mesh-rules.js';
 
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const key=id=>'people/'+id+'/profile';
@@ -55,8 +56,22 @@ export function observedMemberOrder(store,profiles,camera,at=Date.now()){
 const completeHeadViews=new Set(['front','three_quarter','side','rear_oblique']);
 function observedHeadBox(row){
  const bounds=row.bbox_2d;
- if(!completeHeadViews.has(row.head_view)||!Array.isArray(bounds)||bounds.some(n=>n===0||n===999))return null;
+ if(!completeHeadViews.has(row.head_view)||!rules.observedHeadBounds(bounds))return null;
  return box(bounds);
+}
+
+async function verifyPortraits(node, crops) {
+ if (!crops.length) return new Set();
+ const prompt = readFileSync(path.join(node.project, 'app/src/main/assets/portrait-verification-prompt.txt'), 'utf8');
+ try {
+  const answer = await node.models.describe(crops.map(candidate => ({jpeg:candidate.jpeg})), prompt,
+   {references:[], maxTokens:80, keyframeMontage:false});
+  const accepted = rules.approvedObservedHeads(answer, crops.length);
+  return new Set(accepted.map(index => crops[index - 1]));
+ } catch (error) {
+  node.log('observed_portrait_review', error.message);
+  return new Set();
+ }
 }
 
 export async function observeNewMembers(node,analysis,frames,camera,start,tracking){
@@ -64,6 +79,7 @@ export async function observeNewMembers(node,analysis,frames,camera,start,tracki
   const profile=row?.member_id&&node.store.value(key(row.member_id));
   if(profile&&profile.kind===row.kind&&!['merged','removed'].includes(profile.status))row.name=profile.name;
  }
+ const candidates=[];
  for(const row of (analysis.sightings||[]).filter(x=>x&&['person','pet'].includes(x.kind)&&x.member_identity==='new'&&!x.member_id).slice(0,4)){
   const person=row.kind==='person';
   const region=person?observedHeadBox(row):box(row.bbox_2d);
@@ -76,7 +92,15 @@ export async function observeNewMembers(node,analysis,frames,camera,start,tracki
   if(!jpeg)continue;
   const fingerprint=hash(Buffer.from(jpeg,'base64'));
   const id='observed-'+fingerprint.slice(0,24);
+  candidates.push({row,person,frame,jpeg,fingerprint,id});
+ }
+ const pending=candidates.filter(candidate=>candidate.person&&!node.store.value(key(candidate.id)));
+ const approved=await verifyPortraits(node,pending);
+ const awaitingReview=new Set(pending);
+ for(const candidate of candidates){
+  const {row,person,frame,jpeg,fingerprint,id}=candidate;
   let profile=node.store.value(key(id));
+  if(awaitingReview.has(candidate)&&!approved.has(candidate))continue;
   if(profile?.status==='removed')continue;
   if(profile?.status==='merged'){
    const visited=new Set([id]);
@@ -92,7 +116,7 @@ export async function observeNewMembers(node,analysis,frames,camera,start,tracki
     details:row.kind==='pet'&&typeof row.name==='string'?row.name.trim().slice(0,80):'',status:'observed',first_seen_ms:frame.time_ms,first_camera:camera};
    const file='first.jpg',dir=path.join(node.root,'members',id,'images');
    mkdirSync(dir,{recursive:true});writeFileSync(path.join(dir,file),Buffer.from(jpeg,'base64'));
-   const meta={id:'first',content_sha256:fingerprint,member_id:id,file,type:'image/jpeg',asset_owner_id:node.id,input_device_id:camera,captured_at:new Date(frame.time_ms).toISOString()};
+   const meta={id:'first',content_sha256:fingerprint,member_id:id,file,type:'image/jpeg',asset_owner_id:node.id,input_device_id:camera,captured_at:new Date(frame.time_ms).toISOString(),...(person?{portrait_verified:true}:{})};
    node.store.put('people/'+id+'/media/first',meta);
    node.store.put('people/'+id+'/appearance',{...meta,media_id:'first'});
    node.store.put(key(id),profile);

@@ -52,7 +52,7 @@ internal class ObservedMembers(private val node: MeshNode) {
  private fun observedHeadBox(row:JSONObject):DoubleArray?{
   if(row.optString("head_view") !in setOf("front","three_quarter","side","rear_oblique"))return null
   val bounds=row.optJSONArray("bbox_2d")?:return null
-  if((0 until bounds.length()).any{bounds.optDouble(it).let{coordinate->coordinate==0.0||coordinate==999.0}})return null
+  if(node.meshKernel.call("observedHeadBounds",JSONArray().put(bounds).toString())!="true")return null
   return node.timeline.sceneKnowledge.box(bounds)
  }
 
@@ -145,7 +145,20 @@ internal class ObservedMembers(private val node: MeshNode) {
   }
  }
 
- @Synchronized fun observe(analysis: JSONObject, frames: List<ContinuousCamera.Frame>, camera: String, start: Long, tracking:VideoPersonTrack?=null,pose:Long=0) {
+ private data class Candidate(val row:JSONObject,val person:Boolean,val frame:ContinuousCamera.Frame,val jpeg:ByteArray,val id:String)
+
+ private fun verifyPortraits(photos:List<ByteArray>): Set<Int> {
+  if(photos.isEmpty())return emptySet()
+  return runCatching{
+   val prompt=node.app.assets.open("portrait-verification-prompt.txt").bufferedReader().use{it.readText()}
+   val frames=photos.mapIndexed{index,jpeg->ContinuousCamera.Frame(index.toLong(),jpeg)}
+   val answer=node.describeFrames(frames,prompt,attachMembers=false,maxTokens=80,keyframeMontage=false)
+   val decisions=JSONArray(node.meshKernel.call("approvedObservedHeads",JSONArray().put(answer).put(photos.size).toString()))
+   (0 until decisions.length()).map{decisions.getInt(it)}.toSet()
+  }.onFailure{android.util.Log.w("ObservedMembers","Could not verify enrollment portraits",it)}.getOrDefault(emptySet())
+ }
+
+ @Synchronized fun observe(analysis: JSONObject, frames: List<ContinuousCamera.Frame>, camera: String, start: Long, tracking:VideoPersonTrack?=null,pose:Long=0,verify:(List<ByteArray>)->Set<Int> = ::verifyPortraits) {
   val sightings = analysis.optJSONArray("sightings") ?: return
   val rows = (0 until sightings.length()).mapNotNull { sightings.optJSONObject(it) }
   for (row in rows) {
@@ -158,6 +171,7 @@ internal class ObservedMembers(private val node: MeshNode) {
   val additions = rows.filter {
    it.optString("kind") in setOf("person", "pet") && it.optString("member_identity") == "new" && it.optString("member_id").isBlank()
   }
+  val candidates=ArrayList<Candidate>()
   for (row in additions.take(4)) {
    val person=row.optString("kind")=="person"
    val minimumConfidence=if(person)0.0 else .9
@@ -169,8 +183,14 @@ internal class ObservedMembers(private val node: MeshNode) {
    val frame = frames.minByOrNull { abs(it.time - target) } ?: continue
    if (abs(frame.time - target) > 400) continue
    val jpeg = node.timeline.sceneKnowledge.crop(frame.jpeg, crop) ?: continue
-   val fingerprint = hash(jpeg)
-   val id = "observed-" + fingerprint.take(24)
+   candidates.add(Candidate(row,person,frame,jpeg,"observed-"+hash(jpeg).take(24)))
+  }
+  val pending=candidates.filter{it.person&&value(profileKey(it.id))==null}
+  val approved=if(pending.isEmpty()) emptySet() else verify(pending.map{it.jpeg})
+  for(candidate in candidates){
+   val index=pending.indexOf(candidate)
+   if(index>=0&&index+1 !in approved)continue
+   val (row,person,frame,jpeg,id)=candidate
    val kind = row.getString("kind")
    var profile = value(profileKey(id))
    if (profile?.optString("status") == "removed") continue
@@ -192,7 +212,7 @@ internal class ObservedMembers(private val node: MeshNode) {
      .put("input_device_id", camera).put("captured_at", Instant.ofEpochMilli(frame.time).toString())
     // The media writer validates its member, so publish the profile before saving the sample.
     put(profileKey(id), profile)
-    val meta = node.memberAssets.saveMedia(id, photo).put("media_id", "first")
+    val meta = node.memberAssets.saveMedia(id, photo).put("media_id", "first").put("portrait_verified",person)
     put("people/$id/appearance", meta)
    }
    row.put("name", profile.getString("name")).put("member_id", profile.getString("id"))

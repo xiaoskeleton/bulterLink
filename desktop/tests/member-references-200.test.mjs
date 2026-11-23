@@ -27,11 +27,26 @@ test('complete side profiles register a stranger and can continue across a turn 
  const back={...side,head_view:'rear',confidence:.97};
  const cutOff={...side,bbox_2d:[0,170,310,430]};
  const unknown={...side,head_view:undefined};
+ const watermark={...side,head_view:"rear_oblique",bbox_2d:[85,30,164,172]};
+ const incorrectCrop={...side,bbox_2d:[420,245,610,480],person_bbox_2d:[400,220,680,920]};
  const pet={...side,kind:'pet',name:'小狗',confidence:.89};
+ let reviews=0;
+ n.models.describe=async(crops,prompt,options)=>{
+  assert(crops.every(crop=>crop.jpeg&&crop.jpeg!==frame.jpeg));
+  assert.deepEqual(options.references,[]);
+  assert.match(prompt,/即将保存/);
+  reviews++;
+  return reviews===1?'{"accepted":[1]}':'{"accepted":[]}';
+ };
  try{
   const a={sightings:[back,cutOff,unknown,side]};
   await observeNewMembers(n,a,[frame],camera,frame.time_ms,{track,pose});
-  await observeNewMembers(n,{sightings:[pet]},[frame],camera,frame.time_ms);
+  await observeNewMembers(n,{sightings:[pet,watermark]},[frame],camera,frame.time_ms);
+  assert.equal(reviews,1);
+  await observeNewMembers(n,{sightings:[incorrectCrop]},[frame],camera,frame.time_ms);
+  assert.equal(reviews,2);
+  assert.equal(incorrectCrop.member_id,undefined);
+  assert.equal(watermark.member_id,undefined);
   for(const row of [back,cutOff,unknown,pet])assert.equal(row.member_id,undefined);
   assert.match(side.member_id,/^observed-/);
   assert.equal(n.store.value('people/'+side.member_id+'/profile').status,'observed');

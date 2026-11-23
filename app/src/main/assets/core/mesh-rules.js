@@ -30,6 +30,22 @@
       return true;
     },
 
+    approvedObservedHeads(answer, count) {
+      let parsed;
+      try { parsed = JSON.parse(answer); } catch (_) { return []; }
+      if (!parsed || !Array.isArray(parsed.accepted)) return [];
+      return Array.from(new Set(parsed.accepted.filter(id => Number.isInteger(id) && id >= 1 && id <= count)));
+    },
+
+    observedHeadBounds(bounds) {
+      if (!Array.isArray(bounds) || bounds.length !== 4 ||
+          !bounds.every(n => Number.isInteger(n) && n > 0 && n < 999)) return false;
+      const left = bounds[0], top = bounds[1], right = bounds[2], bottom = bounds[3];
+      if (right <= left || bottom <= top || Math.min(left, top, 999 - right, 999 - bottom) < 15) return false;
+      // Camera clocks and logos are often in these corners. Wait for a clearer frame.
+      return !((top < 55 || bottom > 944) && (left < 200 || right > 799));
+    },
+
     householdContextPlan(text, devices, facts, histories) {
       const request = String(text || '').toLowerCase().replace(/[\s，。？！、]/g, '');
       const types = /空气净化器|净化器|空调|电视|投影仪|窗帘|加湿器|电风扇|风扇|照明|台灯|打印机|扫地机器人|洗衣机|冰箱|空气质量|温度|湿度/g;
