@@ -17,10 +17,10 @@ export class VideoAssociation {
    const request=rules.videoAssociationRequest(prefix,input,prompt);
    if(!source?.call_id||!source.route)return;
    const original=await this.readOriginal(source.call_id,source.route.provider);
-   const answer=original?.response?.choices?.[0]?.message?.content;
-   if(!original?.request?.messages?.length||!answer)return;
+   const messages=rules.videoAssociationMessages(original,request.messages[1]);
+   if(!messages)return;
    const review=await n.models.run('vision',{_stage:'vision',_route_stage:'vision',_vision_route:source.route,request:{
-    messages:[...original.request.messages,{role:'assistant',content:answer},request.messages[1]],
+    messages,
     max_tokens:request.max_tokens
    }});
    const response=JSON.parse((review.choices?.[0]?.message?.content||'').trim().replace(/^```(?:json)?\s*|\s*```$/gi,''));

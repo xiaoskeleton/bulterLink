@@ -149,6 +149,25 @@
         JSON.stringify({camera,room,zones});
     },
 
+    splitVideoContext(value) {
+      const privateTaskKeys=new Set(['guidance','temporary','rules','active_stillness','stillness_review','screen_calibration_requested',
+        'night_lighting_rooms','controllable_lights','household_followups','corrections','activity_settled_check']);
+      const evidence={},task={};
+      for(const [key,item] of Object.entries(value||{}))(privateTaskKeys.has(key)?task:evidence)[key]=item;
+      return {evidence,task};
+    },
+
+    videoAssociationMessages(original, task) {
+      const messages=original?.request?.messages;
+      if(!Array.isArray(messages)||!messages.length)return null;
+      if(messages[0]?.role==='system'&&messages[1]?.role==='user'&&Array.isArray(messages[1].content)&&
+        messages[2]?.role==='user'&&typeof messages[2].content==='string'&&messages[2].content.startsWith('本轮任务：视频理解')){
+        return [messages[0],messages[1],task];
+      }
+      const answer=original.response?.choices?.[0]?.message?.content;
+      return answer?[...messages,{role:'assistant',content:answer},task]:null;
+    },
+
     videoAssociationSignature(sightings) {
       return [...new Set((sightings||[]).flatMap(item=>{
         if(!item||item.visible===false||!(item.confidence>=.85))return [];

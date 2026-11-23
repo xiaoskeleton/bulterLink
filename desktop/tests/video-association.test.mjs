@@ -9,20 +9,26 @@ const row={id:'evt',phase:'update',activity_label:'看电视',activity_context:'
  observed_ms:20000,evidence:{event_key:'old'},event_objects:[]};
 const sight=[{kind:'person',member_id:'mother',name:'妈妈',confidence:.96}];
 const prefix=rules.videoSharedPrefix('cam','客厅');
-const originMessages=[{role:'system',content:prefix},{role:'user',content:[{type:'video_url',video_url:{url:'fixture'}}]}];
+const originMessages=[{role:'system',content:prefix},{role:'user',content:[{type:'video_url',video_url:{url:'fixture'}}]},
+ {role:'user',content:'本轮任务：视频理解\n主路专用 schema'}];
 const trace=Buffer.from(JSON.stringify({request:{messages:originMessages},response:{choices:[{message:{content:'{"event_operations":[]}'}}]}})).toString('base64');
 const traceStore={read:()=>({data:trace,total:1,next_offset:1})};
 const source={call_id:'fixture',route:{index:0,provider:'pc'}};
 
-test('shared prefix is byte-identical and the structured vision schema precedes dynamic evidence',()=>{
+test('the complete media and history are shared while each task uses its own schema',()=>{
  const main=visionRequest({}, {kind:'video_clip',video:{data:'clip'},frames:[{jpeg:'f1'}],
-  commonPrefix:prefix,videoContext:'本段动态资料',prompt:'主路任务',structuredVideo:true}, {inputs:['video','image']});
+  commonPrefix:prefix,videoContext:JSON.stringify({previous:'上一段观察',rules:['主路规则']}),prompt:'主路任务',structuredVideo:true}, {inputs:['video','image']});
  const scope=rules.videoAssociationInput([row],sight,candidates);
  const assoc=rules.videoAssociationRequest(prefix,scope,'关联任务');
  assert.deepEqual(main.messages[0],assoc.messages[0]);
- assert.match(main.messages[1].content[1].text,/输出 Schema/);
- assert.equal(main.messages[1].content[2].text,'本段动态资料');
- assert.equal(main.messages[1].content[3].type,'video_url');
+ const branch=rules.videoAssociationMessages({request:main},assoc.messages[1]);
+ assert.deepEqual(branch.slice(0,2),main.messages.slice(0,2));
+ assert.match(main.messages[1].content[0].text,/上一段观察/);
+ assert.doesNotMatch(main.messages[1].content[0].text,/主路规则/);
+ assert.equal(main.messages[1].content[1].type,'video_url');
+ assert.match(main.messages[2].content,/输出 Schema/);
+ assert.match(main.messages[2].content,/主路规则/);
+ assert.doesNotMatch(branch[2].content,/主路规则|主路任务|输出 Schema/);
  assert.equal(typeof assoc.messages[1].content,'string');
 });
 
@@ -48,9 +54,10 @@ test('association sends original video by default, with the exact main messages 
   models:{async run(kind,body){
    calls++;
    assert.equal(kind,'vision');
-   assert.deepEqual(body.request.messages.slice(0,2),originMessages);
-   assert.equal(body.request.messages[2].role,'assistant');
-   assert.equal(body.request.messages[3].role,'user');
+   assert.deepEqual(body.request.messages.slice(0,2),originMessages.slice(0,2));
+   assert.equal(body.request.messages.length,3);
+   assert.equal(body.request.messages[2].role,'user');
+   assert.doesNotMatch(body.request.messages[2].content,/主路专用/);
    assert.deepEqual(body._vision_route,source.route);
    return {choices:[{message:{content:'{"links":[{"event":"E1","objects":["O1"]}]}'}}]};
   }},log(_,error){assert.fail(error)}};

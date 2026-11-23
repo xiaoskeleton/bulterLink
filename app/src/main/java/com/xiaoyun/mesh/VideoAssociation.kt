@@ -23,11 +23,10 @@ class VideoAssociation(private val node: MeshNode) {
     val request=JSONObject(node.meshKernel.call("videoAssociationRequest",JSONArray().put(prefix).put(input).put(instructions).toString()))
     val route=audit.optJSONObject("route")?:return@submit
     val trace=readOriginal(audit.optString("call_id"),route.optString("provider"))?:return@submit
-    val messages=trace.optJSONObject("request")?.optJSONArray("messages")?:return@submit
-    val answer=trace.optJSONObject("response")?.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content")
-    if(answer.isNullOrBlank())return@submit
-    messages.put(JSONObject().put("role","assistant").put("content",answer))
-    messages.put(request.getJSONArray("messages").getJSONObject(1))
+    val history=node.meshKernel.call("videoAssociationMessages",JSONArray().put(trace)
+     .put(request.getJSONArray("messages").getJSONObject(1)).toString())
+    if(history=="null")return@submit
+    val messages=JSONArray(history)
     val review=node.route("vision",JSONObject().put("_stage","vision").put("_route_stage","vision").put("_vision_route",route)
      .put("request",JSONObject().put("messages",messages).put("max_tokens",request.getInt("max_tokens"))))
     val text=review.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content").trim()

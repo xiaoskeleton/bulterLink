@@ -497,12 +497,6 @@
         "pending_person_id": {
           "type": "string",
           "pattern": "^U[a-f0-9]{12}$"
-        },
-        "object_ids": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
         }
       },
       "required": [
@@ -735,7 +729,11 @@
         "name",
         "confidence"
       ],
-      "dependentRequired": {"person_bbox_2d": ["frame_no"]},
+      "dependentRequired": {
+        "person_bbox_2d": [
+          "frame_no"
+        ]
+      },
       "allOf": [
         {
           "if": {
@@ -888,28 +886,6 @@
         },
         "action_label": {
           "type": "string"
-        },
-        "co_participants": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "member_id": {
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
-              },
-              "evidence": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "member_id",
-              "name",
-              "evidence"
-            ]
-          }
         }
       },
       "required": [
