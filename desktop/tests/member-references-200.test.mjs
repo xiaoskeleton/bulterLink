@@ -86,11 +86,11 @@ test('stranger enrollment replaces a bad nominated box with a verified crop from
   if(calls===1){
    assert.deepEqual(images.map(item=>item.jpeg),[first.jpeg,clear.jpeg,tail.jpeg]);
    assert.match(prompt,/最佳|最适合/);
-   return JSON.stringify({selections:[{candidate:1,frame:2,view:'side',box:bounds,body}]});
+   return '\n```JSON\n'+JSON.stringify({selections:[{candidate:1,frame:2,view:'side',box:bounds,body}]})+'\n```\n';
   }
   assert.equal(calls,2);
   assert.deepEqual(images.map(item=>item.jpeg),[expected]);
-  return '{"accepted":[1]}';
+  return '```json\n{"accepted":[1]}\n```';
  };
  try{
   await observeNewMembers(n,{sightings:[row]},[first,tail],n.id,start,{track:tracked,pose:0},[first,clear,tail]);

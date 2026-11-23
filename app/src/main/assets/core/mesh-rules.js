@@ -1,5 +1,12 @@
 // Pure mesh rules shared by the desktop node and embedded runtimes.
 (function () {
+  function portraitJson(answer) {
+    if (typeof answer !== 'string') return null;
+    const content = answer.trim();
+    const fenced = content.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+    try { return JSON.parse(fenced ? fenced[1] : content); } catch (_) { return null; }
+  }
+
   const rules = {
     majority(size) {
       return Math.floor(size / 2) + 1;
@@ -37,8 +44,7 @@
     },
 
     observedPortraitSelections(answer, count, frameCount) {
-      let parsed;
-      try { parsed = JSON.parse(answer); } catch (_) { return []; }
+      const parsed = portraitJson(answer);
       if (!parsed || !Array.isArray(parsed.selections)) return [];
       const seen = new Set();
       const views = ['front','three_quarter','side','rear_oblique'];
@@ -61,8 +67,7 @@
     },
 
     approvedObservedHeads(answer, count) {
-      let parsed;
-      try { parsed = JSON.parse(answer); } catch (_) { return []; }
+      const parsed = portraitJson(answer);
       if (!parsed || !Array.isArray(parsed.accepted)) return [];
       return Array.from(new Set(parsed.accepted.filter(id => Number.isInteger(id) && id >= 1 && id <= count)));
     },

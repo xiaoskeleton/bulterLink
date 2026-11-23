@@ -604,6 +604,7 @@
           ]
         },
         "member_identity": {
+          "description": "提名尚无匹配档案的陌生人或宠物。匿名人物在连续追踪期间首次露出完整可用的头部时，也可同时填 person_track=continued 与 member_identity=new。",
           "enum": [
             "new"
           ]
