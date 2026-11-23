@@ -78,23 +78,26 @@ test('continued anonymous sightings reach portrait review without a nomination',
  let calls=0;
  n.models.describe=async(_frames,prompt,options)=>{
   calls++;
-  if(calls===3)return '{"accepted":[],"usable":[1]}';
+  if(calls===2||calls===4){
+   assert.match(prompt,/需先排除已有成员/);
+   assert.equal(options.referenceCamera,n.id);
+   assert.equal(options.references,undefined);
+   return calls===2?'{"accepted":[],"usable":[]}':'{"accepted":[],"usable":[1]}';
+  }
   assert.match(prompt,/"check_unmatched":true/);
-  assert.equal(options.referenceCamera,n.id);
-  assert.equal(options.references,undefined);
+  assert.deepEqual(options.references,[]);
   assert.throws(()=>options.validateReply('[{"frame_index":4,"unmatched":true}]'),/顶层必须是对象/);
   const candidate={candidate:1,frame:1,view:'side',box:[580,165,640,245],body:[570,160,650,380]};
-  if(calls===2)candidate.unmatched=true;
-  if(calls===2)assert.doesNotThrow(()=>options.validateReply(JSON.stringify({selections:[candidate]})));
+  assert.doesNotThrow(()=>options.validateReply(JSON.stringify({selections:[candidate]})));
   return JSON.stringify({selections:[candidate]});
  };
  try{
   await observeNewMembers(n,a,[{jpeg,time_ms:start}],n.id,start);
   assert.equal(row.member_id,undefined);
   await observeNewMembers(n,a,[{jpeg,time_ms:start+1000}],n.id,start+1000);
-  assert.equal(calls,1);
+  assert.equal(calls,2);
   await observeNewMembers(n,a,[{jpeg,time_ms:start+60000}],n.id,start+60000);
-  assert.equal(calls,3);
+  assert.equal(calls,4);
   assert.match(row.member_id,/^observed-/);
   assert.equal(row.member_identity,'new');
   assert.equal(n.store.value('people/'+row.member_id+'/appearance').portrait_verified,false);

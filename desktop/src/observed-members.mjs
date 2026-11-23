@@ -62,38 +62,40 @@ function observedHeadBox(row){
  return box(bounds);
 }
 
-async function selectPortraits(node, rows, frames, start, camera, anonymous) {
+async function selectPortraits(node, rows, frames, start, anonymous) {
  if (!rows.length) return [];
  const sample=rules.portraitFrameIndices(frames.length).map(index=>frames[index]);
  const hints=rows.map((row,index)=>({candidate:index+1, clothing:String(row.clothing||'').slice(0,100),
   position:String(row.position||'').slice(0,100), nearby_ms:row.frame_offset_ms, rough_body:row.person_bbox_2d||row.bbox_2d,
   ...(anonymous.has(row)?{check_unmatched:true,label:String(row.name||'').slice(0,100)}:{})}));
- const requireUnmatched=hints.filter(hint=>hint.check_unmatched).map(hint=>hint.candidate);
  const prompt=readFileSync(path.join(node.project,'app/src/main/assets/portrait-selection-prompt.txt'),'utf8')
   +'\n'+JSON.stringify({frame_offsets_ms:sample.map(frame=>frame.time_ms-start),hints});
  try {
   const answer=await node.models.describe(sample,prompt,{
-   ...(requireUnmatched.length?{referenceCamera:camera}:{references:[]}),maxTokens:420,keyframeMontage:false,
+   references:[],maxTokens:420,keyframeMontage:false,
    validateReply:reply=>{
-    const error=rules.observedPortraitFormatError(reply,rows.length,sample.length,requireUnmatched);
+    const error=rules.observedPortraitFormatError(reply,rows.length,sample.length);
     if(error)throw Error(error);
    }});
-  return rules.observedPortraitSelections(answer,rows.length,sample.length,requireUnmatched).map(pick=>({
-   row:rows[pick.candidate-1], frame:sample[pick.frame-1],
-   region:box(pick.box), selectedHead:{bbox_2d:pick.box,head_view:pick.view,person_bbox_2d:pick.body}
-  }));
+  return rules.observedPortraitSelections(answer,rows.length,sample.length).map(pick=>{
+   const row=rows[pick.candidate-1];
+   return {row,frame:sample[pick.frame-1],region:box(anonymous.has(row)?rules.anonymousPortraitCrop(pick.box):pick.box),
+    selectedHead:{bbox_2d:pick.box,head_view:pick.view,person_bbox_2d:pick.body}};
+  });
  } catch(error) {
   node.log('observed_portrait_selection',error.message);
   return [];
  }
 }
 
-async function verifyPortraits(node, crops) {
+async function verifyPortraits(node, crops, camera, anonymous) {
  if (!crops.length) return {accepted:[],usable:[]};
- const prompt = readFileSync(path.join(node.project, 'app/src/main/assets/portrait-verification-prompt.txt'), 'utf8');
+ const compare=crops.flatMap((candidate,index)=>anonymous.has(candidate.row)?[index+1]:[]);
+ const prompt = readFileSync(path.join(node.project, 'app/src/main/assets/portrait-verification-prompt.txt'), 'utf8')
+  +(compare.length?'\n需先排除已有成员和陌生档案的候选编号：'+compare.join('、'):'');
  try {
   const answer = await node.models.describe(crops.map(candidate => ({jpeg:candidate.jpeg})), prompt,
-   {references:[], maxTokens:80, keyframeMontage:false});
+   {...(compare.length?{referenceCamera:camera}:{references:[]}),maxTokens:80,keyframeMontage:false});
   return rules.reviewObservedPortraits(answer,crops.length);
  } catch (error) {
   node.log('observed_portrait_review', error.message);
@@ -145,7 +147,7 @@ export async function observeNewMembers(node,analysis,frames,camera,start,tracki
   for(const row of (analysis.sightings||[]).filter(rules.canCheckAnonymousPortrait).slice(0,4-crops.length-nominations.length))anonymous.add(row);
   if(anonymous.size)perCamera.set(camera,start+60000);
  }
- crops.push(...await selectPortraits(node,[...nominations,...anonymous],reviewFrames,start,camera,anonymous));
+ crops.push(...await selectPortraits(node,[...nominations,...anonymous],reviewFrames,start,anonymous));
  for(const {row,frame,region,selectedHead} of crops){
   if(!region)continue;
   const jpeg=await crop(node.project,Buffer.from(frame.jpeg,'base64'),region);
@@ -158,7 +160,7 @@ export async function observeNewMembers(node,analysis,frames,camera,start,tracki
   candidates.push({row,person:row.kind==='person',frame,jpeg,fingerprint,id,selectedHead,upgrade});
  }
  const pending=candidates.filter(candidate=>candidate.person&&(candidate.upgrade||!node.store.value(key(candidate.id))));
- const {accepted,usable}=await verifyPortraits(node,pending);
+ const {accepted,usable}=await verifyPortraits(node,pending,camera,anonymous);
  for(const candidate of candidates){
   const {row,person,frame,jpeg,fingerprint,id,selectedHead,upgrade}=candidate;
   let profile=node.store.value(key(id));

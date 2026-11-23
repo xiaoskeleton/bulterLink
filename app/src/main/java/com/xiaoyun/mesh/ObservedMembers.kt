@@ -151,44 +151,46 @@ internal class ObservedMembers(private val node: MeshNode) {
  private val portraitAttempts=HashMap<String,Long>()
  private val anonymousChecks=HashMap<String,Long>()
 
- private fun selectPortraits(rows:List<JSONObject>,frames:List<ContinuousCamera.Frame>,start:Long,camera:String,anonymous:Set<JSONObject>): List<PortraitCrop> {
+ private fun selectPortraits(rows:List<JSONObject>,frames:List<ContinuousCamera.Frame>,start:Long,anonymous:Set<JSONObject>): List<PortraitCrop> {
   if(rows.isEmpty())return emptyList()
   return runCatching{
    val indices=JSONArray(node.meshKernel.call("portraitFrameIndices",JSONArray().put(frames.size).toString()))
    val sample=(0 until indices.length()).map{frames[indices.getInt(it)]}
-   val requireUnmatched=JSONArray()
    val hints=rows.mapIndexed{index,row->
     val hint=JSONObject().put("candidate",index+1).put("clothing",row.optString("clothing").take(100))
      .put("position",row.optString("position").take(100)).put("nearby_ms",row.optLong("frame_offset_ms"))
      .put("rough_body",row.optJSONArray("person_bbox_2d")?:row.optJSONArray("bbox_2d"))
     if(row in anonymous){
-     requireUnmatched.put(index+1)
      hint.put("check_unmatched",true).put("label",row.optString("name").take(100))
     }
     hint
    }
    val prompt=node.app.assets.open("portrait-selection-prompt.txt").bufferedReader().use{it.readText()}+"\n"+
     JSONObject().put("frame_offsets_ms",JSONArray(sample.map{it.time-start})).put("hints",JSONArray(hints)).toString()
-   val answer=node.describeFrames(sample,prompt,attachMembers=anonymous.isNotEmpty(),maxTokens=420,keyframeMontage=false,referenceCamera=camera,validateReply={reply->
-    val result=node.meshKernel.call("observedPortraitFormatError",JSONArray().put(reply).put(rows.size).put(sample.size).put(requireUnmatched).toString())
+   val answer=node.describeFrames(sample,prompt,attachMembers=false,maxTokens=420,keyframeMontage=false,validateReply={reply->
+    val result=node.meshKernel.call("observedPortraitFormatError",JSONArray().put(reply).put(rows.size).put(sample.size).toString())
     val error=JSONArray("["+result+"]").getString(0)
     require(error.isBlank()){error}
    })
-   val picks=JSONArray(node.meshKernel.call("observedPortraitSelections",JSONArray().put(answer).put(rows.size).put(sample.size).put(requireUnmatched).toString()))
+   val picks=JSONArray(node.meshKernel.call("observedPortraitSelections",JSONArray().put(answer).put(rows.size).put(sample.size).toString()))
    (0 until picks.length()).mapNotNull{index->
     val pick=picks.getJSONObject(index)
-    val region=node.timeline.sceneKnowledge.box(pick.optJSONArray("box"))?:return@mapNotNull null
-    PortraitCrop(rows[pick.getInt("candidate")-1],sample[pick.getInt("frame")-1],region,pick)
+    val row=rows[pick.getInt("candidate")-1]
+    val bounds=pick.getJSONArray("box")
+    val expanded=if(row in anonymous)JSONArray(node.meshKernel.call("anonymousPortraitCrop",JSONArray().put(bounds).toString()))else bounds
+    val region=node.timeline.sceneKnowledge.box(expanded)?:return@mapNotNull null
+    PortraitCrop(row,sample[pick.getInt("frame")-1],region,pick)
    }
   }.onFailure{android.util.Log.w("ObservedMembers","Could not select best portrait frame",it)}.getOrDefault(emptyList())
  }
 
- private fun verifyPortraits(photos:List<String>): PortraitReview {
+ private fun verifyPortraits(photos:List<String>,camera:String,compare:List<Int>): PortraitReview {
   if(photos.isEmpty())return PortraitReview()
   return runCatching{
-   val prompt=node.app.assets.open("portrait-verification-prompt.txt").bufferedReader().use{it.readText()}
+   val prompt=node.app.assets.open("portrait-verification-prompt.txt").bufferedReader().use{it.readText()}+
+    if(compare.isNotEmpty())"\n需先排除已有成员和陌生档案的候选编号："+compare.joinToString("、") else ""
    val frames=photos.mapIndexed{index,jpeg->ContinuousCamera.Frame(index.toLong(),Base64.decode(jpeg,Base64.DEFAULT))}
-   val answer=node.describeFrames(frames,prompt,attachMembers=false,maxTokens=80,keyframeMontage=false)
+   val answer=node.describeFrames(frames,prompt,attachMembers=compare.isNotEmpty(),maxTokens=80,keyframeMontage=false,referenceCamera=camera)
    val decisions=JSONObject(node.meshKernel.call("reviewObservedPortraits",JSONArray().put(answer).put(photos.size).toString()))
    fun indices(field:String):Set<Int>{
     val rows=decisions.getJSONArray(field)
@@ -209,7 +211,7 @@ internal class ObservedMembers(private val node: MeshNode) {
   put("people/$id/appearance",JSONObject(meta.toString()).put("media_id",mediaId))
  }
 
- @Synchronized fun observe(analysis: JSONObject, frames: List<ContinuousCamera.Frame>, camera: String, start: Long, tracking:VideoPersonTrack?=null,pose:Long=0,portraitFrames:List<ContinuousCamera.Frame> = frames,verify:(List<String>)->PortraitReview = ::verifyPortraits) {
+ @Synchronized fun observe(analysis: JSONObject, frames: List<ContinuousCamera.Frame>, camera: String, start: Long, tracking:VideoPersonTrack?=null,pose:Long=0,portraitFrames:List<ContinuousCamera.Frame> = frames,verify:((List<String>)->PortraitReview)? = null) {
   val sightings = analysis.optJSONArray("sightings") ?: return
   val rows = (0 until sightings.length()).mapNotNull { sightings.optJSONObject(it) }
   for (row in rows) {
@@ -251,7 +253,7 @@ internal class ObservedMembers(private val node: MeshNode) {
     .take(4-crops.size-nominations.size).toSet()
    else emptySet()
   if(anonymous.isNotEmpty())anonymousChecks[camera]=start+60000
-  crops.addAll(selectPortraits(nominations+anonymous,reviewFrames,start,camera,anonymous))
+  crops.addAll(selectPortraits(nominations+anonymous,reviewFrames,start,anonymous))
   val candidates=crops.mapNotNull { crop ->
    val jpeg=node.timeline.sceneKnowledge.crop(crop.frame.jpeg,crop.region)?:return@mapNotNull null
    val fingerprint=hash(jpeg)
@@ -263,7 +265,9 @@ internal class ObservedMembers(private val node: MeshNode) {
    Candidate(crop,crop.row.optString("kind")=="person",jpeg,existing.ifBlank{"observed-"+fingerprint.take(24)},fingerprint,existing.isNotBlank())
   }
   val pending=candidates.filter{it.person&&(it.upgrade||value(profileKey(it.id))==null)}
-  val review=if(pending.isEmpty()) PortraitReview() else verify(pending.map{it.jpeg})
+  val photos=pending.map{it.jpeg}
+  val compare=pending.mapIndexedNotNull{index,candidate->if(candidate.crop.row in anonymous)index+1 else null}
+  val review=if(photos.isEmpty()) PortraitReview() else verify?.invoke(photos)?:verifyPortraits(photos,camera,compare)
   for(candidate in candidates){
    val index=pending.indexOf(candidate)+1
    val verified=index in review.accepted

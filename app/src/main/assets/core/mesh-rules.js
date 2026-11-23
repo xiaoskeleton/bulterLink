@@ -43,7 +43,7 @@
       return Array.from({length:size}, (_, index) => size === 1 ? 0 : Math.round(index * (count - 1) / (size - 1)));
     },
 
-    observedPortraitSelections(answer, count, frameCount, requireUnmatched = []) {
+    observedPortraitSelections(answer, count, frameCount) {
       const parsed = portraitJson(answer);
       if (!parsed || !Array.isArray(parsed.selections)) return [];
       const seen = new Set();
@@ -53,8 +53,7 @@
         const row = parsed.selections[index];
         if (!row || !Number.isInteger(row.candidate) || row.candidate < 1 || row.candidate > count ||
             seen.has(row.candidate) || !Number.isInteger(row.frame) || row.frame < 1 || row.frame > frameCount ||
-            !views.includes(row.view) || !rules.observedHeadBounds(row.box) ||
-            (requireUnmatched.includes(row.candidate) && row.unmatched !== true)) continue;
+            !views.includes(row.view) || !rules.observedHeadBounds(row.box)) continue;
         if (results.some(prior => prior.frame === row.frame && prior.box.every((edge, i) => Math.abs(edge - row.box[i]) < 15))) continue;
         seen.add(row.candidate);
         results.push({candidate:row.candidate, frame:row.frame, view:row.view, box:row.box,
@@ -67,11 +66,11 @@
       return results;
     },
 
-    observedPortraitFormatError(answer, count, frameCount, requireUnmatched = []) {
+    observedPortraitFormatError(answer, count, frameCount) {
       const parsed = portraitJson(answer);
       if (!parsed || !Array.isArray(parsed.selections)) return '顶层必须是对象 {"selections":[]}，不能只返回数组';
-      if (parsed.selections.length && rules.observedPortraitSelections(answer,count,frameCount,requireUnmatched).length !== parsed.selections.length) {
-        return '每一项必须有有效的 candidate、frame、view、box；无匹配复查还需要 unmatched:true。无法确认的候选请省略';
+      if (parsed.selections.length && rules.observedPortraitSelections(answer,count,frameCount).length !== parsed.selections.length) {
+        return '每一项必须有有效的 candidate、frame、view、box。无法确认的候选请省略';
       }
       return '';
     },
@@ -85,6 +84,13 @@
       return Array.isArray(b) && b.length === 4 &&
         b.every(n => Number.isInteger(n) && n >= 0 && n <= 999) &&
         b[2] - b[0] >= 25 && b[3] - b[1] >= 25;
+    },
+
+    anonymousPortraitCrop(bounds) {
+      const [left,top,right,bottom] = bounds;
+      const dx = Math.round((right-left)*1.15);
+      const dy = Math.round((bottom-top)*.25);
+      return [Math.max(0,left-dx), Math.max(0,top-dy), Math.min(999,right+dx), Math.min(999,bottom+dy)];
     },
 
     reviewObservedPortraits(answer, count) {
