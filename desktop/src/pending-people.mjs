@@ -41,19 +41,22 @@ export class PendingPeople{
   }
   return {tracks,media,imageIds};
  }
- advance(analysis,at,pose,originalLabels=[],offeredImages=[]){
+ advance(analysis,at,pose,originalLabels=[],offeredImages=[],offeredEvents=[]){
   this.current=[];this.operations.clear();
   const rows=analysis.sightings||[];
   this.singlePerson=rows.filter(row=>row?.kind==='person'&&row.visible!==false&&row.person_track!=='left').length===1;
   const interrupted=analysis.occupancy==='empty'||analysis.invalid_frame===true||
    ['camera_repositioned','camera_rotated'].includes(analysis.scene_comparison?.type)||analysis.lens_obstruction?.coverage>=.5;
   const prior=this.lookup(at);
-  const plan=rules.pendingPersonPlan(prior,rows,at,pose,interrupted,this.camera,offeredImages);
+  const validOps=(analysis.event_operations||[]).filter(op=>op&&['update','end'].includes(op.action)&&offeredEvents.some(event=>event.id===op.event_id));
+  const replaced=validOps.filter(rules.replacedVideoPerson).map(op=>op.event_id);
+  const plan=rules.pendingPersonPlan(prior.filter(track=>!track.events?.some(id=>replaced.includes(id))),rows,at,pose,interrupted,this.camera,
+   offeredImages,validOps.filter(op=>!replaced.includes(op.event_id)).map(op=>op.event_id));
   for(const id of plan.closed){
    const key=statePrefix+id+'/'+this.suffix,old=this.store.value(key);
    if(old&&!old.closed)this.store.put(key,{...old,closed:true});
   }
-  for(const {index,id,box} of plan.matches){
+  for(const {index,id,box,spatial} of plan.matches){
    const row=rows[index];
    const previous=prior.find(item=>item.id===id);
    const resolved=id&&this.store.value(resolvedPrefix+id);
@@ -68,7 +71,7 @@ export class PendingPeople{
     const useId=track?.id||'U'+randomUUID().replaceAll('-','').slice(0,12);
     const old=this.store.value(statePrefix+useId+'/'+this.suffix);
     track={...old,id:useId,camera:this.camera,at,pose,box,label:label(row),closed:false,
-     clothing:String(row.clothing||'').slice(0,80),offset:row.frame_offset_ms,expires:Date.now()+idleMs,
+     spatial,clothing:String(row.clothing||'').slice(0,80),offset:row.frame_offset_ms,expires:Date.now()+idleMs,
      links:new Map(),events:new Set([...(old?.events||[]),...(previous?.events||[])])};
     this.current.push({index,track,labels:[originalLabels[index],track.label]});
    }
@@ -121,7 +124,7 @@ export class PendingPeople{
    this.store.put(state,{...summary,events:[...events].slice(-maxLinks)});
    if(links.size)this.store.put(linkPrefix+suffix+'/'+track.at,{links:[...links.values()]});
    const old=this.store.value(sample);
-   if(old&&track.at-old.at<60000||!frames.length)continue;
+   if(!track.spatial||old&&track.at-old.at<60000||!frames.length)continue;
    const target=Number.isFinite(offset)?start+offset:track.at;
    const frame=frames.reduce((best,f)=>!best||Math.abs(f.time_ms-target)<Math.abs(best.time_ms-target)?f:best,null);
    const region=box(track.box);

@@ -101,15 +101,27 @@ internal class ObservedMembers(private val node: MeshNode) {
   }.sortedByDescending { it.second }.map { it.first }.toList()
  }
 
- fun verifyPeople(analysis:JSONObject,frames:List<ContinuousCamera.Frame>,start:Long,references:JSONArray?,tracking:VideoPersonTrack?=null,pose:Long=0,prior:List<VideoPersonTrack.Anchor> = emptyList(),reidentified:Set<String> = emptySet()){
-  val confirmed=HashSet<String>()
+ fun verifyPeople(analysis:JSONObject,frames:List<ContinuousCamera.Frame>,start:Long,references:JSONArray?,tracking:VideoPersonTrack?=null,pose:Long=0,prior:List<VideoPersonTrack.Anchor> = emptyList(),reidentified:Set<String> = emptySet(),reviewed:Set<String> = emptySet()){
+  val confirmed=HashSet(reviewed)
+  val faces=HashSet<String>()
   val observedHeads=HashSet<String>()
   val sightings=analysis.optJSONArray("sightings")?:JSONArray()
+  val roster=List(references?.length()?:0){references!!.optString(it)}
+  val occurrences=(0 until sightings.length()).mapNotNull(sightings::optJSONObject)
+   .filter{it.optString("kind")=="person"&&it.optBoolean("visible",true)&&it.optString("member_id").isNotBlank()}
+   .groupingBy{it.optString("member_id")}.eachCount()
   for(i in 0 until sightings.length()){
    val row=sightings.optJSONObject(i)?:continue
    val id=row.optString("member_id")
-   if(row.optString("kind")!="person"||id.isBlank()||!row.optBoolean("visible",true)||row.optDouble("confidence") !in .9..1.0)continue
-   val observedHead=if(value(profileKey(id))?.optString("status")=="observed")observedHeadBox(row) else null
+   if(row.optString("kind")!="person"||id.isBlank()||!row.optBoolean("visible",true)||(occurrences[id]?:0)>1)continue
+   val profile=value(profileKey(id))
+   if(id in reviewed){if(profile!=null)row.put("name",profile.optString("name"));continue}
+   if(row.optDouble("confidence") !in .85..1.0)continue
+   if(profile?.optString("kind")=="person"&&profile.optString("status") !in setOf("removed","merged")&&analysis.optString("occupancy")!="empty"&&
+    id in roster&&node.meshKernel.call("trustedVideoPerson",JSONArray().put(row).put(occurrences[id]?:0).put(JSONArray(roster)).toString())=="true"){
+    confirmed.add(id);row.put("identity_basis","model_reference");continue
+   }
+   val observedHead=if(profile?.optString("status")=="observed")observedHeadBox(row) else null
    val box=observedHead?:node.timeline.sceneKnowledge.box(row.optJSONArray("bbox_2d"))?:continue
    val offset=row.optLong("frame_offset_ms",-1)
    if(offset<0)continue
@@ -117,11 +129,10 @@ internal class ObservedMembers(private val node: MeshNode) {
    if(abs(frame.time-start-offset)>400)continue
    val crop=node.timeline.sceneKnowledge.crop(frame.jpeg,box)?:continue
    if(observedHead!=null)observedHeads.add(id)
-   else if(facePortrait(crop)!=null)confirmed.add(id)
+   else if(facePortrait(crop)!=null){faces.add(id);confirmed.add(id)}
   }
-  tracking?.update(analysis,frames,start,pose,prior,confirmed,reidentified,observedHeads)?.let(confirmed::addAll)
+  tracking?.update(analysis,frames,start,pose,prior,faces,reidentified,observedHeads)?.let(confirmed::addAll)
   confirmed.addAll(observedHeads)
-  val roster=List(references?.length()?:0){references!!.optString(it)}
   for(id in (roster+prior.map{it.memberId}+reidentified).distinct()){
    val profile=value(profileKey(id))?:continue
    if(id in confirmed||profile.optString("kind")!="person")continue

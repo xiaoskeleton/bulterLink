@@ -1,3 +1,4 @@
+import meshRules from '../../app/src/main/assets/core/mesh-rules.js';
 import {desktopPython} from './desktop-platform.mjs';
 import {createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
@@ -387,7 +388,7 @@ export class SceneKnowledge{
   const distinct=[...unique.values()];
   return inventory?distinct:distinct.slice(0,name?12:32);
  }
- async objectAnalysis(camera,firstAt,jpeg,compact=false,inventory=false){
+ async objectAnalysis(camera,firstAt,jpeg,compact=false,inventory=false,ongoingEvents=[]){
   const recent=this.tracks.context(camera,firstAt);
   const pose=this.node.store.value("scene/pose/"+camera,{})?.revision||0;
   const local=Object.values(this.node.store.prefix?.("scene/object-last/"+camera+"/",48)||{}).filter(row=>row.at_ms<=firstAt&&firstAt-row.at_ms<=86400000&&row.pose===pose);
@@ -411,7 +412,15 @@ export class SceneKnowledge{
   const candidates=rows.map(({label,name,object_id,archive_key,track_id,camera,position,box,at_ms})=>({label,name,object_id,archive_id:archive_key,track_id,camera,position,bbox_2d:box,at_ms,status:overlay?.confirmed?.includes(label)?"aligned_on_first_frame":"historical_candidate",
    core:compact?undefined:this.node.store.eventDb?.relations?.core('object',object_id,[rows.find(r=>r.object_id===object_id)?.archive_key].filter(Boolean),firstAt)}));
   const anchors=rows.filter(row=>overlay?.confirmed?.includes(row.label)).map(({object_id,archive_key,name,box})=>({object_id,archive_key,name,box}));
-  return {hints:{first_at_ms:firstAt,candidates,nearby_catalog:this.nearbyObjects(camera,firstAt,'',inventory),recent_other_cameras:cameras,motion:recent},references,anchors};
+  const eventIds=[...new Set(ongoingEvents.flatMap(event=>(event.objects||[]).map(item=>item.id)))].filter(id=>/^[a-f0-9]{24}$/.test(id)).slice(0,8);
+  const eventCatalog=eventIds.flatMap(track_id=>{
+   const id=Object.values(this.node.store.prefix('scene/object-media/'+track_id+'/',1))[0]?.key;
+   const item=id&&this.node.store.value(id);
+   return item?.name&&!deleted.has(this.objectRoot(id,groups,item))?[{id,track_id,name:item.name,color:item.color,feature:item.feature,position:item.position,ongoing_event:true}]:[];
+  });
+  const nearby=this.nearbyObjects(camera,firstAt,'',inventory);
+  const catalog=eventCatalog.length?[...new Map([...eventCatalog,...nearby.filter(item=>!eventCatalog.some(event=>event.track_id===item.track_id))].map(item=>[item.id,item])).values()].slice(0,32):nearby;
+  return {hints:{first_at_ms:firstAt,candidates,nearby_catalog:catalog,recent_other_cameras:cameras,motion:recent},references,anchors};
  }
  rememberObjectFrame(camera,key,track_id,name,position,bounds,frame){
   const frame_id=hash(camera+':'+frame.time_ms),rowKey='scene/object-original/'+frame_id;
@@ -443,7 +452,7 @@ export class SceneKnowledge{
   }
   const aligned=hints?new Map():objectAnchors(objects,anchors,camera);
   if(hints)for(const [index,row] of objects.entries()){
-   if(row?.kind!=='object'||row.visible!==true||!(row.confidence>=.85&&row.confidence<=1)||row.identity!=='existing'||typeof row.identity_evidence!=='string'||!row.identity_evidence.trim())continue;
+   if(row?.kind!=='object'||row.visible!==true||!meshRules.reliableVideoObject(row)||row.identity!=='existing'||typeof row.identity_evidence!=='string'||!row.identity_evidence.trim())continue;
    const archive_key=offered.get(row.object_id||row.catalog_match_id);
    if(!archive_key)continue;
    const record=this.node.store.value(archive_key);
@@ -479,7 +488,7 @@ export class SceneKnowledge{
   const fixedPrior=hints?[]:Object.values(this.node.store.prefix?.('scene/object-last/'+camera+'/',128)||{})
    .filter(row=>fixedObject(row.name)&&this.node.store.value(row.archive_key)?.name&&!deleted.has(this.objectRoot(row.archive_key,groups)));
   const candidates=objects.map((row,index)=>({row,index,track_id:links.get(index)}));
-  const eligible=candidates.filter(({row:x})=>x?.kind==='object'&&x.visible===true&&x.confidence>=.85&&x.confidence<=1&&box(x.bbox_2d)&&sceneLabel(x.name));
+  const eligible=candidates.filter(({row:x})=>x?.kind==='object'&&x.visible===true&&meshRules.reliableVideoObject(x)&&box(x.bbox_2d)&&sceneLabel(x.name));
   for(const {row,index,track_id:movementTrack} of inventory?eligible:eligible.slice(0,6)){
    const offset=row.frame_offset_ms;
    if(!Number.isInteger(offset)||offset<0||evidence.from_ms+offset>evidence.to_ms)continue;

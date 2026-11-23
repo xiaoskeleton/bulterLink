@@ -25,7 +25,10 @@ class VideoEventLifecycle(private val node:MeshNode){
    JSONObject().put("id",row.getString("id")).put("title",row.optString("activity_label")).put("subject",row.optString("subject"))
     .put("detail",row.optString("activity_context")).put("importance",row.optString("importance"))
     .put("camera",row.optString("camera")).put("room",row.optString("room")).put("started_ms",row.optLong("started_ms"))
-    .put("last_seen_ms",row.optLong("observed_ms"))
+    .put("last_seen_ms",row.optLong("observed_ms")).apply{
+     row.optString("member_id").takeIf{it.isNotBlank()}?.let{put("member_id",it)}
+     row.optJSONArray("event_objects")?.takeIf{it.length()>0}?.let{put("objects",it)}
+    }
   }
  }
 
@@ -110,19 +113,21 @@ class VideoEventLifecycle(private val node:MeshNode){
    val importance=priorities[priority]
    pendingPeople?.bindExistingEvent(op,old)
    val member=op.optString("member_id");val profile=node.store.get("people/$member/profile")?.takeUnless{it.optBoolean("deleted")}?.optJSONObject("value")
-   val related=LinkedHashMap<String,JSONObject>()
-   old?.optJSONArray("event_objects")?.let{for(i in 0 until it.length()){val item=it.getJSONObject(i);related[item.getString("id")]=item}}
-   op.optJSONArray("object_ids")?.let{for(i in 0 until minOf(8,it.length()))objects[it.optString(i)]?.let{item->related[item.getString("id")]=item}}
+   val requested=JSONArray()
+   op.optJSONArray("object_ids")?.let{for(i in 0 until minOf(8,it.length()))objects[it.optString(i)]?.let(requested::put)}
+   val related=JSONArray(node.meshKernel.call("continuingVideoObjects",JSONArray().put(op)
+    .put(old?.optJSONArray("event_objects")?:JSONArray()).put(requested).toString()))
    val input=node.inputContext(camera);val configuredRoom=input.optString("room")
    val evidence=JSONObject().put("event_key",observation).put("source_device_id",camera).put("owner_node_id",node.id)
     .put("from_ms",clip.start).put("to_ms",clip.end)
    val at=Instant.ofEpochMilli(observed).toString()
    val endTime=op.optDouble("end_offset_ms").takeIf{it in (observed-clip.start).toDouble()..(clip.end-clip.start).toDouble()}?.let{clip.start+kotlin.math.round(it).toLong()}
+   val continued=old?.takeUnless{node.meshKernel.call("replacedVideoPerson",JSONArray().put(op).toString())=="true"}
    val row=JSONObject().put("kind","life_activity").put("id",id).put("phase",if(instant)"instant" else if(create)"start" else if(action=="end")"end" else "update")
     .put("activity_label",title.ifBlank{old?.optString("activity_label").orEmpty()}).put("type",old?.optString("type")?:op.optString("activity_type").take(40).ifBlank{"other"})
-    .put("subject",profile?.optString("name")?:op.optString("subject").trim().take(80).ifBlank{old?.optString("subject").orEmpty()})
-    .put("member_id",if(profile!=null)member else old?.optString("member_id").orEmpty()).put("verified_member",profile!=null||old?.optBoolean("verified_member")==true)
-    .put("activity_context",detail).put("importance",importance).put("event_objects",JSONArray(related.values.take(8))).put("camera",camera)
+    .put("subject",profile?.optString("name")?:op.optString("subject").trim().take(80).ifBlank{continued?.optString("subject").orEmpty()})
+    .put("member_id",if(profile!=null)member else continued?.optString("member_id").orEmpty()).put("verified_member",profile!=null||continued?.optBoolean("verified_member")==true)
+    .put("activity_context",detail).put("importance",importance).put("event_objects",related).put("camera",camera)
     .put("room",node.rooms.location(camera,configuredRoom)).put("room_id",node.rooms.roomId(camera,configuredRoom)).put("observed_ms",observed)
     .put("started_ms",old?.optLong("started_ms")?:observed).put("ended_ms",if(instant)endTime?:observed else if(action=="end")observed else JSONObject.NULL)
     .put("evidence",evidence).put("first_evidence",old?.optJSONObject("first_evidence")?:evidence).put("at",at)

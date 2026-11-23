@@ -44,10 +44,10 @@ test('synced pending history survives a restart and resolves across camera posit
   assert.equal(modelContext.tracks[0].same_view,false);
   peer.store.put('people/person-1/profile',{id:'person-1',kind:'person',name:'确认人员',status:'family'});
   const matched={...person('确认人员',[105,220,250,800],'person-1'),pending_person_id:context[0].id,
-   pending_person_confidence:.9,pending_person_evidence:'人物的轮廓、眼镜与连续动作均吻合'};
+   pending_person_confidence:.89,pending_person_evidence:'人物的轮廓、眼镜与连续动作均吻合'};
   remote.advance({sightings:[{...matched}]},at+5000,2,[],modelContext.imageIds);
   assert.equal(peer.store.value(eventKey).member_id,'');
-  remote.advance({sightings:[{...matched,pending_person_confidence:.98}],scene_comparison:{type:'camera_rotated'}},
+  remote.advance({sightings:[{...matched,pending_person_confidence:.90}],scene_comparison:{type:'camera_rotated'}},
    at+5000,2,[],modelContext.imageIds);
   await remote.flush();
   n.store.merge(peer.store.page().ops);
@@ -56,6 +56,26 @@ test('synced pending history survives a restart and resolves across camera posit
   assert.equal(Object.values(n.store.prefix('life/event-current/'))[0].subject,'确认人员');
   assert.equal(pending.context(at+5000,1).tracks.length,0);
  }finally{n.store.close();peer.store.close()}
+});
+
+test('an offered ongoing event can preserve its only actor across a larger position change',async()=>{
+ const n=make(),at=Date.now(),pending=new PendingPeople(n,n.id);
+ try{
+  const op={action:'create',importance:'low',title:'看电视',subject:'暂未识别',detail:'开始看电视',offset_ms:0};
+  const analysis={sightings:[person(op.subject,box)],event_operations:[op]};
+  pending.advance(analysis,at,1);
+  const record=n.record('video_observation',{analysis,at:new Date(at).toISOString(),camera:n.id});
+  pending.rememberObservation(record.key);
+  applyVideoEvents(n,analysis,{camera:n.id,start:at-100,end:at,room:'客厅'},record.key,[],[],pending);
+  await pending.flush();
+  const id=pending.context(at+5000,1).tracks[0].id;
+  const event=Object.values(n.store.prefix('life/event-current/'))[0];
+  const resumed={sightings:[{...person('暂未识别',[690,260,820,520]),person_track:'continued'}],event_operations:[{action:'update',event_id:event.id}]};
+  pending.advance(resumed,at+180000,1,[],[],[{id:event.id,camera:n.id}]);
+  await pending.flush();
+  assert.equal(Object.values(n.store.prefix('internal/pending-person/state/')).length,1);
+  assert.equal(pending.context(at+181000,1).tracks[0].id,id);
+ }finally{n.store.close()}
 });
 
 test('an ambiguous crossing retains the previous trail for a confident match, then expiry removes private data',async()=>{

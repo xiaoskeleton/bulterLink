@@ -1,4 +1,5 @@
 import {digest} from './crypto.mjs';
+import rules from '../../app/src/main/assets/core/mesh-rules.js';
 
 const prefix='events/household-lifecycle/';
 const priorities=['low','normal','high'];
@@ -22,6 +23,7 @@ export function activeVideoEvents(store,camera,at){
  const local=rows.filter(row=>row.camera===camera),remote=rows.filter(row=>row.camera!==camera);
  return [...local.slice(0,8),...remote.slice(0,Math.max(4,12-local.length)),...local.slice(8,12)].slice(0,12).map(row=>({
   id:row.id,title:row.activity_label,subject:row.subject,detail:row.activity_context,importance:row.importance,
+  ...(row.member_id?{member_id:row.member_id}:{}),...(row.event_objects?.length?{objects:row.event_objects.slice(0,8)}:{}),
   camera:row.camera,room:row.room,started_ms:row.started_ms,last_seen_ms:row.observed_ms
  }));
 }
@@ -88,11 +90,12 @@ export function applyVideoEvents(node,analysis,clip,observationKey,offered,objec
   pendingPeople?.bindExistingEvent(op,old);
   const member=text(op.member_id,80),profile=member&&node.store.value('people/'+member+'/profile');
   const requested=Array.isArray(op.object_ids)?op.object_ids.slice(0,8):[];
-  const event_objects=[...new Map([...(old?.event_objects||[]),...requested.map(id=>objects.get(id)).filter(Boolean)].map(item=>[item.id,item])).values()].slice(0,8);
+  const event_objects=rules.continuingVideoObjects(op,old?.event_objects||[],requested.map(id=>objects.get(id)).filter(Boolean));
   const endTime=Number.isFinite(op.end_offset_ms)&&op.end_offset_ms>=observed_ms-clip.start&&op.end_offset_ms<=clip.end-clip.start?Math.round(clip.start+op.end_offset_ms):null;
   const phase=instant?'instant':create?'start':action==='end'?'end':'update';
+  const continued=rules.replacedVideoPerson(op)?null:old;
   const row={kind:'life_activity',id,phase,activity_label:title||old?.activity_label,type:old?.type||text(op.activity_type,40)||'other',
-   subject:profile?.name||text(op.subject,80)||old?.subject||'',member_id:profile?member:old?.member_id||'',verified_member:!!profile||old?.verified_member===true,
+   subject:profile?.name||text(op.subject,80)||continued?.subject||'',member_id:profile?member:continued?.member_id||'',verified_member:!!profile||continued?.verified_member===true,
    activity_context:detail,importance,event_objects,camera:clip.camera,room:clip.room,room_id:clip.room_id,observed_ms,
    started_ms:old?.started_ms??observed_ms,ended_ms:instant?endTime??observed_ms:action==='end'?observed_ms:null,evidence,first_evidence:old?.first_evidence||evidence,
    at:new Date(observed_ms).toISOString()};

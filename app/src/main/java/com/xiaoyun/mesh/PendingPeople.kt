@@ -49,7 +49,7 @@ internal class PendingPeople(private val node:MeshNode,private val camera:String
   }
   return Context(tracks,images,ids)
  }
- @Synchronized fun advance(analysis:JSONObject,at:Long,pose:Long,originalLabels:List<String>,offeredImages:JSONArray=JSONArray()){
+ @Synchronized fun advance(analysis:JSONObject,at:Long,pose:Long,originalLabels:List<String>,offeredImages:JSONArray=JSONArray(),offeredEvents:List<JSONObject> = emptyList()){
   current.clear();operations.clear()
   val rows=analysis.optJSONArray("sightings")?:JSONArray()
   singlePerson=items(rows).count(::visiblePerson)==1
@@ -57,8 +57,12 @@ internal class PendingPeople(private val node:MeshNode,private val camera:String
    analysis.optJSONObject("scene_comparison")?.optString("type") in listOf("camera_repositioned","camera_rotated")||
    (analysis.optJSONObject("lens_obstruction")?.optDouble("coverage")?:0.0)>=.5
   val prior=lookup(at)
-  val plan=JSONObject(node.meshKernel.call("pendingPersonPlan",JSONArray().put(JSONArray(prior)).put(rows)
-   .put(at).put(pose).put(interrupted).put(camera).put(offeredImages).toString()))
+  val updates=items(analysis.optJSONArray("event_operations")).filter{op->op.optString("action") in listOf("update","end")&&
+   offeredEvents.any{it.optString("id")==op.optString("event_id")}}
+  val replaced=updates.filter{node.meshKernel.call("replacedVideoPerson",JSONArray().put(it).toString())=="true"}.map{it.getString("event_id")}.toSet()
+  val eventIds=updates.map{it.getString("event_id")}.filter{it !in replaced}
+  val plan=JSONObject(node.meshKernel.call("pendingPersonPlan",JSONArray().put(JSONArray(prior.filter{row->strings(row.optJSONArray("events")).none{it in replaced}})).put(rows)
+   .put(at).put(pose).put(interrupted).put(camera).put(offeredImages).put(JSONArray(eventIds)).toString()))
   val closed=plan.getJSONArray("closed")
   for(i in 0 until closed.length()){
    val key=statePrefix+closed.getString(i)+"/"+suffix
@@ -80,7 +84,7 @@ internal class PendingPeople(private val node:MeshNode,private val camera:String
     val old=value(node,statePrefix+useId+"/"+suffix)
     val track=JSONObject().put("id",useId).put("camera",camera).put("at",at).put("pose",pose).put("box",match.getJSONArray("box"))
      .put("label",label(row)).put("closed",false).put("clothing",row.optString("clothing").take(80))
-     .put("offset",row.optLong("frame_offset_ms",-1)).put("expires",System.currentTimeMillis()+idleMs)
+      .put("spatial",match.optBoolean("spatial")).put("offset",row.optLong("frame_offset_ms",-1)).put("expires",System.currentTimeMillis()+idleMs)
     val events=(strings(old?.optJSONArray("events"))+strings(previous?.optJSONArray("events"))).toCollection(linkedSetOf())
     current.add(Current(index,track,null,listOf(originalLabels.getOrElse(index){""},label(row)),events=events))
    }
@@ -137,7 +141,7 @@ internal class PendingPeople(private val node:MeshNode,private val camera:String
    put(node,statePrefix+key,summary.put("events",JSONArray(entry.events.toList().takeLast(240))))
    if(entry.links.isNotEmpty())put(node,linkPrefix+key+"/"+at,JSONObject().put("links",JSONArray(entry.links.values)))
    val old=value(node,samplePrefix+key)
-   if(old!=null&&at-old.optLong("at")<60000||frames.isEmpty())continue
+   if(!track.optBoolean("spatial")||old!=null&&at-old.optLong("at")<60000||frames.isEmpty())continue
    val target=if(offset>=0)start+offset else at
    val frame=frames.minByOrNull{abs(it.time-target)}?.takeIf{abs(it.time-target)<=1200}?:continue
    val box=node.timeline.sceneKnowledge.box(track.optJSONArray("box"))?:continue

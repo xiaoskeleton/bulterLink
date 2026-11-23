@@ -482,6 +482,23 @@
         "activity_type": {
           "type": "string"
         },
+        "person_changed": {
+          "type": "boolean"
+        },
+        "person_change_evidence": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "replaced_object_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "object_change_evidence": {
+          "type": "string",
+          "maxLength": 180
+        },
         "member_id": {
           "type": "string"
         },

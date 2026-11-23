@@ -466,7 +466,7 @@ internal class SceneKnowledge(private val node:MeshNode){
  fun objectAnalysis(camera:String,first:ContinuousCamera.Frame):ObjectAnalysis{
   return objectAnalysis(camera,first.time,first.jpeg)
  }
- fun objectAnalysis(camera:String,at:Long,jpeg:ByteArray?,compact:Boolean=false,inventory:Boolean=false):ObjectAnalysis{
+ fun objectAnalysis(camera:String,at:Long,jpeg:ByteArray?,compact:Boolean=false,inventory:Boolean=false,ongoingEvents:List<JSONObject> = emptyList()):ObjectAnalysis{
   val recent=tracks.context(camera,at)
   fun last(cameraId:String)=node.store.prefix("scene/object-last/$cameraId/",48).let{data->data.keys().asSequence().mapNotNull(data::optJSONObject).toList()}
   val pose=value("scene/pose/$camera").optInt("revision")
@@ -511,7 +511,19 @@ internal class SceneKnowledge(private val node:MeshNode){
   overlay?.first?.let{attach("本段首帧的已对齐物品框。",it)}
   if(!compact)overlay?.history?.let{attach("历史物品参考图。同一历史帧的物品共用画格；不同帧只展示带编号的局部。只供核对。",it)}
   val anchors=candidates.filter{(_,candidate)->overlay?.confirmed?.contains(candidate.label)==true}.map{it.first}
-  return ObjectAnalysis(JSONObject().put("first_at_ms",at).put("candidates",hints).apply{put("nearby_catalog",JSONArray(nearbyObjects(camera,at,inventory=inventory)));put("motion",recent);put("recent_other_cameras",JSONArray(other))},references,anchors)
+  val eventIds=ongoingEvents.flatMap{event->rows(event.optJSONArray("objects"),8).map{it.optString("id")}}
+   .distinct().filter{it.matches(Regex("[a-f0-9]{24}"))}.take(8)
+  val eventCatalog=eventIds.mapNotNull{track->
+   val media=node.store.prefix("scene/object-media/$track/",1)
+   val archive=media.keys().asSequence().firstOrNull()?.let{media.optJSONObject(it)?.optString("key")}?:return@mapNotNull null
+   val item=value(archive)
+   if(item.optString("name").isBlank()||objectRoot(archive,groups,item) in deleted)return@mapNotNull null
+   JSONObject().put("id",archive).put("track_id",track).put("name",item.optString("name")).put("color",item.optString("color"))
+    .put("feature",item.optString("feature")).put("position",item.optString("position")).put("ongoing_event",true)
+  }
+  val nearby=nearbyObjects(camera,at,inventory=inventory)
+  val catalog=if(eventCatalog.isEmpty())nearby else (eventCatalog+nearby.filter{item->eventCatalog.none{it.optString("track_id")==item.optString("track_id")}}).distinctBy{it.optString("id")}.take(32)
+  return ObjectAnalysis(JSONObject().put("first_at_ms",at).put("candidates",hints).apply{put("nearby_catalog",JSONArray(catalog));put("motion",recent);put("recent_other_cameras",JSONArray(other))},references,anchors)
  }
 
  @Synchronized private fun rememberObjectFrame(camera:String,key:String,track:String,name:String,position:String,bounds:JSONArray,frame:ContinuousCamera.Frame){
@@ -536,6 +548,7 @@ internal class SceneKnowledge(private val node:MeshNode){
   }
  }
 
+ private fun reliableVideoObject(row:JSONObject)=node.meshKernel.call("reliableVideoObject",JSONArray().put(row).toString())=="true"
  fun archive(camera:String,analysis:JSONObject,frames:List<ContinuousCamera.Frame>,evidence:JSONObject,anchors:List<JSONObject> = emptyList(),hints:JSONObject?=null,inventory:Boolean=false):Int{
   val all=rows(analysis.optJSONArray("sightings"),if(inventory)Int.MAX_VALUE else 24)
   val groups=objectMergeGroups();val deleted=deletedObjectRoots(groups)
@@ -551,7 +564,7 @@ internal class SceneKnowledge(private val node:MeshNode){
   }
   val ambiguous=HashSet<Int>()
   val decisions=if(hints==null)ObjectIdentity.anchors(all,anchors,camera)else all.mapIndexedNotNull{index,row->
-   if(row.optString("kind")!="object"||!row.optBoolean("visible")||row.optDouble("confidence") !in .85..1.0||row.optString("identity")!="existing"||row.optString("identity_evidence").isBlank())return@mapIndexedNotNull null
+   if(row.optString("kind")!="object"||!row.optBoolean("visible")||!reliableVideoObject(row)||row.optString("identity")!="existing"||row.optString("identity_evidence").isBlank())return@mapIndexedNotNull null
    val key=offered[row.optString("object_id").ifBlank{row.optString("catalog_match_id")}]?:return@mapIndexedNotNull null
    val record=value(key)
    if(record.optString("name").isBlank()||objectRoot(key,groups,record) in deleted)return@mapIndexedNotNull null
@@ -590,7 +603,7 @@ internal class SceneKnowledge(private val node:MeshNode){
    ObjectIdentity.fixed(it.optString("name"))&&value(key).optString("name").isNotBlank()&&objectRoot(key,groups) !in deleted
   }.toList()
   val sightings=all.withIndex().filter{(_,row)->
-   row.optString("kind")=="object"&&row.optBoolean("visible")&&row.optDouble("confidence") in .85..1.0&&
+   row.optString("kind")=="object"&&row.optBoolean("visible")&&reliableVideoObject(row)&&
     row.optDouble("crop_quality") in .65..1.0&&normalized(row.optString("name")).isNotBlank()&&box(row.optJSONArray("bbox_2d"))!=null
   }
   for((index,row) in if(inventory)sightings else sightings.take(6)){

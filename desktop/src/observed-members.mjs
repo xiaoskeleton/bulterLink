@@ -223,13 +223,21 @@ export async function observeNewMembers(node,analysis,frames,camera,start,tracki
  }
 }
 
-export async function verifyVideoPeople(node,analysis,frames,start,references,tracking){
+export async function verifyVideoPeople(node,analysis,frames,start,references,tracking,reviewed=new Set()){
  const roster=[...new Set([...references,...(tracking?.prior||[]).map(row=>row.member_id),...(tracking?.reidentified||[])])].map(id=>({id,alias:references.includes(id)?'P'+(references.indexOf(id)+1):'',profile:node.store.value(key(id))}))
   .filter(({profile})=>profile?.kind==='person');
- const confirmed=new Set(),observedHeads=new Set();
- for(const row of analysis.sightings||[]){
-  if(row?.kind!=='person'||!row.member_id||row.visible===false||!Number.isFinite(row.confidence)||row.confidence<.9||row.confidence>1)continue;
+ const confirmed=new Set(reviewed),faces=new Set(),observedHeads=new Set();
+ const rows=analysis.sightings||[], counts=new Map();
+ for(const row of rows)if(row?.kind==='person'&&row.member_id&&row.visible!==false)counts.set(row.member_id,(counts.get(row.member_id)||0)+1);
+ for(const row of rows){
+  if(row?.kind!=='person'||!row.member_id||row.visible===false||counts.get(row.member_id)>1)continue;
   const profile=node.store.value(key(row.member_id));
+  if(reviewed.has(row.member_id)){if(profile)row.name=profile.name;continue}
+  if(!Number.isFinite(row.confidence)||row.confidence<.85||row.confidence>1)continue;
+  if(profile?.kind==='person'&&!['removed','merged'].includes(profile.status)&&analysis.occupancy!=='empty'&&
+   rules.trustedVideoPerson(row,counts.get(row.member_id),references)){
+   confirmed.add(row.member_id);row.identity_basis='model_reference';continue;
+  }
   const observedHead=profile?.status==='observed'&&observedHeadBox(row);
   const region=observedHead||box(row.bbox_2d);
   if(!region||!Number.isFinite(row.frame_offset_ms)||row.frame_offset_ms<0)continue;
@@ -238,10 +246,10 @@ export async function verifyVideoPeople(node,analysis,frames,start,references,tr
   if(!frame||Math.abs(frame.time_ms-target)>400)continue;
   const candidate=await crop(node.project,Buffer.from(frame.jpeg,'base64'),region);
   if(candidate&&observedHead)observedHeads.add(row.member_id);
-  else if(candidate&&await facePortrait(node.project,candidate))confirmed.add(row.member_id);
+  else if(candidate&&await facePortrait(node.project,candidate)){faces.add(row.member_id);confirmed.add(row.member_id)}
  }
  if(tracking){
-  for(const id of tracking.track.update(analysis,frames,start,tracking.pose,tracking.prior,confirmed,tracking.reidentified||new Set(),observedHeads))confirmed.add(id);
+  for(const id of tracking.track.update(analysis,frames,start,tracking.pose,tracking.prior,faces,tracking.reidentified||new Set(),observedHeads))confirmed.add(id);
  }
  for(const id of observedHeads)confirmed.add(id);
  clearUnverifiedVideoPeople(analysis,roster.filter(({id})=>!confirmed.has(id)));
