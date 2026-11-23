@@ -14,6 +14,8 @@ export const clone=x=>structuredClone(x);
 export function safePath(root,name){if(typeof name!=='string'||!name||name.includes('\0')||name.includes('\\')||name.split('/').some(x=>!x||x==='.'||x==='..')||path.isAbsolute(name)||/^[A-Za-z]:/.test(name))throw Error('文件路径无效');const result=path.resolve(root,...name.split('/'));if(!result.startsWith(path.resolve(root)+path.sep))throw Error('文件路径越界');return result}
 function flatten(obj,prefix=[],out=new Map()){for(const[k,v]of Object.entries(obj)){if(['__proto__','constructor','prototype'].includes(k))throw Error('配置字段无效');if(v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length)flatten(v,[...prefix,k],out);else out.set(JSON.stringify([...prefix,k]),v)}return out}
 const ERROR_EVENT_SQL="(json_extract(json,'$.value.kind') GLOB '*_error*' OR json_extract(json,'$.value.kind') GLOB '*_failed' OR json_extract(json,'$.value.status') IN ('error','failed') OR (json_type(json,'$.value.error')='text' AND json_extract(json,'$.value.error')<>''))";
+const shutdownMessages=JSON.parse(readFileSync(new URL('../../app/src/main/assets/core/shutdown-messages.json',import.meta.url),'utf8'));
+const ERROR_LOG_SQL=ERROR_EVENT_SQL+" AND COALESCE(NULLIF(trim(json_extract(json,'$.value.error')),''),NULLIF(trim(json_extract(json,'$.value.receipt.error')),''),NULLIF(trim(json_extract(json,'$.value.reason')),''),'') NOT IN ("+shutdownMessages.map(message=>"'"+message.replaceAll("'","''")+"'").join(',')+")";
 export class Store {
  constructor(root,id,onChange=()=>{}){this.root=root;this.id=id;this.onChange=onChange;this.readCache=new ReadCache();this.prefixCache=new ReadCache({bytes:4*1024*1024,entries:64});this.statements=new Map();mkdirSync(root,{recursive:true});this.wiki=path.join(root,'wiki');mkdirSync(this.wiki,{recursive:true});this.db=new DatabaseSync(path.join(root,'mesh.db'));this.db.exec(`PRAGMA journal_mode=WAL;PRAGMA busy_timeout=5000;
  CREATE TABLE IF NOT EXISTS ops(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE,node TEXT,k TEXT,clock TEXT,json TEXT);
@@ -39,7 +41,7 @@ export class Store {
  }
  errorUnread(markRead=false){
   const stem='records/error-read/',key=stem+this.id;
-  const where="deleted=0 AND k>='events/' AND k<'events0' AND "+ERROR_EVENT_SQL;
+  const where="deleted=0 AND k>='events/' AND k<'events0' AND "+ERROR_LOG_SQL;
   const epoch=this.value('records/error-reset',{}).epoch||'';
   let readThrough=this.statement("SELECT MAX(json_extract(json,'$.value.through')) AS through FROM kv WHERE deleted=0 AND k>=? AND k<? AND COALESCE(json_extract(json,'$.value.epoch'),'')=?")
    .get(stem,'records/error-read0',epoch)?.through||'';
@@ -50,7 +52,7 @@ export class Store {
   return {unread:this.statement('SELECT COUNT(*) AS count FROM kv WHERE '+where+' AND clock>?').get(readThrough).count,index_ready:true};
  }
  errorQuery({before='',limit=40,kind='',query=''}={}){
-  const where=["deleted=0","k>='events/'","k<'events0'",ERROR_EVENT_SQL],args=[];
+  const where=["deleted=0","k>='events/'","k<'events0'",ERROR_LOG_SQL],args=[];
   for(const [value,sql] of [[before,'clock<?'],[kind,"json_extract(json,'$.value.kind')=?"],[query,'instr(lower(json),lower(?))>0']]){
    if(value){where.push(sql);args.push(String(value).slice(0,200))}
   }
@@ -72,7 +74,7 @@ export class Store {
   return record;
  }
  errorDetail(key){
-  const row=this.statement("SELECT json FROM kv WHERE k=? AND deleted=0 AND k>='events/' AND k<'events0' AND "+ERROR_EVENT_SQL).get(key||'');
+  const row=this.statement("SELECT json FROM kv WHERE k=? AND deleted=0 AND k>='events/' AND k<'events0' AND "+ERROR_LOG_SQL).get(key||'');
   if(!row)throw Error('异常记录不存在');
   const {value,node}=JSON.parse(row.json);
   return this.errorRecord(value,node,key,true);

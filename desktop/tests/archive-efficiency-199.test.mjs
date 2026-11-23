@@ -109,6 +109,22 @@ test('invalid evidence leaves events pending and the model can correct its submi
   assert.deepEqual(n.store.errorQuery().records,[]);
  }finally{n.running=false;n.store.close()}
 });
+test('normal shutdown is excluded from error paging, details and unread totals',()=>{
+ const n=make();
+ try{
+  n.store.put('events/real',{kind:'archive_error',error:'模型未能完成归档'});
+  n.store.put('events/stopped',{kind:'archive_error',error:'管家已停止'});
+  n.store.put('events/queued',{kind:'voice_error',receipt:{error:'管家已停止，输入原文已保留'}});
+  n.store.put('events/later',{kind:'archive_error',reason:'管家已停止'});
+  assert.deepEqual(n.store.errorQuery({limit:1}).records.map(row=>row.key),['events/real']);
+  assert.equal(n.store.errorQuery({limit:1}).has_more,false);
+  assert.equal(n.store.errorUnread().unread,1);
+  assert.throws(()=>n.store.errorDetail('events/stopped'),/异常记录不存在/);
+  assert.equal(n.store.errorDetail('events/real').message,'模型未能完成归档');
+  assert.equal(n.store.errorUnread(true).unread,0);
+  assert.equal(n.store.value('events/stopped').error,'管家已停止');
+ }finally{n.store.close()}
+});
 test('database commit resumes a saved plan without rerunning the model',async()=>{
  const n=make();n.running=true;let modelCalls=0;
  try{

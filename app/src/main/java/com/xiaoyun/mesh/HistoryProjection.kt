@@ -1,9 +1,14 @@
 package com.xiaoyun.mesh
 import android.database.sqlite.SQLiteDatabase
 import android.content.ContentValues
+import android.content.Context
 import org.json.*
 /** Rebuildable local read indexes. Original synchronized records remain authoritative. */
-class HistoryProjection(val db:SQLiteDatabase){
+class HistoryProjection(val db:SQLiteDatabase,context:Context){
+ private val shutdownMessages=context.assets.open("core/shutdown-messages.json").bufferedReader().use{reader->
+  val messages=JSONArray(reader.readText())
+  (0 until messages.length()).map(messages::getString).toSet()
+ }
  @Volatile var ready=false;private set
  @Volatile var indexed=0;private set
  @Volatile var failure="";private set
@@ -12,7 +17,21 @@ class HistoryProjection(val db:SQLiteDatabase){
  init{db.execSQL("CREATE TABLE IF NOT EXISTS history_operations(k TEXT PRIMARY KEY,clock TEXT,json TEXT)");db.execSQL("CREATE INDEX IF NOT EXISTS history_operations_clock ON history_operations(clock DESC)");db.execSQL("CREATE TABLE IF NOT EXISTS history_dialogues(turn TEXT PRIMARY KEY,k TEXT,clock TEXT,json TEXT)");db.execSQL("CREATE INDEX IF NOT EXISTS history_dialogue_key ON history_dialogues(k)");db.execSQL("CREATE TABLE IF NOT EXISTS history_projection_version(v INTEGER PRIMARY KEY)")
   db.execSQL("CREATE TABLE IF NOT EXISTS history_monitor(k TEXT PRIMARY KEY,clock TEXT,at TEXT,camera TEXT,json TEXT)");db.execSQL("CREATE INDEX IF NOT EXISTS history_monitor_clock ON history_monitor(clock DESC)");db.execSQL("CREATE INDEX IF NOT EXISTS history_monitor_camera_clock ON history_monitor(camera,clock DESC)");
   db.execSQL("CREATE TABLE IF NOT EXISTS history_errors(k TEXT PRIMARY KEY,clock TEXT,kind TEXT,json TEXT)");db.execSQL("CREATE INDEX IF NOT EXISTS history_errors_clock ON history_errors(clock DESC)");db.execSQL("CREATE INDEX IF NOT EXISTS history_errors_kind_clock ON history_errors(kind,clock DESC)");
+  removeShutdownErrors()
   db.execSQL("CREATE TABLE IF NOT EXISTS history_dialogue_people(person TEXT,k TEXT,at TEXT,PRIMARY KEY(person,k))");db.execSQL("CREATE INDEX IF NOT EXISTS history_dialogue_person_time ON history_dialogue_people(person,at DESC,k)");ready=db.rawQuery("SELECT 1 FROM history_projection_version WHERE v=4",null).use{it.moveToFirst()}
+ }
+ private fun removeShutdownErrors(){
+  if(db.rawQuery("SELECT 1 FROM history_projection_version WHERE v=5",null).use{it.moveToFirst()})return
+  db.beginTransaction()
+  try{
+   val obsolete=mutableListOf<String>()
+   db.rawQuery("SELECT k,json FROM history_errors",null).use{rows->
+    while(rows.moveToNext())if(JSONObject(rows.getString(1)).optString("message").trim() in shutdownMessages)obsolete.add(rows.getString(0))
+   }
+   for(key in obsolete)db.delete("history_errors","k=?",arrayOf(key))
+   db.execSQL("INSERT OR IGNORE INTO history_projection_version(v) VALUES(5)")
+   db.setTransactionSuccessful()
+  }finally{db.endTransaction()}
  }
  @Synchronized fun start(){if(ready||worker?.isAlive==true||stopped)return;worker=Thread({try{android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);var cursor="";while(!stopped){val batch=ArrayList<JSONObject>();db.rawQuery("SELECT json FROM kv INDEXED BY kv_key_live WHERE deleted=0 AND k>? AND ((k>='dialogue/' AND k<'dialogue0') OR (k>='operations/' AND k<'operations0') OR (k>='events/' AND k<'events0' AND (json LIKE '%\"kind\":\"agent_tool\"%' OR json LIKE '%\"kind\":\"rule_execution\"%' OR json LIKE '%\"kind\":\"video_observation\"%' OR json LIKE '%\"kind\":\"video_error\"%' OR json LIKE '%\"kind\":\"video_structured_error\"%' OR json LIKE '%\"kind\":\"rule_error\"%' OR json LIKE '%error%' OR json LIKE '%failed%'))) ORDER BY k LIMIT 128",arrayOf(cursor)).use{c->while(c.moveToNext()&&!stopped)batch.add(JSONObject(c.getString(0)))};if(stopped)break;var completed=false;db.beginTransaction();try{for(op in batch){if(stopped)break;val current=db.rawQuery("SELECT clock,deleted FROM kv WHERE k=?",arrayOf(op.getString("key"))).use{c->c.moveToFirst()&&c.getString(0)==op.getString("clock")&&c.getInt(1)==0};if(current)accept(op);indexed++};if(!stopped){if(batch.size<128){db.execSQL("INSERT OR IGNORE INTO history_projection_version(v) VALUES(4)");completed=true};db.setTransactionSuccessful()}}finally{db.endTransaction()};if(completed)ready=true;if(ready||stopped)break;cursor=batch.last().getString("key");Thread.yield()}}catch(e:Exception){if(!stopped)failure=e.message?:"历史索引整理失败"}},"household-history-index").also{it.start()}}
  fun status()=JSONObject().put("ready",ready).put("indexed",indexed).put("error",failure)
@@ -44,11 +63,15 @@ class HistoryProjection(val db:SQLiteDatabase){
   if(op.optBoolean("deleted")||value==null||!kind.contains("_error")&&!kind.endsWith("_failed")&&status !in setOf("error","failed")&&error.isNullOrBlank()){
    db.delete("history_errors","k=?",arrayOf(key));return
   }
+  val message=error?.takeIf{it.isNotBlank()}?:value.optJSONObject("receipt")?.optString("error")?.takeIf{it.isNotBlank()}
+   ?:value.optString("reason").ifBlank{status.ifBlank{"执行异常"}}
+  if(message.trim() in shutdownMessages){
+   db.delete("history_errors","k=?",arrayOf(key));return
+  }
   val result=JSONObject().put("kind",kind).put("at",value.optString("timestamp").ifBlank{value.optString("at")})
    .put("node",op.optString("node")).put("camera",value.optString("camera").ifBlank{value.optString("source_device_id")})
    .put("stage",value.optString("stage")).put("model",value.optString("model"))
-   .put("message",(error?.takeIf{it.isNotBlank()}?:value.optJSONObject("receipt")?.optString("error")?.takeIf{it.isNotBlank()}
-     ?:value.optString("reason").ifBlank{status.ifBlank{"执行异常"}}).take(1000))
+   .put("message",message.take(1000))
   val row=ContentValues().apply{put("k",key);put("clock",op.getString("clock"));put("kind",kind);put("json",result.toString())}
   db.insertWithOnConflict("history_errors",null,row,SQLiteDatabase.CONFLICT_REPLACE)
  }
