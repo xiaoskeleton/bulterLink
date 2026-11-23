@@ -43,7 +43,7 @@
       return Array.from({length:size}, (_, index) => size === 1 ? 0 : Math.round(index * (count - 1) / (size - 1)));
     },
 
-    observedPortraitSelections(answer, count, frameCount) {
+    observedPortraitSelections(answer, count, frameCount, requireUnmatched = []) {
       const parsed = portraitJson(answer);
       if (!parsed || !Array.isArray(parsed.selections)) return [];
       const seen = new Set();
@@ -53,7 +53,8 @@
         const row = parsed.selections[index];
         if (!row || !Number.isInteger(row.candidate) || row.candidate < 1 || row.candidate > count ||
             seen.has(row.candidate) || !Number.isInteger(row.frame) || row.frame < 1 || row.frame > frameCount ||
-            !views.includes(row.view) || !rules.observedHeadBounds(row.box)) continue;
+            !views.includes(row.view) || !rules.observedHeadBounds(row.box) ||
+            (requireUnmatched.includes(row.candidate) && row.unmatched !== true)) continue;
         if (results.some(prior => prior.frame === row.frame && prior.box.every((edge, i) => Math.abs(edge - row.box[i]) < 15))) continue;
         seen.add(row.candidate);
         results.push({candidate:row.candidate, frame:row.frame, view:row.view, box:row.box,
@@ -64,6 +65,17 @@
             row.body[2] >= row.box[2] && row.body[3] >= row.box[3] ? row.body : undefined});
       }
       return results;
+    },
+
+    canCheckAnonymousPortrait(row) {
+      if (!row || row.kind !== 'person' || row.member_id || row.member_identity ||
+          row.visible === false || ['left','rear'].includes(row.person_track) ||
+          !Number.isFinite(row.confidence) || row.confidence < .8 || row.confidence > 1 ||
+          !Number.isFinite(row.frame_offset_ms) || row.frame_offset_ms < 0) return false;
+      const b = row.person_bbox_2d || row.bbox_2d;
+      return Array.isArray(b) && b.length === 4 &&
+        b.every(n => Number.isInteger(n) && n >= 0 && n <= 999) &&
+        b[2] - b[0] >= 25 && b[3] - b[1] >= 25;
     },
 
     reviewObservedPortraits(answer, count) {

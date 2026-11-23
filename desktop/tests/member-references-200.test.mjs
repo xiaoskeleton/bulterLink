@@ -68,6 +68,37 @@ test('complete side profiles register a stranger and can continue across a turn 
  }finally{n.store.close()}
 });
 
+test('continued anonymous sightings reach portrait review without a nomination',async()=>{
+ const {observeNewMembers}=await import('../src/observed-members.mjs');
+ const n=make(),start=Date.now();
+ const jpeg=Buffer.concat([Buffer.from('P6\n320 240\n255\n'),Buffer.alloc(320*240*3,150)]).toString('base64');
+ const row={kind:'person',name:'匿名人员',visible:true,confidence:.9,person_track:'continued',
+  bbox_2d:[570,160,650,380],frame_offset_ms:0};
+ const a={sightings:[row]};
+ let calls=0;
+ n.models.describe=async(_frames,prompt,options)=>{
+  calls++;
+  if(calls===3)return '{"accepted":[],"usable":[1]}';
+  assert.match(prompt,/"check_unmatched":true/);
+  assert.equal(options.referenceCamera,n.id);
+  assert.equal(options.references,undefined);
+  const candidate={candidate:1,frame:1,view:'side',box:[580,165,640,245],body:[570,160,650,380]};
+  if(calls===2)candidate.unmatched=true;
+  return JSON.stringify({selections:[candidate]});
+ };
+ try{
+  await observeNewMembers(n,a,[{jpeg,time_ms:start}],n.id,start);
+  assert.equal(row.member_id,undefined);
+  await observeNewMembers(n,a,[{jpeg,time_ms:start+1000}],n.id,start+1000);
+  assert.equal(calls,1);
+  await observeNewMembers(n,a,[{jpeg,time_ms:start+60000}],n.id,start+60000);
+  assert.equal(calls,3);
+  assert.match(row.member_id,/^observed-/);
+  assert.equal(row.member_identity,'new');
+  assert.equal(n.store.value('people/'+row.member_id+'/appearance').portrait_verified,false);
+ }finally{n.store.close()}
+});
+
 test('a usable portrait opens one stranger profile and a better frame upgrades its reference',async()=>{
  const {observeNewMembers}=await import('../src/observed-members.mjs');
  const {VideoPersonTrack}=await import('../src/video-person-track.mjs');

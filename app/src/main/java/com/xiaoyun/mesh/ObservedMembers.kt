@@ -149,19 +149,28 @@ internal class ObservedMembers(private val node: MeshNode) {
  private data class Candidate(val crop:PortraitCrop,val person:Boolean,val jpeg:String,val id:String,val fingerprint:String,val upgrade:Boolean)
  internal data class PortraitReview(val accepted:Set<Int> = emptySet(),val usable:Set<Int> = emptySet())
  private val portraitAttempts=HashMap<String,Long>()
+ private val anonymousChecks=HashMap<String,Long>()
 
- private fun selectPortraits(rows:List<JSONObject>,frames:List<ContinuousCamera.Frame>,start:Long): List<PortraitCrop> {
+ private fun selectPortraits(rows:List<JSONObject>,frames:List<ContinuousCamera.Frame>,start:Long,camera:String,anonymous:Set<JSONObject>): List<PortraitCrop> {
   if(rows.isEmpty())return emptyList()
   return runCatching{
    val indices=JSONArray(node.meshKernel.call("portraitFrameIndices",JSONArray().put(frames.size).toString()))
    val sample=(0 until indices.length()).map{frames[indices.getInt(it)]}
-   val hints=rows.mapIndexed{index,row->JSONObject().put("candidate",index+1)
-    .put("clothing",row.optString("clothing").take(100)).put("position",row.optString("position").take(100))
-    .put("nearby_ms",row.optLong("frame_offset_ms")).put("rough_body",row.optJSONArray("person_bbox_2d"))}
+   val requireUnmatched=JSONArray()
+   val hints=rows.mapIndexed{index,row->
+    val hint=JSONObject().put("candidate",index+1).put("clothing",row.optString("clothing").take(100))
+     .put("position",row.optString("position").take(100)).put("nearby_ms",row.optLong("frame_offset_ms"))
+     .put("rough_body",row.optJSONArray("person_bbox_2d")?:row.optJSONArray("bbox_2d"))
+    if(row in anonymous){
+     requireUnmatched.put(index+1)
+     hint.put("check_unmatched",true).put("label",row.optString("name").take(100))
+    }
+    hint
+   }
    val prompt=node.app.assets.open("portrait-selection-prompt.txt").bufferedReader().use{it.readText()}+"\n"+
     JSONObject().put("frame_offsets_ms",JSONArray(sample.map{it.time-start})).put("hints",JSONArray(hints)).toString()
-   val answer=node.describeFrames(sample,prompt,attachMembers=false,maxTokens=420,keyframeMontage=false)
-   val picks=JSONArray(node.meshKernel.call("observedPortraitSelections",JSONArray().put(answer).put(rows.size).put(sample.size).toString()))
+   val answer=node.describeFrames(sample,prompt,attachMembers=anonymous.isNotEmpty(),maxTokens=420,keyframeMontage=false,referenceCamera=camera)
+   val picks=JSONArray(node.meshKernel.call("observedPortraitSelections",JSONArray().put(answer).put(rows.size).put(sample.size).put(requireUnmatched).toString()))
    (0 until picks.length()).mapNotNull{index->
     val pick=picks.getJSONObject(index)
     val region=node.timeline.sceneKnowledge.box(pick.optJSONArray("box"))?:return@mapNotNull null
@@ -233,7 +242,12 @@ internal class ObservedMembers(private val node: MeshNode) {
    if (abs(frame.time - target) > 400) continue
    crops.add(PortraitCrop(row,frame,region))
   }
-  crops.addAll(selectPortraits(nominations,reviewFrames,start))
+  val anonymous=if(reviewFrames.isNotEmpty()&&analysis.optString("occupancy")!="empty"&&start>=(anonymousChecks[camera]?:0L))
+   rows.filter{node.meshKernel.call("canCheckAnonymousPortrait",JSONArray().put(it).toString())=="true"}
+    .take(4-crops.size-nominations.size).toSet()
+   else emptySet()
+  if(anonymous.isNotEmpty())anonymousChecks[camera]=start+60000
+  crops.addAll(selectPortraits(nominations+anonymous,reviewFrames,start,camera,anonymous))
   val candidates=crops.mapNotNull { crop ->
    val jpeg=node.timeline.sceneKnowledge.crop(crop.frame.jpeg,crop.region)?:return@mapNotNull null
    val fingerprint=hash(jpeg)
@@ -281,6 +295,7 @@ internal class ObservedMembers(private val node: MeshNode) {
     savePortrait(candidate,camera,"first",if(person)verified else null)
    }
    row.put("name", profile.getString("name")).put("member_id", profile.getString("id"))
+   if(row in anonymous)row.put("member_identity","new")
    crop.selection?.let{pick->
     row.put("bbox_2d",pick.getJSONArray("box")).put("head_view",pick.getString("view"))
      .put("frame_offset_ms",frame.time-start).put("portrait_frame_ms",frame.time)

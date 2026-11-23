@@ -11,6 +11,7 @@ const key=id=>'people/'+id+'/profile';
 const active=p=>p?.status==='observed';
 const displayName=(kind,number)=>(kind==='pet'?'陌生宠物':'陌生人')+' '+number;
 const portraitAttempts=new WeakMap();
+const anonymousChecks=new WeakMap();
 
 function facePortrait(project,jpeg){
  return new Promise(resolve=>{
@@ -61,16 +62,19 @@ function observedHeadBox(row){
  return box(bounds);
 }
 
-async function selectPortraits(node, rows, frames, start) {
+async function selectPortraits(node, rows, frames, start, camera, anonymous) {
  if (!rows.length) return [];
  const sample=rules.portraitFrameIndices(frames.length).map(index=>frames[index]);
  const hints=rows.map((row,index)=>({candidate:index+1, clothing:String(row.clothing||'').slice(0,100),
-  position:String(row.position||'').slice(0,100), nearby_ms:row.frame_offset_ms, rough_body:row.person_bbox_2d}));
+  position:String(row.position||'').slice(0,100), nearby_ms:row.frame_offset_ms, rough_body:row.person_bbox_2d||row.bbox_2d,
+  ...(anonymous.has(row)?{check_unmatched:true,label:String(row.name||'').slice(0,100)}:{})}));
+ const requireUnmatched=hints.filter(hint=>hint.check_unmatched).map(hint=>hint.candidate);
  const prompt=readFileSync(path.join(node.project,'app/src/main/assets/portrait-selection-prompt.txt'),'utf8')
   +'\n'+JSON.stringify({frame_offsets_ms:sample.map(frame=>frame.time_ms-start),hints});
  try {
-  const answer=await node.models.describe(sample,prompt,{references:[],maxTokens:420,keyframeMontage:false});
-  return rules.observedPortraitSelections(answer,rows.length,sample.length).map(pick=>({
+  const answer=await node.models.describe(sample,prompt,{
+   ...(requireUnmatched.length?{referenceCamera:camera}:{references:[]}),maxTokens:420,keyframeMontage:false});
+  return rules.observedPortraitSelections(answer,rows.length,sample.length,requireUnmatched).map(pick=>({
    row:rows[pick.candidate-1], frame:sample[pick.frame-1],
    region:box(pick.box), selectedHead:{bbox_2d:pick.box,head_view:pick.view,person_bbox_2d:pick.body}
   }));
@@ -130,7 +134,14 @@ export async function observeNewMembers(node,analysis,frames,camera,start,tracki
   const frame=frames.reduce((best,f)=>!best||Math.abs(f.time_ms-target)<Math.abs(best.time_ms-target)?f:best,null);
   if(frame&&Math.abs(frame.time_ms-target)<=400)crops.push({row,frame,region});
  }
- crops.push(...await selectPortraits(node,nominations,reviewFrames,start));
+ const perCamera=anonymousChecks.get(node)||new Map();
+ anonymousChecks.set(node,perCamera);
+ const anonymous=new Set();
+ if(reviewFrames.length&&analysis.occupancy!=='empty'&&start>=(perCamera.get(camera)||0)){
+  for(const row of (analysis.sightings||[]).filter(rules.canCheckAnonymousPortrait).slice(0,4-crops.length-nominations.length))anonymous.add(row);
+  if(anonymous.size)perCamera.set(camera,start+60000);
+ }
+ crops.push(...await selectPortraits(node,[...nominations,...anonymous],reviewFrames,start,camera,anonymous));
  for(const {row,frame,region,selectedHead} of crops){
   if(!region)continue;
   const jpeg=await crop(node.project,Buffer.from(frame.jpeg,'base64'),region);
@@ -177,6 +188,7 @@ export async function observeNewMembers(node,analysis,frames,camera,start,tracki
    node.emit({type:'changed',key:key(id)});
   }
   row.name=profile.name;row.member_id=profile.id;
+  if(anonymous.has(row))row.member_identity='new';
   if(selectedHead)Object.assign(row,selectedHead,{frame_offset_ms:frame.time_ms-start,portrait_frame_ms:frame.time_ms});
   if(person&&analysis.occupancy!=='empty')tracking?.track.seedObserved(row,frame,tracking.pose);
  }
