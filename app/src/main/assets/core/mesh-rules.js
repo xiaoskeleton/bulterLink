@@ -86,6 +86,39 @@
         b[2] - b[0] >= 25 && b[3] - b[1] >= 25;
     },
 
+    pendingPersonPlan(tracks, rows, at, pose, interrupted) {
+      const boxes=rows.map(row=>{
+        if(!row||row.kind!=='person'||(row.visible===false&&row.person_track!=='left')||!Number.isFinite(row.confidence)||row.confidence<.65||row.confidence>1)return null;
+        const b=row.person_bbox_2d||(!row.head_view&&row.bbox_2d);
+        return Array.isArray(b)&&b.length===4&&b.every(n=>Number.isInteger(n)&&n>=0&&n<=999)&&b[2]-b[0]>=25&&b[3]-b[1]>=25?b:null;
+      });
+      const close=(a,b)=>{
+        const [l,t,r,d]=a,[x,y,z,w]=b;
+        const intersection=Math.max(0,Math.min(r,z)-Math.max(l,x))*Math.max(0,Math.min(d,w)-Math.max(t,y));
+        const areaA=(r-l)*(d-t),areaB=(z-x)*(w-y);
+        if(Math.min(areaA,areaB)/Math.max(areaA,areaB)<.36)return false;
+        return intersection/Math.min(areaA,areaB)>=.32||Math.hypot(l+r-x-z,t+d-y-w)<=120;
+      };
+      const eligible=interrupted?[]:tracks.filter(track=>!track.closed&&track.pose===pose&&at>=track.at&&at-track.at<=90000);
+      const candidates=boxes.map(b=>b?eligible.filter(track=>close(track.box,b)).map(track=>track.id):[]);
+      const counts={};
+      for(const ids of candidates)for(const id of ids)counts[id]=(counts[id]||0)+1;
+      const closed=interrupted?tracks.map(track=>track.id):eligible.filter(track=>(counts[track.id]||0)>1).map(track=>track.id);
+      const matches=[];
+      for(let i=0;i<rows.length;i++){
+        const row=rows[i],ids=candidates[i];
+        if(!boxes[i])continue;
+        if(ids.length>1){closed.push(...ids);continue}
+        if(ids.length===1&&counts[ids[0]]===1){
+          if(row.person_track==='left')closed.push(ids[0]);
+          else matches.push({index:i,id:ids[0],box:boxes[i]});
+        }else if(!ids.length&&!row.member_id&&row.person_track!=='left'&&!interrupted){
+          matches.push({index:i,id:'',box:boxes[i]});
+        }
+      }
+      return {matches,closed:Array.from(new Set(closed))};
+    },
+
     anonymousPortraitCrop(bounds) {
       const [left,top,right,bottom] = bounds;
       const dx = Math.round((right-left)*1.15);

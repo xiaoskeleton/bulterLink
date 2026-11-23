@@ -73,7 +73,7 @@ class VideoEventLifecycle(private val node:MeshNode){
 
  data class Result(val lowUpdatesOnly:Boolean=false,val highPriority:Boolean=false)
 
- fun apply(analysis:JSONObject,clip:VideoClipGate.Clip,camera:String,observation:String,offered:List<JSONObject>,objectHints:JSONObject=JSONObject()):Result{
+ internal fun apply(analysis:JSONObject,clip:VideoClipGate.Clip,camera:String,observation:String,offered:List<JSONObject>,objectHints:JSONObject=JSONObject(),pendingPeople:PendingPeople?=null):Result{
   val ops=analysis.optJSONArray("event_operations")?:return Result()
   if(ops.length()==0)return Result()
   val available=active(clip.end).associateBy{it.getString("id")}
@@ -128,14 +128,17 @@ class VideoEventLifecycle(private val node:MeshNode){
    val key=prefix+id+"/"+at+"-"+ScheduledTasks.hash(observation).take(16)
    if(node.store.get(key)?.optBoolean("deleted")==false){lowUpdatesOnly=false;continue}
    node.route("put",JSONObject().put("key",key).put("value",row))
+   pendingPeople?.rememberEvent(op,key,id)
    if(action=="end")put(ended+id,JSONObject().put("observed_ms",observed).put("evidence",evidence))
    else if(create&&endTime!=null){
     val end=endTime;val endedAt=Instant.ofEpochMilli(end).toString()
-    put(prefix+id+"/"+endedAt+"-"+ScheduledTasks.hash(observation).take(16)+"-end",JSONObject(row.toString()).put("phase","end").put("at",endedAt).put("observed_ms",end).put("ended_ms",end))
+    val edge=prefix+id+"/"+endedAt+"-"+ScheduledTasks.hash(observation).take(16)+"-end"
+    put(edge,JSONObject(row.toString()).put("phase","end").put("at",endedAt).put("observed_ms",end).put("ended_ms",end))
+    pendingPeople?.rememberEvent(op,edge,id)
     put(ended+id,JSONObject().put("observed_ms",end).put("evidence",evidence))
    }else if(!instant){
     val currentKey=current+id+"/"+ScheduledTasks.hash(camera).take(16)
-    if((node.store.get(currentKey)?.optJSONObject("value")?.optLong("observed_ms")?:-1)<=observed)put(currentKey,row)
+    if((node.store.get(currentKey)?.optJSONObject("value")?.optLong("observed_ms")?:-1)<=observed){put(currentKey,row);pendingPeople?.rememberEvent(op,currentKey,id)}
    }
    highPriority=highPriority||importance=="high"
    lowUpdatesOnly=lowUpdatesOnly&&action=="update"&&importance=="low"

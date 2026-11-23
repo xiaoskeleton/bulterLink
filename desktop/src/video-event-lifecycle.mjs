@@ -66,7 +66,7 @@ export function videoObservationEvents(store,key){
  return {nodes};
 }
 
-export function applyVideoEvents(node,analysis,clip,observationKey,offered,objectCandidates=[]){
+export function applyVideoEvents(node,analysis,clip,observationKey,offered,objectCandidates=[],pendingPeople){
  const operations=analysis.event_operations;
  if(!Array.isArray(operations))return {lowUpdatesOnly:false,highPriority:false};
  const available=new Map(active(node.store,clip.end).map(row=>[row.id,row]));
@@ -96,15 +96,19 @@ export function applyVideoEvents(node,analysis,clip,observationKey,offered,objec
    started_ms:old?.started_ms??observed_ms,ended_ms:instant?endTime??observed_ms:action==='end'?observed_ms:null,evidence,first_evidence:old?.first_evidence||evidence,
    at:new Date(observed_ms).toISOString()};
   if(node.store.value(prefix+id+'/'+row.at+'-'+digest(observationKey).slice(0,16))){lowUpdatesOnly=false;continue;}
-  node.store.put(prefix+id+'/'+row.at+'-'+digest(observationKey).slice(0,16),row);
+  const edge=prefix+id+'/'+row.at+'-'+digest(observationKey).slice(0,16);
+  node.store.put(edge,row);
+  pendingPeople?.rememberEvent(op,edge,id);
   if(action==='end')node.store.put(ended+id,{observed_ms,evidence});
   else if(create&&endTime!==null){
    const time=endTime,at=new Date(time).toISOString();
-   node.store.put(prefix+id+'/'+at+'-'+digest(observationKey).slice(0,16)+'-end',{...row,phase:'end',at,observed_ms:time,ended_ms:time});
+   const edge=prefix+id+'/'+at+'-'+digest(observationKey).slice(0,16)+'-end';
+   node.store.put(edge,{...row,phase:'end',at,observed_ms:time,ended_ms:time});
+   pendingPeople?.rememberEvent(op,edge,id);
    node.store.put(ended+id,{observed_ms:time,evidence});
   }else if(!instant){
    const key=current+id+'/'+digest(clip.camera).slice(0,16);
-   if((node.store.value(key)?.observed_ms??-1)<=observed_ms)node.store.put(key,row);
+   if((node.store.value(key)?.observed_ms??-1)<=observed_ms){node.store.put(key,row);pendingPeople?.rememberEvent(op,key,id)}
   }
   highPriority||=importance==='high';
   lowUpdatesOnly&&=action==='update'&&importance==='low';

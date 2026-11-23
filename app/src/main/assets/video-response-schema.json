@@ -485,6 +485,10 @@
         "member_id": {
           "type": "string"
         },
+        "pending_person_id": {
+          "type": "string",
+          "pattern": "^U[a-f0-9]{12}$"
+        },
         "object_ids": {
           "type": "array",
           "items": {
@@ -837,6 +841,10 @@
         },
         "member_id": {
           "type": "string"
+        },
+        "pending_person_id": {
+          "type": "string",
+          "pattern": "^U[a-f0-9]{12}$"
         },
         "type": {
           "type": "string"

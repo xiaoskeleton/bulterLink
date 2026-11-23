@@ -39,7 +39,7 @@ internal class HouseholdTimeline(private val node:MeshNode){
  private fun put(key:String,v:JSONObject)=node.route("put",JSONObject().put("key",key).put("value",v))
  private fun items(a:JSONArray?,max:Int)=(0 until minOf(a?.length()?:0,max)).mapNotNull{a?.optJSONObject(it)}
  private fun prefix(key:String,max:Int):List<JSONObject>{val entries=node.store.prefix(key,max);return entries.keys().asSequence().mapNotNull{entries.optJSONObject(it)}.toList()}
- @Synchronized fun observe(event:JSONObject,eventKey:String){
+ @Synchronized internal fun observe(event:JSONObject,eventKey:String,pendingPeople:PendingPeople?=null){
   val camera=event.optString("camera").take(128)
   val now=event.optLong("ended_ms")
   if(camera.isBlank()||now<=0||now>System.currentTimeMillis()+300000||now<=(value("life/source/$camera")?.optLong("observed_ms")?:0))return
@@ -153,7 +153,10 @@ internal class HouseholdTimeline(private val node:MeshNode){
     val output=careOutput(camera,roomId,node.terminals.list())
     if(output!=null)node.pool.submit{runCatching{routineCare.speak(JSONObject().put("member_id",member).put("name",subject),output,arrival=true)}.onFailure{android.util.Log.w("HouseholdCare","Arrival prompt failed",it)}}
    }
-   if(recordsActivity&&a.optJSONArray("event_operations")==null)node.record("life_activity",JSONObject(entry.toString()).put("at",Instant.ofEpochMilli(now).toString()).put("phase",if(phase=="ended")"end" else if(contextUpdate)"context" else "start"))
+   if(recordsActivity&&a.optJSONArray("event_operations")==null){
+    val recorded=node.record("life_activity",JSONObject(entry.toString()).put("at",Instant.ofEpochMilli(now).toString()).put("phase",if(phase=="ended")"end" else if(contextUpdate)"context" else "start"))
+    pendingPeople?.rememberEvent(raw,recorded,id)
+   }
   }
   put("life/source/$camera",JSONObject().put("camera",camera).put("observed_ms",now))
  }

@@ -33,7 +33,7 @@ export function indexableSighting(name,kind,member){
 const activityTypes=new Set(['watch_tv','exit_home','return_home','room_visit','leave_bed','return_bed','exercise','study','searching','other',...Object.keys(behaviorLabels)]);
 export class HouseholdTimeline{
  constructor(node){this.n=node;this.routineCare=new RoutineCare(node);this.sceneKnowledge=new SceneKnowledge(node);this.screenAttempts=new Map();this.contextCache=new ReadCache({bytes:64*1024,entries:48,maxEntry:4096})}
- observe(event,eventKey){
+ observe(event,eventKey,pendingPeople){
   const a=event.analysis||{},camera=clean(event.camera,128),now=Number(event.ended_ms||Date.parse(event.at));
   if(!camera||!Number.isFinite(now)||now<=0||now>Date.now()+300000)return;
   const attached=event.media?.member_reference_ids;
@@ -117,7 +117,10 @@ export class HouseholdTimeline{
     const output=this.careOutput(camera,roomId);
     if(output)this.routineCare.speak({member_id:member,name:subject},output,'',true).catch(e=>this.n.log('care',e.message));
    }
-   if(recordsActivity&&!Array.isArray(a.event_operations))this.n.record('life_activity',{...entry,at:new Date(now).toISOString(),phase:phase==='ended'?'end':contextUpdate?'context':'start'});
+   if(recordsActivity&&!Array.isArray(a.event_operations)){
+    const recorded=this.n.record('life_activity',{...entry,at:new Date(now).toISOString(),phase:phase==='ended'?'end':contextUpdate?'context':'start'});
+    pendingPeople?.rememberEvent(raw,recorded.key,entry.id);
+   }
   }
   this.n.store.put('life/source/'+camera,{camera,observed_ms:now});
  }

@@ -22,7 +22,7 @@ export function isUnchangedObservation(analysis){
 }
 export function videoPromptContext(context){
  const empty=value=>value==null||(typeof value==='string'&&!value.trim())||(Array.isArray(value)&&!value.length);
- for(const key of ['room','previous','elapsed_seconds','guidance','temporary','rules','corrections','scene_reference','active_stillness'])
+ for(const key of ['room','previous','elapsed_seconds','guidance','temporary','rules','corrections','scene_reference','active_stillness','pending_person_tracks'])
   if(empty(context[key]))delete context[key];
  if(!context.screen_calibration_requested)delete context.screen_calibration_requested;
  if(context.previous){
