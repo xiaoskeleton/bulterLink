@@ -259,6 +259,42 @@ class EventDatabase(val store:MeshStore){
   if(encoded.length<64000)cache.put(cacheKey,encoded)
   return result
  }
+ fun archivePage(b:JSONObject,keys:List<String>?):JSONObject{
+  val size=b.optInt("limit",6).coerceIn(1,6)
+  val prefix=b.optString("prefix","events/")
+  require(prefix.isNotEmpty())
+  var after=b.optLong("cursor").coerceAtLeast(0)
+  val clauses=mutableListOf("seq>?","k>=?","k<?")
+  val args=mutableListOf(after.toString(),prefix,prefix.dropLast(1)+(prefix.last()+1))
+  if(keys!=null)clauses.add(archiveKeyCondition(keys))
+  for((field,operator) in listOf("from" to ">=","to" to "<=")){
+   val value=b.optString(field)
+   if(value.isBlank())continue
+   clauses.add("at$operator?")
+   args.add(HouseholdTime.utc(value))
+  }
+  val query=b.optString("query").take(200)
+  if(query.isNotBlank()){
+   clauses.add("instr(lower(text||' '||person||' '||room),lower(?))>0")
+   args.add(query)
+  }
+  args.add((size+1).toString())
+  val records=JSONArray()
+  val source=if(keys==null&&b.optString("from").isNotBlank()&&b.optString("to").isNotBlank())"family_events INDEXED BY family_event_time" else "family_events"
+  val more=db.rawQuery("SELECT seq,k,clock,kind,at,source,room,person,text FROM "+source+" WHERE "+
+   clauses.joinToString(" AND ")+" ORDER BY seq,k LIMIT ?",args.toTypedArray()).use{cursor->
+   while(records.length()<size&&cursor.moveToNext()){
+    after=cursor.getLong(0)
+    val value=JSONObject().put("kind",cursor.getString(3)).put("at",cursor.getString(4))
+     .put("input_device",cursor.getString(5)).put("room",cursor.getString(6)).put("person",cursor.getString(7))
+     .put("text",clean(cursor.getString(8),450))
+    records.put(JSONObject().put("key",cursor.getString(1)).put("clock",cursor.getString(2)).put("value",value))
+   }
+   records.length()==size&&cursor.moveToNext()
+  }
+  return JSONObject().put("records",records).put("cursor",after).put("has_more",more)
+   .put("view","evidence_excerpt").put("index_ready",ready)
+ }
  fun query(b:JSONObject,archiveKeys:List<String>?=null):JSONObject{val cacheKey=JSONArray().put(b).put(archiveKeys?.let{JSONArray(it)}).toString();cache.get(cacheKey)?.let{return JSONObject(it)};val clauses=ArrayList<String>();val args=ArrayList<String>();clauses.add("1=1");val (filters,values)=relations.filters(b.optJSONArray("entities"),true,"family_events.k");clauses.addAll(filters);args.addAll(values);if(archiveKeys!=null)clauses.add(archiveKeyCondition(archiveKeys));for((field,op)in listOf("from" to ">=","to" to "<="))if(b.optString(field).isNotBlank()){clauses.add("at$op?");args.add(HouseholdTime.utc(b.getString(field)))};for((field,col)in listOf("kind" to "kind","event_id" to "k","device" to "source"))if(b.optString(field).isNotBlank()){clauses.add("$col=?");args.add(b.getString(field))};if(b.optString("speaker").isNotBlank()){clauses.add("person_id=?");args.add(b.getString("speaker").let{if(it=="__unknown__")""else it})};for((field,a,c)in listOf(Triple("person","person_id","person"),Triple("room","room_id","room")))if(b.optString(field).isNotBlank()){clauses.add("($a=? OR $c=?)");args.add(b.getString(field));args.add(b.getString(field))};if(b.optString("query").isNotBlank()){clauses.add("instr(text,?)>0");args.add(b.getString("query").take(200))};if(b.optString("before").isNotBlank()){val cursor=JSONObject(String(android.util.Base64.decode(b.getString("before"),android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP)));clauses.add("(at<? OR (at=? AND k<?))");args.add(cursor.getString("at"));args.add(cursor.getString("at"));args.add(cursor.getString("key"))};val limit=b.optInt("limit",30).coerceIn(1,100);args.add((limit+1).toString());val rows=ArrayList<JSONObject>();db.rawQuery("SELECT payload FROM family_events WHERE "+clauses.joinToString(" AND ")+" ORDER BY at DESC,k DESC LIMIT ?",args.toTypedArray()).use{while(it.moveToNext())rows.add(JSONObject(it.getString(0)))};val selected=rows.take(limit);val last=selected.lastOrNull();val cursor=if(last==null)""else android.util.Base64.encodeToString(JSONObject().put("at",last.getString("at")).put("key",last.getString("source_key")).toString().toByteArray(),android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING);val out=JSONObject().put("records",JSONArray(if(b.optBoolean("captions")&&b.optString("kind")=="transcript"&&b.optString("device").isNotBlank())selected.map{it.put("caption",caption(it.getString("source_key")))}else selected)).put("index_ready",ready).put("entity_index_ready",entityReady).put("has_more",rows.size>limit).put("before",cursor).put("scope","本终端已收到的全网同步事件，原始事件不由模型改写");if(out.toString().length<64000)cache.put(cacheKey,out.toString());return out}
  private fun caption(key:String):JSONObject?{
   val row=store.get(key)?.optJSONObject("value")?:return null

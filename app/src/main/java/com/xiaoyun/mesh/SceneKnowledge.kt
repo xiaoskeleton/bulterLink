@@ -1022,11 +1022,11 @@ internal class SceneKnowledge(private val node:MeshNode){
    val photo=if(includeImage)objectSummary(id).optString("image").takeIf{it.isNotBlank()} else null
    return JSONObject().put("id",id).put("events",JSONArray(tracks.events(id).take(8))).put("jpeg",photo)
   }
-  val detail=objectDetail(id);val last=detail.optJSONObject("last_seen")
+  val detail=objectDetail(id,includeOriginal=false);val last=detail.optJSONObject("last_seen")
   val photo=detail.optJSONArray("images")?.optJSONObject(0)
   return JSONObject().put("id",id).put("events",JSONArray(rows(detail.optJSONArray("events"),8)))
    .put("last_seen",last?.let{JSONObject(it.toString()).apply{remove("jpeg")}})
-   .put("photo_evidence",photo?.optJSONObject("evidence")?.optString("event_key")).put("jpeg",photo?.optString("jpeg"))
+   .put("photo_evidence",photo?.optJSONObject("evidence")?.optString("event_key")).put("jpeg",if(includeImage)photo?.optString("jpeg") else null)
  }
  fun objectDuplicatePlan(job:JSONObject,merges:JSONArray,corrections:JSONArray=JSONArray()):JSONObject{
   val allowed=rows(job.optJSONArray("candidates"),Int.MAX_VALUE).map{it.getString("id")}.toSet()
@@ -1259,7 +1259,7 @@ internal class SceneKnowledge(private val node:MeshNode){
   }
   return if(gallery)result.put("images",JSONArray(photos))else result
  }
- fun objectDetail(requestedId:String,summary:Boolean=false):JSONObject{
+ fun objectDetail(requestedId:String,summary:Boolean=false,includeOriginal:Boolean=true):JSONObject{
   var id=requestedId
   if(summary&&id.matches(Regex("[a-f0-9]{24}"))){
    val card=objectIdentity(id).first.takeIf(archiveId::matches)
@@ -1288,7 +1288,7 @@ internal class SceneKnowledge(private val node:MeshNode){
    return JSONObject().put("name",record.optString("name")).put("room",record.optString("room")).put("position",last?.optString("position")?.ifBlank{record.optString("position")}?:record.optString("position"))
     .put("color",record.optString("color")).put("feature",record.optString("feature")).put("image",photo?.optString("jpeg")).put("image_id",photo?.optString("id")).put("summary",organized?.optString("summary"))
   }
-  if(last!=null){
+  if(includeOriginal&&last!=null){
    val jpeg=value("scene/object-original/"+last.optString("frame_id")).optString("jpeg")
    if(jpeg.isNotBlank())last.put("jpeg",jpeg)
   }

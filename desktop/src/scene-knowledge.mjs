@@ -791,7 +791,7 @@ export class SceneKnowledge{
    const events=this.tracks.events(id).slice(0,8),photo=includeImage?await this.objectSummary(id):null;
    return {data:{id,events},images:photo?.image?['data:image/jpeg;base64,'+photo.image]:[]};
   }
-  const detail=this.objectDetail(id),last=detail.last_seen,photo=detail.images[0];
+  const detail=this.objectDetail(id,false,false),last=detail.last_seen,photo=detail.images[0];
   return {data:{id,events:detail.events.slice(0,8),last_seen:last&&{position:last.position,at_ms:last.at_ms,box:last.box,camera:last.camera},
    photo_evidence:photo?.evidence?.event_key},images:includeImage&&photo?.jpeg?['data:image/jpeg;base64,'+photo.jpeg]:[]};
  }
@@ -982,7 +982,7 @@ export class SceneKnowledge{
   }
   return gallery?{...summary,images:photos}:summary;
  }
- objectDetail(id,summary=false){
+ objectDetail(id,summary=false,includeOriginal=true){
   if(summary&&/^[a-f0-9]{24}$/.test(id||'')){
    const resolved=this.objectIdentity(id).id,card=archiveId.test(resolved)?resolved:null;
    if(!card){const seen=this.tracks.events(id)[0];if(seen)return {name:seen.name,room:seen.room,position:seen.position,last_seen_ms:seen.at_ms};}
@@ -1003,7 +1003,7 @@ export class SceneKnowledge{
    member_name:event.member_id?this.node.store.value('people/'+event.member_id+'/profile')?.name:undefined}));
   const last_seen=[id,...keys].map(key=>{const camera=key.split('/')[2];return this.node.store.value('scene/object-last/'+camera+'/'+hash(key))}).filter(Boolean).sort((a,b)=>b.at_ms-a.at_ms)[0];
   if(summary){const record=this.node.store.value(id),photo=images.find(image=>image.id===organized?.image_ids?.[0])||images[0];return {name:record.name,room:record.room,position:last_seen?.position||record.position,color:record.color,feature:record.feature,image:photo?.jpeg,image_id:photo?.id,summary:organized?.summary};}
-  const original=last_seen&&this.node.store.value('scene/object-original/'+last_seen.frame_id);
+  const original=includeOriginal&&last_seen&&this.node.store.value('scene/object-original/'+last_seen.frame_id);
   const selected=(organized?.image_ids||[]).map(id=>images.find(image=>image.id===id)).filter(Boolean);
   return {images:(selected.length?selected:images).slice(0,4),events,organization_pending:!!job?.pending,organized,
    profile_ids:profileIds,last_seen:last_seen?{...last_seen,jpeg:original?.jpeg}:undefined};

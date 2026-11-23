@@ -45,6 +45,20 @@ test('event archive cannot surface historical keys outside the submission scope'
   assert.deepEqual((await n.agent.tool({archiveBatch:{sources:[]}},'query_household_events',request)).records,[]);
  }finally{n.running=false;n.store.close()}
 });
+test('object archive reads the local event index and excludes raw-log keyword matches',async()=>{
+ const n=make();
+ try{
+  const indexed=n.record('life_activity',{subject:'甲',room:'测试房间',phase:'instant',activity_label:'阅读'});
+  n.record('vision_references',{text:'测试房间'});
+  n.mesh.live=()=>assert.fail('archive evidence should already be synchronized locally');
+  const ctx={archiveBatch:{object_review:{}},archiveReadTokens:18000};
+  const page=await n.agent.tool(ctx,'read_events',{query:'测试房间'});
+  assert.deepEqual(page.records.map(row=>row.key),[indexed.key]);
+  assert.equal(page.has_more,false);
+  const events=await n.agent.tool(ctx,'query_household_events',{room:'测试房间'});
+  assert.deepEqual(events.records.map(row=>row.source_key),[indexed.key]);
+ }finally{n.running=false;n.store.close()}
+});
 test('short recoveries fold repeated input outages into one incident',()=>{
  const records=[];
  const feed=Object.assign(Object.create(ExternalFeed.prototype),{

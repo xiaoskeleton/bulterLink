@@ -126,6 +126,34 @@ export class EventDatabase{
   if(e)e.entities=entitiesFor(e,op.value,resolve);
   this.relations.indexEvent(op.key,e?.entities||[]);
   if(!e){this.s.statement('DELETE FROM family_events WHERE k=?').run(op.key);return}const seq=this.s.statement('SELECT seq FROM ops WHERE id=?').get(op.id)?.seq||0;this.s.statement('INSERT OR REPLACE INTO family_events VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(op.key,op.id,op.clock,seq,e.at,e.kind,e.person_id,e.person,e.input_device,e.room_id,e.room,e.text,JSON.stringify(e))}
+ archivePage({prefix='events/',from,to,query,cursor=0,limit=6},keys){
+  if(!prefix)throw Error('事件前缀不能为空');
+  const size=Math.max(1,Math.min(6,Math.floor(Number(limit)||6)));
+  const after=Math.max(0,Math.trunc(Number(cursor)||0));
+  const clauses=['seq>?','k>=?','k<?'];
+  const args=[after,prefix,prefix.slice(0,-1)+String.fromCodePoint(prefix.codePointAt(prefix.length-1)+1)];
+  if(keys){
+   clauses.push(keys.length?'k IN ('+keys.map(()=>'?').join(',')+')':'0');
+   args.push(...keys);
+  }
+  for(const [value,operator] of [[from,'>='],[to,'<=']]){
+   if(!value)continue;
+   clauses.push('at'+operator+'?');
+   args.push(new Date(value).toISOString());
+  }
+  if(query){
+   clauses.push("instr(lower(text||' '||person||' '||room),lower(?))>0");
+   args.push(String(query).slice(0,200));
+  }
+  const source=from&&to&&!keys?'family_events INDEXED BY family_event_time':'family_events';
+  const rows=this.s.statement('SELECT seq,k,clock,kind,at,source,room,person,text FROM '+source+' WHERE '+
+   clauses.join(' AND ')+' ORDER BY seq,k LIMIT ?').all(...args,size+1);
+  const page=rows.slice(0,size);
+  const records=page.map(row=>({key:row.k,clock:row.clock,value:{
+   kind:row.kind,at:row.at,input_device:row.source,room:row.room,person:row.person,text:clean(row.text,450)
+  }}));
+  return {records,cursor:page.at(-1)?.seq??after,has_more:rows.length>size,view:'evidence_excerpt',index_ready:this.ready};
+ }
  activities({kind='life_activity',group='',from,room='',importance='',before,limit,entities,person='',person_aliases=[],room_alias='',device='',started_ms,observed_at}={}){
   if(!['life_activity','life_journey','related'].includes(kind))throw Error('无效的生活事件类别');
   const count=Math.min(100,Math.max(1,Math.trunc(Number(limit)||20)));

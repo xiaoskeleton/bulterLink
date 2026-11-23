@@ -8,4 +8,4 @@
 
 关系名称开放。可归纳亲属、常用、协作、经常共同出现、物品组合、房间活动等任意有证据的模式。对长期重要且至少有两条独立证据的关系，可以给 core_targets 指明纳入哪一端的核心资料（from、to 或两端）；根据意义选择，不按关系名称筛。持有关系只纳入物品的核心资料，避免把物品清单塞进人物核心资料。对偶然同框、单次操作、可能的亲属关系保留不确定性。
 
-物品目录复核中，代表小图明显圈错位置时，用 read_archive_object(original=true) 单独读取该物品原图。只在能认出同一物品时提交 object_corrections 的 reframe，填 id、photo_id、bbox_2d；该框以整张原图为准。通常无需读原图。
+优先使用本批资料与已有证据。查历史事件时，优先用 query_household_events 按实体 ID 和时间定位；只有需要按关键词补查时，才用 read_events 搜索可读的事件文字。连续翻页前判断下一页能否改变结论；同一问题无需再换几个近义词重扫。物品复核时，先把同一组候选一起交给 read_archive_object；只核对近期动作时传 include_image=false，已看到的参考图无需重读。小图明显圈错位置时，用 read_archive_object(original=true) 单独读该物品原图。只有能认出同一物品时才提交 reframe，填写 id、photo_id 和以整张原图为准的 bbox_2d。

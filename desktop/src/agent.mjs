@@ -181,7 +181,8 @@ export class Agent {
  }
  case 'review_audio':return n.reviewAudio(a);case 'query_household_events':{
   const scope=archiveEventScope(ctx.archiveBatch);
-  return scope?d.queryEvents({...a,limit:Math.min(6,Number(a.limit)||6)},scope):op('events.query');
+  if(!ctx.archiveBatch)return op('events.query');
+  return d.queryEvents({...a,local_only:true,limit:Math.min(6,Number(a.limit)||6)},scope);
  }case 'read_context':{
   if(a.category==='archive_history'&&ctx.mode==='archive'&&ctx.archiveBatch){
    const items=ctx.archiveBatch.context_history||[];
@@ -204,7 +205,7 @@ export class Agent {
   const remaining=ctx.archiveReadTokens??0;
   const limit=Math.min(6,Math.max(1,Math.floor(Number(a.limit)||6)),Math.floor(remaining/1800));
   if(limit<1)return {records:[],cursor:a.cursor||0,context_limited:true,instruction:'本批事件读取预算已用完，请依据已取得的证据提交；证据不足的物品不要合并。'};
-  const page=d.eventRows({...a,limit,_archive_evidence:true},archiveEventScope(ctx.archiveBatch));
+  const page=n.store.eventDb.archivePage({...a,limit},archiveEventScope(ctx.archiveBatch));
   ctx.archiveReadTokens=Math.max(0,remaining-estimateModelTokens(page,'archive'));
   return page;
  }case 'read_node_config':return op('config.read');case 'configure_node':return op('configure',{...a,patch:true});case 'list_scheduled_tasks':return n.scheduled.list(a);case 'save_scheduled_task':return n.scheduled.save(a,{input:ctx.input,speaker:ctx.speaker});case 'cancel_scheduled_task':return n.scheduled.cancel(a);case 'finish_scheduled_task':return n.scheduled.finish(a);case 'scheduled_task_history':return op('schedule.history',a);case 'list_rules':return op('rules.list');case 'save_rule':return op('rules.save');case 'list_rooms':return op('rooms.list');case 'assign_room':return op('rooms.assign');case 'save_room':return op('rooms.save');case 'read_life_events':return op('records.life');case 'publish_life_event':return op('records.publish');case 'adjust_video_analysis':return op('attention',a);case 'stop_video_attention':return op('attention.stop',{id:a.attentionId});case 'acknowledge_incident':return op('incident.ack');
