@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import {once} from 'node:events';
+import {test} from 'node:test';
+import {manageInternetAccess,startInternetAccess} from '../src/internet-access.mjs';
+import {readBody} from '../src/server.mjs';
+
+test('Internet access uses its own authorization and fetches media only on request',async()=>{
+  const values=new Map(),calls=[];
+  const origin='http://10.99.0.1:18947';
+  const node={id:'home',running:true,private:{internetAccess:{publicUrl:origin}},
+    mesh:{leader:'home'},membership:{status:()=>({removed:false})},
+    store:{put:(key,value)=>values.set(key,value),value:(key,fallback)=>values.get(key)??fallback,
+      prefix:prefix=>Object.fromEntries([...values].filter(([key])=>key.startsWith(prefix)))},
+    domain:{terminals:()=>[{id:'home',name:'书房终端',online:true,resources:{camera:true}}]},
+    command:async(op,data)=>{
+      calls.push(op);
+      if(op==='devices')return {devices:[{id:'light.study',name:'书房灯',source:'ha',state:'on'}]};
+      if(op==='camera.snapshot')return {jpeg:'aW1hZ2U='};
+      if(op==='recordings.list')return {segments:[{file:'clip.mp4',owner_node_id:'home',complete:true,started_ms:10}]};
+      if(op==='ha')assert.equal(data.path,'services/light/turn_off');
+      return {};
+    },
+    resource:async(kind,{offset})=>{
+      calls.push(kind);return {total:5,offset,data:Buffer.from('video'.slice(offset)).toString('base64')};
+    }
+  };
+  values.set('recordings/index/home/clip.mp4',{complete:true});
+  const gateway=await startInternetAccess({port:0,publicUrl:origin,currentNode:()=>node,readBody});
+  async function request(path,{method='POST',session,data={},headers={}}={}) {
+    const req=http.request({host:'127.0.0.1',port:gateway.server.address().port,path,method,
+      headers:{host:new URL(origin).host,origin,...(session?{cookie:session}:{}),...headers}});
+    req.end(method==='POST'?JSON.stringify(data):undefined);
+    const [res]=await once(req,'response'),chunks=[];
+    for await(const chunk of res)chunks.push(chunk);
+    return {status:res.statusCode,body:Buffer.concat(chunks).toString(),headers:res.headers};
+  }
+  try {
+    assert.equal((await request('/api',{data:{operation:'overview'}})).status,401);
+    assert.equal((await request('/',{method:'GET',headers:{host:'localhost'}})).status,403);
+    const invite=gateway.manage('internet.access.invite',{name:'外出手机'});
+    const data={invitation:new URL(invite.url).hash.slice(1)};
+    assert.equal((await request('/connect',{data,headers:{origin:'http://other'}})).status,403);
+    const login=await request('/connect',{data});
+    assert.equal(login.status,200);
+    assert.equal((await request('/connect',{data})).status,401);
+    const session=login.headers['set-cookie'][0].split(';')[0];
+    const overview=await request('/api',{session,data:{operation:'overview'}});
+    assert.equal(JSON.parse(overview.body).leader,'home');
+    assert.deepEqual(calls,['devices']);
+    assert.equal((await request('/sync',{session})).status,404);
+    assert.equal((await request('/lease',{session})).status,404);
+    assert.equal((await request('/resource',{session})).status,404);
+    assert.equal((await request('/api',{session,data:{operation:'snapshot',device:'home'}})).body,'image');
+    const {segments}=JSON.parse((await request('/api',{session,data:{operation:'recordings',device:'home'}})).body);
+    assert.equal(segments[0].owner,'home');
+    const video=await request('/recording?owner=home&file=clip.mp4',{
+      method:'GET',session,headers:{range:'bytes=2-3'}});
+    assert.equal(video.status,206);
+    assert.equal(video.body,'de');
+    assert.equal((await request('/api',{session,data:{operation:'power',device:'light.study',enabled:false}})).status,200);
+    const [{id}]=gateway.manage('internet.access.status',{}).devices.filter(row=>row.active);
+    gateway.manage('internet.access.revoke',{id});
+    assert.equal((await request('/api',{session,data:{operation:'overview'}})).status,401);
+    assert.ok([...values.keys()].every(key=>!key.startsWith('mesh/')));
+  } finally {await gateway.close();}
+});
+
+test('Internet access stays off with an incomplete configuration',async()=>{
+  const node={private:{}};
+  const gateway=manageInternetAccess(()=>node,readBody);
+  try {
+    assert.equal((await gateway.manage('internet.access.status',{})).enabled,false);
+    await assert.rejects(gateway.manage('internet.access.enable',{enabled:true}),/虚拟 IPv4/);
+    assert.equal((await gateway.manage('internet.access.status',{})).running,false);
+    assert.equal(node.private.internetAccess,undefined);
+  } finally {await gateway.close();}
+});

@@ -2,6 +2,7 @@ import AVKit
 import CoreBluetooth
 import CryptoKit
 import SwiftUI
+import UIKit
 import WebKit
 
 @main
@@ -161,7 +162,16 @@ private struct HouseholdWeb: UIViewRepresentable {
                 let result: Fields
                 do {
                     let data = try object(Data(body.utf8))
-                    if op == "presentation.development.pending" {
+                    if op == "internet.access.open" {
+                        guard let raw = data["url"] as? String,
+                              let parts = URLComponents(string: raw), let scheme = parts.scheme,
+                              ["http", "https"].contains(scheme), parts.host != nil, parts.user == nil,
+                              parts.password == nil, parts.path == "/", parts.query == nil,
+                              parts.fragment?.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil || parts.fragment == nil,
+                              let url = parts.url else { throw MeshError("接入链接格式无效") }
+                        UIApplication.shared.open(url)
+                        result = ["opened":true]
+                    } else if op == "presentation.development.pending" {
                         result = ["preview":pendingPreview?.payload as Any? ?? NSNull()]
                     } else if op == "presentation.development.decide" {
                         result = try await decidePresentation(data)

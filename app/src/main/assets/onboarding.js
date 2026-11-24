@@ -1,4 +1,57 @@
 
+function showInternetAccess(container,back){
+ container.replaceChildren();
+ if(back) container.append(btn('‹ 返回',back,'setup-back'));
+ setupHeading(container,'互联网接入','连接家庭的 EasyTier 网络后，打开家庭提供的接入链接。');
+ const form=el('div',undefined,'setup-form');
+ const address=field(form,'接入链接','','url');
+ address.autocomplete='off';
+ try{address.value=localStorage.getItem('internet-access-origin')||''}catch{}
+ form.append(btn('连接家庭',()=>{
+  let url;
+  try{url=new URL(address.value.trim())}catch{throw Error('请输入有效的接入链接')}
+  if(!['http:','https:'].includes(url.protocol)||url.username||url.password||
+    url.pathname!=='/'||url.search||url.hash&&!/^#[a-f0-9]{64}$/.test(url.hash))throw Error('接入链接格式无效');
+  try{localStorage.setItem('internet-access-origin',url.origin)}catch{}
+  if(window.desktopRequest)return window.open(url.href,'_blank','noopener,noreferrer');
+  if(window.InternetAccessHost){
+   if(!window.InternetAccessHost.open(url.href))throw Error('接入链接格式无效');
+   return;
+  }
+  return api('internet.access.open',{url:url.href});
+ },'primary'));
+ container.append(form);
+}
+
+function internetAccessDialog(){
+ const d=drawer('互联网接入');
+ const content=el('div');
+ d.append(content);
+ showInternetAccess(content);
+ if(!window.desktopRequest)return;
+ api('internet.access.status').then(result=>{
+  if(!result.running||!d.isConnected)return;
+  const admin=el('section',undefined,'setup-panel');
+  admin.append(el('h3','授权外网终端'));
+  const name=field(admin,'终端名称','');
+  admin.append(btn('生成一次性接入链接',async()=>{
+   const result=await api('internet.access.invite',{name:name.value});
+   const copy=field(admin,'接入链接（15 分钟内有效）',result.url);
+   copy.readOnly=true;
+   copy.select();
+  },'primary'));
+  for(const device of result.devices||[]){
+   const line=el('div');
+   line.append(el('span',device.name+(device.active?' · 已授权':' · 待连接')),
+    btn('撤销接入',async()=>{
+     await api('internet.access.revoke',{id:device.id});line.remove();notify('已撤销接入');
+    }));
+   admin.append(line);
+  }
+  d.append(admin);
+ }).catch(()=>{});
+}
+
 function paintJoinBadges(s){
  const count=s?.pairing_requests?.length||0;
  for(const tab of document.querySelectorAll('[data-enrollment-badge]')){
@@ -186,6 +239,7 @@ function householdWelcome(main,s){
   const choices=el('div',undefined,'setup-choices');
   for(const [title,description,kind,action] of [
    ['加入已有家庭','在局域网查找家庭，或使用家庭码。','terminal',()=>join()],
+   ['互联网接入','连接已开启互联网接入的家庭。','cloud',()=>{++revision;showInternetAccess(content,choose)}],
    ['新建家庭','创建一个家庭，再连接其他设备。','home',create]
   ]){
    const option=btn('',action,'setup-option');

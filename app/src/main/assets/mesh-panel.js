@@ -13,7 +13,7 @@ async function renderMeshPanel(main,s){
  bar.append(status,btn('家庭邀请',async()=>{
   const q=await api('invitation'),d=drawer('家庭邀请');
   d.append(el('p','仅分享给家人，加入后可访问家庭资料及媒体。'),el('pre',q.familyKey));
- },'mesh-invitation'));
+ },'mesh-invitation'),btn('互联网接入',internetAccessDialog,'mesh-invitation'));
  const quick=el('div',undefined,'room-quick-nav'),tools=el('div',undefined,'devices-toolbar terminal-room-toolbar');
  tools.append(quick);
  const list=el('div',undefined,'device-room-list terminal-room-list');list.dataset.scrollKey='mesh-rooms';

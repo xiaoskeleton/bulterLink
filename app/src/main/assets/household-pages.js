@@ -448,6 +448,7 @@ function settingsPage(main,s){
   ['音色与语速','播报声音','audio',()=>nodeSettings('tts')],
   ['主题配色','控制界面','palette',()=>appearancePanel(modal('主题配色'))],
   ['待机与唤醒','待机画面、闲置时间','moon',standbySettings],
+  ['互联网接入','家庭远程访问','network',window.desktopRequest?internetAccessSettings:internetAccessDialog],
   ...(s.resources?.night_screen?[['高级设置','夜间模式与音视频定时','settings',nightAdvancedSettings]]:[]),
   ['网页更新','独立更新显示界面','download',presentationUpdateDialog],
   ['应用更新','检查版本','download',applicationUpdateDialog]
@@ -467,6 +468,38 @@ function settingsPage(main,s){
  },'settings-stop');
  stop.innerHTML=terminalIcon('power');stop.append(el('span','停止管家'));
  main.append(list,stop);
+}
+async function internetAccessSettings(){
+ const d=modal('互联网接入');
+ const body=el('section',undefined,'setup-form');
+ d.append(body);
+ function paint(status, configure=false){
+  body.replaceChildren();
+  const description=el('p',status.error||(status.enabled?
+   (status.running?'EasyTier 已启动。':'等待家庭服务可用。'):'公网连接已关闭。'),'muted');
+  const form=el('div',undefined,'setup-form');
+  appendSwitch(body,'允许互联网接入',status.enabled,async enabled=>{
+   if(enabled&&!status.configured){
+    form.hidden=false;
+    form.querySelector('input')?.focus();
+    throw Error('请先填写 EasyTier 配置');
+   }
+   paint(await api('internet.access.enable',{enabled}));
+  });
+  body.append(description);
+  if(status.running)body.append(btn('授权外网终端',()=>{d.remove();internetAccessDialog()}));
+  const address=field(form,'EasyTier 虚拟服务地址',status.address,'url');
+  const runtime=field(form,'EasyTier 程序路径',status.corePath);
+  const config=field(form,'EasyTier 配置文件路径',status.configPath);
+  form.hidden=!configure;
+  body.append(btn('配置 EasyTier',()=>{form.hidden=!form.hidden;if(!form.hidden)address.focus()}),form);
+  form.append(btn('保存配置',async()=>{
+   const next=await api('internet.access.configure',{publicUrl:address.value.trim(),
+    corePath:runtime.value.trim(),configPath:config.value.trim()});
+   paint(next);
+  },'primary'));
+ }
+ paint(await api('internet.access.status'));
 }
 function privateSettings(title,fields){const d=modal(title),inputs={};d.append(el('p','留空保留现有配置；凭据仅加密保存在本机。','muted'));for(const[k,label,value]of fields)inputs[k]=field(d,label,value,/Key|Token/.test(k)?'password':'text');d.append(btn('保存连接',async()=>{const values=Object.fromEntries(Object.entries(inputs).filter(([,v])=>v.value.trim()).map(([k,v])=>[k,v.value.trim()]));if(!Object.keys(values).length)throw Error('请填写要更新的配置');await api('private',values);d.remove();notify('连接配置已保存')},'primary'))}
 function modelConnectionSettings(){const d=modal('模型与连接'),entries=[['文字模型',[['modelUrl','API 地址 /v1',''],['modelKey','API Key',''],['model','模型名称','']]],['视觉模型',[['visionUrl','视觉 API 地址 /v1',''],['visionKey','API Key',''],['visionModel','模型名称','']]],['公开搜索',[['searchUrl','HTTPS JSON 搜索接口','']]],['家庭认证',[['familyKey','已有家庭密钥（至少32字符）','']]]];for(const[name,fields]of entries)d.append(btn(name,()=>privateSettings(name,fields),'settings-row'));d.append(btn('登记米家 LAN 设备',()=>{const p=modal('米家局域网连接'),inputs={};for(const[k,label]of[['did','稳定设备 ID'],['name','名称'],['ip','局域网 IP'],['token','32位设备 Token'],['urn','MIoT 规格 URN'],['room','房间']])inputs[k]=field(p,label,'',k==='token'?'password':'text');p.append(btn('保存私有授权',async()=>{await api('miio.add',Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value])));p.remove();notify('设备已保存')},'primary'))}))}

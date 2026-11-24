@@ -20,6 +20,7 @@ import {HomeNode} from './node.mjs';
 import {PresentationBundle} from './presentation-bundle.mjs';
 import {WebDevelopment} from './web-development.mjs';
 import {safePath} from './store.mjs';
+import {manageInternetAccess} from './internet-access.mjs';
 export async function readBody(req,limit=4000000){const chunks=[];let bytes=0;for await(const chunk of req){bytes+=chunk.length;if(bytes>limit)throw Error('请求内容过大');chunks.push(chunk)}return Buffer.concat(chunks)}
 const json=(res,value,status=200)=>{const data=JSON.stringify(value);res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(data)};
 export async function createServers(node,{uiPort=18900,meshPort=node.meshPort,uiHost='127.0.0.1',meshHost='0.0.0.0',watchNetwork=false,readNetwork}={}){
@@ -32,6 +33,7 @@ export async function createServers(node,{uiPort=18900,meshPort=node.meshPort,ui
  node.webDevelopment=new WebDevelopment(node,presentation);
  const uiAssets=()=>presentation.active()?.dir||assets;
  const uiVersion=()=>Math.max(...[uiAssets(),web].flatMap(dir=>readdirSync(dir).filter(f=>/\.(js|css|html)$/.test(f)).map(f=>statSync(path.join(dir,f)).mtimeMs)));
+ const internet=manageInternetAccess(()=>node,readBody);
  const mesh=http.createServer(async(req,res)=>{const url=new URL(req.url,'http://mesh');if(node.networkEnvironment?.blocked){json(res,{error:networkPauseMessage},503);return}if(node.membership.status().removed){json(res,{error:'终端已从家庭组网中移出'},403);return}if(isEnrollmentPath(url.pathname)){
   try{
    if(req.method!=='POST'){json(res,{error:'仅允许 POST'},405);return}
@@ -107,6 +109,9 @@ export async function createServers(node,{uiPort=18900,meshPort=node.meshPort,ui
  if(url.pathname==='/ui/events'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive'});res.write('event: connected\ndata: {}\n\n');res.write('data: '+JSON.stringify({type:'ui_version',version:uiVersion()})+'\n\n');const onEvent=event=>res.write('data: '+JSON.stringify(event)+'\n\n'),keep=setInterval(()=>res.write('data: '+JSON.stringify({type:'ui_version',version:uiVersion()})+'\n\n'),15000);node.uiClients++;node.events.on('event',onEvent);req.on('close',()=>{clearInterval(keep);node.events.off('event',onEvent);node.uiClients--});return}
  if(url.pathname==='/ui/command'&&req.method==='POST'){const raw=await readBody(req,6_000_000),b=JSON.parse(raw.toString());
  if(raw.length>4_000_000&&b.operation!=='presentation.install')throw Error('请求内容过大');
+ if(b.operation.startsWith('internet.access.')){
+  json(res,await internet.manage(b.operation,b.data||{}));return;
+ }
  if(b.operation==='presentation.development.pending'){json(res,{preview:node.webDevelopment.pendingFor(node.id)});return}
  if(b.operation==='presentation.development.decide'){json(res,await node.webDevelopment.confirmLocal(b.data||{}));return}
  if(b.operation==='presentation.status'){json(res,presentation.status());return}
@@ -125,7 +130,8 @@ export async function createServers(node,{uiPort=18900,meshPort=node.meshPort,ui
  const root=['desktop-bridge.js','desktop-capture.js','audio-worklet.js'].includes(name)||desktopOnly&&!existsSync(path.join(uiAssets(),name))?web:uiAssets();const file=safePath(root,name);if(!existsSync(file)||!statSync(file).isFile()){res.writeHead(404);res.end();return}const type={'.js':'text/javascript','.css':'text/css','.png':'image/png','.svg':'image/svg+xml','.jpg':'image/jpeg','.json':'application/json'}[path.extname(file)]||'application/octet-stream';res.writeHead(200,{'Content-Type':type,'Cache-Control':'no-cache'});createReadStream(file).pipe(res)
  }catch(e){if(res.headersSent)res.destroy(e);else json(res,{error:e.message,...(e.code?{code:e.code}:{})},400)}});ui.requestTimeout=15*60000;ui.keepAliveTimeout=65000;ui.keepAliveTimeoutBuffer=5000;ui.headersTimeout=70000;
  const channel=attachUiChannel(ui,node,{uiPort,session,uiVersion});
- await Promise.all([new Promise((resolve,reject)=>{mesh.once('error',reject);mesh.listen(meshPort,meshHost,resolve)}),new Promise((resolve,reject)=>{ui.once('error',reject);ui.listen(uiPort,uiHost,resolve)})]);return{mesh,ui,currentNode:()=>node,url:'http://127.0.0.1:'+uiPort,close:async()=>{await node.networkEnvironment?.close();await node.close();channel.close();ui.closeAllConnections();mesh.closeAllConnections();await Promise.all([new Promise(r=>ui.close(r)),new Promise(r=>mesh.close(r))])}}
+ await Promise.all([new Promise((resolve,reject)=>{mesh.once('error',reject);mesh.listen(meshPort,meshHost,resolve)}),new Promise((resolve,reject)=>{ui.once('error',reject);ui.listen(uiPort,uiHost,resolve)})]);
+ return{mesh,ui,currentNode:()=>node,url:'http://127.0.0.1:'+uiPort,close:async()=>{await internet.close();await node.networkEnvironment?.close();await node.close();channel.close();ui.closeAllConnections();mesh.closeAllConnections();await Promise.all([new Promise(r=>ui.close(r)),new Promise(r=>mesh.close(r))])}}
 }
 export function localConfig(project,root,isolated){
  mkdirSync(root,{recursive:true,mode:0o700});

@@ -42,6 +42,16 @@ function householdNetworkDialog(network){
   };
   const actions=el('div',undefined,'household-network-actions');
   actions.append(btn(repair?'等待修复':'网络异常，等待修复',()=>confirm('repair')));
+  actions.append(btn('互联网接入',()=>{
+   const current=[...dialog.children];
+   const panel=el('section');
+   for(const item of current)item.hidden=true;
+   dialog.append(panel);
+   showInternetAccess(panel,()=>{
+    panel.remove();
+    for(const item of current)item.hidden=false;
+   });
+  }));
   const change=btn('确认切换网络',()=>confirm('change'),'primary');
   change.disabled=!network.current;
   actions.append(change);

@@ -34,6 +34,19 @@ class MainActivity:Activity(){
   web.settings.allowContentAccess = false
   web.addJavascriptInterface(node, "Native")
   web.addJavascriptInterface(object {
+   @JavascriptInterface fun open(address: String): Boolean {
+    val uri = runCatching { URI(address) }.getOrNull() ?: return false
+    if (uri.scheme !in listOf("http", "https") || uri.host.isNullOrBlank() || uri.rawUserInfo != null ||
+        uri.rawPath != "/" || uri.rawQuery != null ||
+        uri.rawFragment?.matches(Regex("[a-f0-9]{64}")) == false) return false
+    runOnUiThread {
+     try { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(address))) }
+     catch (_: android.content.ActivityNotFoundException) { presentationMessage("没有可用的浏览器") }
+    }
+    return true
+   }
+  }, "InternetAccessHost")
+  web.addJavascriptInterface(object {
    @JavascriptInterface fun apply(value: Double) { runOnUiThread {
     MeshService.node?.nightSignals?.illuminated = value > 0
     window.attributes = window.attributes.apply { screenBrightness = if (value < 0) -1f else value.toFloat().coerceIn(.01f, 1f) }
