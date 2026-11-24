@@ -49,6 +49,9 @@ body:has(.household-setup) main {
 .setup-status { overflow-wrap: anywhere; }
 .setup-form, .setup-choices, .setup-nearby-list { display: grid; gap: 12px; }
 .setup-form > label { display: grid; gap: 7px; margin: 0; font-weight: 550; color: var(--ink); }
+.internet-key-control { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
+.internet-key-control .form-field { min-width: 0; margin: 0; }
+.internet-key-control button { min-height: 44px; }
 .setup-form input:not([type="checkbox"]), .setup-form select { min-height: 44px; width: 100%; }
 .household-setup button.setup-option, label.setup-switch {
   display: grid;

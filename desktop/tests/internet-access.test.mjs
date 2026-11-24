@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import {once} from 'node:events';
 import {test} from 'node:test';
+import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {manageInternetAccess,selectInternetGateway,startInternetAccess} from '../src/internet-access.mjs';
 import {readBody} from '../src/server.mjs';
 import {LanEnrollment} from '../src/lan-enrollment.mjs';
@@ -88,6 +91,34 @@ test('Internet access stays off with an incomplete configuration',async()=>{
     assert.equal((await gateway.manage('internet.access.status',{})).running,false);
     assert.equal(node.private.internetAccess,undefined);
   } finally {await gateway.close();}
+});
+
+test('saving Internet access persists the switch and parameters together and reveals the key only explicitly',async()=>{
+  const storePath=fileURLToPath(new URL('../data/tests/internet-settings-',import.meta.url));
+  const root=mkdtempSync(storePath), node={root,private:{},running:false};
+  const gateway=manageInternetAccess(()=>node,readBody);
+  const manage=(operation,data={})=>gateway.manage('internet.access.'+operation,data);
+  const config={enabled:true,networkName:'home-fixture',networkSecret:'fixture-secret',
+    peers:'tcp://relay.fixture:1000',virtualIP:'10.99.0.1',port:18947};
+  try {
+    const status=await manage('configure',config);
+    assert.equal(status.enabled,true);
+    assert.equal(status.hasSecret,true);
+    assert.equal(status.networkSecret,undefined);
+    assert.equal((await manage('secret')).networkSecret,config.networkSecret);
+    const file=path.join(root,'private.json');
+    const saved=JSON.parse(readFileSync(file,'utf8')).internetAccess;
+    assert.equal(saved.enabled,true);
+    assert.equal(saved.virtualIP,config.virtualIP);
+    await assert.rejects(manage('configure',{...config,enabled:false,virtualIP:'invalid'}),/虚拟 IPv4/);
+    assert.equal((await manage('status')).enabled,true);
+    await manage('configure',{...config,enabled:false,networkSecret:''});
+    assert.equal((await manage('status')).enabled,false);
+    assert.equal((await manage('secret')).networkSecret,config.networkSecret);
+  } finally {
+    await gateway.close();
+    rmSync(root,{recursive:true,force:true});
+  }
 });
 
 test('Mesh members prefer a configured leader and agree on a single fallback',()=>{

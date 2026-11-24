@@ -3,6 +3,7 @@ import {randomBytes, randomUUID} from 'node:crypto';
 import {readFileSync, renameSync, writeFileSync} from 'node:fs';
 import {spawn} from 'node:child_process';
 import path from 'node:path';
+import {isDeepStrictEqual} from 'node:util';
 import {bundledEasyTier,writeEasyTierConfig} from './easytier-runtime.mjs';
 
 const cookie = 'butler_internet';
@@ -258,6 +259,7 @@ export function manageInternetAccess(currentNode,readBody) {
     }
   }
   function save(node, config) {
+    if (isDeepStrictEqual(node.private.internetAccess,config)) return;
     const file=path.join(node.root,'private.json'), next={...node.private,internetAccess:config};
     const temporary=file+'.internet.tmp';
     writeFileSync(temporary,JSON.stringify(next,null,2),{mode:0o600});
@@ -279,8 +281,13 @@ export function manageInternetAccess(currentNode,readBody) {
       return sequential(async()=>{
         if (operation==='internet.access.status') return status();
         const node=currentNode(), config=node.private.internetAccess||{};
+        if (operation==='internet.access.secret') return {networkSecret:config.networkSecret||''};
         if (operation==='internet.access.configure') {
-          save(node,{...settings(data,config),enabled:config.enabled===true});
+          if (data.enabled!==undefined && typeof data.enabled!=='boolean') throw Error('开关值无效');
+          const enabled=data.enabled??(config.enabled===true);
+          const hasFields=!!(data.virtualIP||data.networkName||data.networkSecret||data.peers?.length);
+          const next=!enabled&&!hasFields?config:settings(data,config);
+          save(node,{...next,enabled});
         } else if (operation==='internet.access.enable') {
           if (typeof data.enabled!=='boolean') throw Error('开关值无效');
           if (data.enabled) settings(config);

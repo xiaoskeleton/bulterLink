@@ -474,37 +474,51 @@ async function internetAccessSettings(){
  d.append(body);
  function paint(status){
   body.replaceChildren();
+  let enabled=status.enabled;
+  appendSwitch(body,'允许互联网接入',enabled,value=>{enabled=value});
   const description=el('p',status.error||(status.running?'本机正在提供互联网接入。':
    status.selected?'接入终端 · '+status.selected:status.enabled?'等待家庭服务可用。':'公网连接已关闭。'),'muted');
   const form=el('div',undefined,'setup-form');
   const peers=field(form,'共享节点',(status.peers||[]).join(' '));
   peers.placeholder='tcp://主机名:端口';
   const network=field(form,'虚拟网络名称',status.networkName);
-  const secret=field(form,'虚拟网络密钥','','password');
+  const keyControl=el('div',undefined,'internet-key-control');
+  const secret=field(keyControl,'虚拟网络密钥','','password');
   secret.autocomplete='new-password';
   if(status.hasSecret)secret.placeholder='已保存';
+  const toggleKey=btn('查看密钥',async()=>{
+   const show=secret.type==='password';
+   if(show&&!secret.value&&status.hasSecret){
+    const result=await api('internet.access.secret');
+    if(!secret.value)secret.value=result.networkSecret||'';
+   }
+   secret.type=show?'text':'password';
+   toggleKey.textContent=show?'隐藏密钥':'查看密钥';
+   toggleKey.setAttribute('aria-pressed',String(show));
+  });
+  toggleKey.setAttribute('aria-pressed','false');
+  keyControl.append(toggleKey);
+  form.append(keyControl,el('p','外网终端使用相同的网络名称和密钥加入 EasyTier，家庭访问仍需终端审批。','muted'));
   const address=field(form,'本机虚拟 IPv4',status.virtualIP);
   const port=field(form,'服务端口',status.port,'number');
   port.min=1024;port.max=65535;port.step=1;
-  const configuration=()=>({peers:peers.value.trim(),networkName:network.value.trim(),
-   networkSecret:secret.value,virtualIP:address.value.trim(),port:Number(port.value)});
-  appendSwitch(body,'允许互联网接入',status.enabled,async enabled=>{
-   if(enabled&&!status.configured){
-    const missing=[peers,network,...(status.hasSecret?[]:[secret]),address,port].find(input=>!input.value.trim());
-    if(missing){missing.focus();throw Error('请先填写 EasyTier 配置')}
-    await api('internet.access.configure',configuration());
-   }
-   paint(await api('internet.access.enable',{enabled}));
-  });
   body.append(description,form);
-  form.append(btn('保存配置',async()=>{
-   paint(await api('internet.access.configure',configuration()));
-  },'primary'));
   if(status.running&&status.address){
    const link=field(body,'接入地址',status.address);
    link.readOnly=true;
    link.onclick=()=>link.select();
   }
+  body.append(toolbar(btn('保存配置',async()=>{
+   const configured=[peers,network,secret,address].some(input=>input.value.trim());
+   if(enabled||configured){
+    const missing=[peers,network,...(status.hasSecret?[]:[secret]),address,port].find(input=>!input.value.trim());
+    if(missing){missing.focus();throw Error('请填写完整的 EasyTier 配置')}
+   }
+   const data={enabled,peers:peers.value.trim(),networkName:network.value.trim(),
+    networkSecret:secret.value,virtualIP:address.value.trim(),port:Number(port.value)};
+   paint(await api('internet.access.configure',data));
+   notify('互联网接入配置已保存');
+  },'primary')));
  }
  paint(await api('internet.access.status'));
 }
