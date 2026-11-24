@@ -48,7 +48,7 @@ function paintFrame(url){
  const previous=window.desktopLastFrame;
  window.desktopLastFrame=url;
  lastFrameAt=Date.now();
- for(const image of document.querySelectorAll('img[data-background]')){
+ for(const image of document.querySelectorAll('img[data-background]:not([data-preview-stream])')){
   image.src=url;
   const stamp=image.parentElement?.querySelector('.frame-stamp');
   if(stamp)stamp.textContent=new Date().toLocaleTimeString('zh-CN')+' · 实时';
@@ -63,7 +63,7 @@ window.addEventListener('desktop-event',({detail})=>{
  const previous=window.desktopLastFrame;
  window.desktopLastFrame=null;
  if(previous?.startsWith('blob:'))URL.revokeObjectURL(previous);
- for(const image of document.querySelectorAll('img[data-background]'))image.removeAttribute('src');
+ for(const image of document.querySelectorAll('img[data-background]:not([data-preview-stream])'))image.removeAttribute('src');
 });
 window.addEventListener('desktop-frame',({detail})=>{
  pendingFrame=detail;
@@ -78,7 +78,7 @@ window.addEventListener('desktop-frame',({detail})=>{
  });
 });
 setInterval(async()=>{
- if(polling||document.hidden||Date.now()-lastFrameAt<1500||!document.querySelector('img[data-background]'))return;
+ if(polling||document.hidden||Date.now()-lastFrameAt<1500||!document.querySelector('img[data-background]:not([data-preview-stream])'))return;
  polling=true;
  const epoch=previewEpoch,started=Date.now();
  try{
