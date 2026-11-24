@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import {once} from 'node:events';
 import {test} from 'node:test';
-import {manageInternetAccess,startInternetAccess} from '../src/internet-access.mjs';
+import {manageInternetAccess,selectInternetGateway,startInternetAccess} from '../src/internet-access.mjs';
 import {readBody} from '../src/server.mjs';
 
 test('Internet access uses its own authorization and fetches media only on request',async()=>{
@@ -75,4 +75,15 @@ test('Internet access stays off with an incomplete configuration',async()=>{
     assert.equal((await gateway.manage('internet.access.status',{})).running,false);
     assert.equal(node.private.internetAccess,undefined);
   } finally {await gateway.close();}
+});
+
+test('Mesh members prefer a configured leader and agree on a single fallback',()=>{
+  const config={enabled:true,corePath:'local process',configPath:'local file',publicUrl:'local url'};
+  const desktop=(id,score,leader,peers)=>({id,displayName:()=>id,private:{internetAccess:config},
+    mesh:{leader,capacity:()=>({score}),live:()=>peers}});
+  const peer=(id,score,eligible)=>({id,resources:{capacity:{score},internet_access_candidate:eligible}});
+  assert.equal(selectInternetGateway(desktop('windows',100,'mac',[peer('mac',50,true)])).id,'mac');
+  assert.equal(selectInternetGateway(desktop('mac',50,'mac',[peer('windows',100,true)])).id,'mac');
+  assert.equal(selectInternetGateway(desktop('windows',100,'phone',[peer('mac',50,true),peer('phone',500,false)])).id,'windows');
+  assert.equal(selectInternetGateway(desktop('mac',50,'phone',[peer('windows',100,true),peer('phone',500,false)])).id,'windows');
 });

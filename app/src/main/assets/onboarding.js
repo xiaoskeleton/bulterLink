@@ -28,28 +28,6 @@ function internetAccessDialog(){
  const content=el('div');
  d.append(content);
  showInternetAccess(content);
- if(!window.desktopRequest)return;
- api('internet.access.status').then(result=>{
-  if(!result.running||!d.isConnected)return;
-  const admin=el('section',undefined,'setup-panel');
-  admin.append(el('h3','授权外网终端'));
-  const name=field(admin,'终端名称','');
-  admin.append(btn('生成一次性接入链接',async()=>{
-   const result=await api('internet.access.invite',{name:name.value});
-   const copy=field(admin,'接入链接（15 分钟内有效）',result.url);
-   copy.readOnly=true;
-   copy.select();
-  },'primary'));
-  for(const device of result.devices||[]){
-   const line=el('div');
-   line.append(el('span',device.name+(device.active?' · 已授权':' · 待连接')),
-    btn('撤销接入',async()=>{
-     await api('internet.access.revoke',{id:device.id});line.remove();notify('已撤销接入');
-    }));
-   admin.append(line);
-  }
-  d.append(admin);
- }).catch(()=>{});
 }
 
 function paintJoinBadges(s){

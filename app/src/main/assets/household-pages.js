@@ -450,7 +450,6 @@ function settingsPage(main,s){
   ['待机与唤醒','待机画面、闲置时间','moon',standbySettings],
   ['互联网接入','家庭远程访问','network',window.desktopRequest?internetAccessSettings:internetAccessDialog],
   ...(s.resources?.night_screen?[['高级设置','夜间模式与音视频定时','settings',nightAdvancedSettings]]:[]),
-  ['网页更新','独立更新显示界面','download',presentationUpdateDialog],
   ['应用更新','检查版本','download',applicationUpdateDialog]
  ];
  for(const [label,detail,kind,open]of items){
@@ -473,31 +472,60 @@ async function internetAccessSettings(){
  const d=modal('互联网接入');
  const body=el('section',undefined,'setup-form');
  d.append(body);
- function paint(status, configure=false){
+ function paint(status){
   body.replaceChildren();
-  const description=el('p',status.error||(status.enabled?
-   (status.running?'EasyTier 已启动。':'等待家庭服务可用。'):'公网连接已关闭。'),'muted');
+  const description=el('p',status.error||(status.running?'本机正在提供互联网接入。':
+   status.selected?'接入终端 · '+status.selected:status.enabled?'等待家庭服务可用。':'公网连接已关闭。'),'muted');
   const form=el('div',undefined,'setup-form');
-  appendSwitch(body,'允许互联网接入',status.enabled,async enabled=>{
-   if(enabled&&!status.configured){
-    form.hidden=false;
-    form.querySelector('input')?.focus();
-    throw Error('请先填写 EasyTier 配置');
-   }
-   paint(await api('internet.access.enable',{enabled}));
-  });
-  body.append(description);
-  if(status.running)body.append(btn('授权外网终端',()=>{d.remove();internetAccessDialog()}));
   const address=field(form,'EasyTier 虚拟服务地址',status.address,'url');
   const runtime=field(form,'EasyTier 程序路径',status.corePath);
   const config=field(form,'EasyTier 配置文件路径',status.configPath);
-  form.hidden=!configure;
-  body.append(btn('配置 EasyTier',()=>{form.hidden=!form.hidden;if(!form.hidden)address.focus()}),form);
+  const configuration=()=>({publicUrl:address.value.trim(),corePath:runtime.value.trim(),configPath:config.value.trim()});
+  appendSwitch(body,'允许互联网接入',status.enabled,async enabled=>{
+   if(enabled&&!status.configured){
+    const missing=[address,runtime,config].find(input=>!input.value.trim());
+    if(missing){missing.focus();throw Error('请先填写 EasyTier 配置')}
+    await api('internet.access.configure',configuration());
+   }
+   paint(await api('internet.access.enable',{enabled}));
+  });
+  body.append(description,form);
   form.append(btn('保存配置',async()=>{
-   const next=await api('internet.access.configure',{publicUrl:address.value.trim(),
-    corePath:runtime.value.trim(),configPath:config.value.trim()});
-   paint(next);
+   paint(await api('internet.access.configure',configuration()));
   },'primary'));
+  const access=el('section',undefined,'setup-form');
+  const name=field(access,'外网终端名称','');
+  const invitation=el('div');
+  const issue=btn('生成接入链接',async()=>{
+   const result=await api('internet.access.invite',{name:name.value});
+   invitation.replaceChildren();
+   const copy=field(invitation,'接入链接（15 分钟内有效）',result.url);
+   copy.readOnly=true;
+   copy.select();
+   await updateDevices();
+  });
+  issue.disabled=!status.running;
+  name.disabled=!status.running;
+  const devices=el('div',undefined,'setup-form');
+  function renderDevices(rows){
+   devices.replaceChildren();
+   for(const device of rows){
+    const line=el('div',undefined,'typed-control');
+    line.append(el('span',device.name+(device.active?' · 已授权':' · 待连接')),
+     btn('撤销接入',async()=>{
+      await api('internet.access.revoke',{id:device.id});
+      line.remove();
+     }));
+    devices.append(line);
+   }
+  }
+  async function updateDevices(){
+   renderDevices((await api('internet.access.status')).devices||[]);
+  }
+  access.prepend(el('h3','外网终端授权'));
+  access.append(issue,invitation,devices);
+  renderDevices(status.devices||[]);
+  body.append(access);
  }
  paint(await api('internet.access.status'));
 }

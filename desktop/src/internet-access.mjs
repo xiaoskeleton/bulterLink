@@ -14,9 +14,39 @@ const headers = {'Cache-Control':'no-store', 'Referrer-Policy':'no-referrer',
 const assets = new Map([['/', ['internet.html','text/html']], ['/internet.js',['internet.js','text/javascript']],
   ['/internet.css',['internet.css','text/css']]]);
 
+export function internetAccessCandidate(config) {
+  return config?.enabled===true && !!config.corePath && !!config.configPath && !!config.publicUrl;
+}
+
+export function selectInternetGateway(node) {
+  const candidates = [];
+  if (internetAccessCandidate(node.private.internetAccess)) {
+    candidates.push({id:node.id,score:node.mesh.capacity().score,name:node.displayName()});
+  }
+  for (const peer of node.mesh.live()) {
+    if (peer.resources?.internet_access_candidate===true) {
+      candidates.push({id:peer.id,score:peer.resources.capacity?.score||0,name:peer.resources.name||peer.id});
+    }
+  }
+  return candidates.find(candidate=>candidate.id===node.mesh.leader) ||
+    candidates.sort((a,b)=>b.score-a.score||a.id.localeCompare(b.id))[0];
+}
+
 function reply(res, status, data, extra = {}) {
   res.writeHead(status, {...headers, 'Content-Type':'application/json; charset=utf-8', ...extra});
   res.end(JSON.stringify(data));
+}
+
+function accessDevices(node) {
+  return Object.entries(node.store.prefix(prefix)).filter(([,row])=>!row.revoked && (row.active || row.expires>Date.now()))
+    .map(([key,row])=>({id:key.slice(prefix.length),name:row.name,active:row.active}));
+}
+
+function revokeAccess(node,id) {
+  if (!isToken(id)) throw Error('接入记录无效');
+  const row=node.store.value(prefix+id);
+  if (row) node.store.put(prefix+id,{...row,revoked:true});
+  return {revoked:true};
 }
 
 function miotPower(d) {
@@ -59,15 +89,9 @@ export async function startInternetAccess({port, publicUrl, currentNode, readBod
   function manage(operation, data) {
     const node = currentNode();
     if (operation === 'internet.access.status') return {enabled:enabled(node), address:external.origin,
-      devices:Object.entries(node.store.prefix(prefix)).filter(([,row])=>!row.revoked && (row.active || row.expires>Date.now()))
-        .map(([key,row])=>({id:key.slice(prefix.length),name:row.name,active:row.active}))};
+      devices:accessDevices(node)};
     if (!enabled(node)) throw Error('家庭服务未运行');
-    if (operation === 'internet.access.revoke') {
-      if (!isToken(data.id)) throw Error('接入记录无效');
-      const row = node.store.value(prefix+data.id);
-      if (row) node.store.put(prefix+data.id,{...row,revoked:true});
-      return {revoked:true};
-    }
+    if (operation === 'internet.access.revoke') return revokeAccess(node,data.id);
     if (operation !== 'internet.access.invite') throw Error('未知的互联网接入操作');
     const invitation = randomBytes(32).toString('hex');
     const name = String(data.name||'外网终端').trim().slice(0,40)||'外网终端';
@@ -243,8 +267,8 @@ export function manageInternetAccess(currentNode,readBody) {
   }
   async function reconcile() {
     const node=currentNode(), config=node.private.internetAccess;
-    const shouldRun=(!closed && config?.enabled===true && node.running && !node.private.setupRequired &&
-      !node.networkEnvironment?.blocked && !node.membership.status().removed);
+    const shouldRun=(!closed && internetAccessCandidate(config) && node.running && !node.private.setupRequired &&
+      !node.networkEnvironment?.blocked && !node.membership.status().removed && selectInternetGateway(node)?.id===node.id);
     if (!shouldRun || active!==config) await disconnect();
     if (!shouldRun || gateway || Date.now()<retryAt) return;
     try {
@@ -270,10 +294,12 @@ export function manageInternetAccess(currentNode,readBody) {
     node.private.internetAccess=config;
   }
   function status() {
-    const config=currentNode().private.internetAccess||{};
+    const node=currentNode(), config=node.private.internetAccess||{};
+    const selected=node.mesh?.live?selectInternetGateway(node):undefined;
     return {supported:true,enabled:config.enabled===true,running:!!child,configured:!!(config.configPath&&config.corePath&&config.publicUrl),
       address:config.publicUrl||'',corePath:config.corePath||'',configPath:config.configPath||'',error,
-      devices:gateway?.manage('internet.access.status',{}).devices||[]};
+      selected:selected?.name||'', standby:!!selected&&selected.id!==node.id&&config.enabled===true,
+      devices:node.store?accessDevices(node):[]};
   }
   const timer=setInterval(()=>sequential(reconcile).catch(()=>{}),2500);
   timer.unref();
@@ -282,6 +308,7 @@ export function manageInternetAccess(currentNode,readBody) {
       return sequential(async()=>{
         if (operation==='internet.access.status') return status();
         const node=currentNode(), config=node.private.internetAccess||{};
+        if (operation==='internet.access.revoke') return revokeAccess(node,data.id);
         if (operation==='internet.access.configure') {
           save(node,{...settings(data),enabled:config.enabled===true});
         } else if (operation==='internet.access.enable') {
