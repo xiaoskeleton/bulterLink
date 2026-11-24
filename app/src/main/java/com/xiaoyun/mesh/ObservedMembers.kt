@@ -201,7 +201,8 @@ internal class ObservedMembers(private val node: MeshNode) {
   if(photos.isEmpty())return PortraitReview()
   return runCatching{
    val prompt=node.app.assets.open("portrait-verification-prompt.txt").bufferedReader().use{it.readText()}+
-    if(compare.isNotEmpty())"\n需先排除已有成员和陌生档案的候选编号："+compare.joinToString("、") else ""
+    if(compare.isNotEmpty())node.app.assets.open("portrait-distinct-prompt.txt").bufferedReader().use{it.readText()}+
+     "\n需先排除已有成员和陌生档案的候选编号："+compare.joinToString("、") else ""
    val frames=photos.mapIndexed{index,jpeg->ContinuousCamera.Frame(index.toLong(),Base64.decode(jpeg,Base64.DEFAULT))}
    val answer=node.describeFrames(frames,prompt,attachMembers=compare.isNotEmpty(),maxTokens=if(compare.isEmpty())80 else 180,keyframeMontage=false,referenceCamera=camera)
    val decisions=JSONObject(node.meshKernel.call("reviewObservedPortraits",JSONArray().put(answer).put(photos.size).toString()))

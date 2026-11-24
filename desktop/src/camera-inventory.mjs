@@ -4,6 +4,8 @@ import {parseAnalysis,resolveVideoMemberReferences} from './video-analysis.mjs';
 
 const prompt=readFileSync(new URL('../../app/src/main/assets/camera-inventory-prompt.txt',import.meta.url),'utf8');
 
+const livePrompt=readFileSync(new URL('../../app/src/main/assets/camera-inventory-live-prompt.txt',import.meta.url),'utf8');
+
 export const inventoryVersion=3;
 const hour=3600000;
 export function inventoryDue(previous,roomId,pose,regionRevision,at){
@@ -19,7 +21,7 @@ export async function cameraInventory(node,camera,frame,{historical=false}={}){
  const scene=node.timeline.sceneKnowledge;
  const at=frame.time_ms;
  const candidates=await scene.objectAnalysis(camera,at,frame.jpeg,false,true);
- const question=prompt
+ const question=prompt+(historical?'':livePrompt)
   +'\n'+JSON.stringify({room,historical,frame_offsets_ms:[0],candidates:candidates.hints.candidates,nearby_catalog:candidates.hints.nearby_catalog})
  +(historical?'\n这是有采集时间的历史画面。本次只补物品档案，不识别人员和宠物。':'');
  let sent;

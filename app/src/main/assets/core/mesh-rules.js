@@ -158,6 +158,47 @@
       return {evidence,task};
     },
 
+    videoTaskContract(schema, prompt, context) {
+      const available = value => Array.isArray(value) && value.length > 0;
+      const review = available(context.stillness_review);
+      const activeStillness = available(context.active_stillness) || review;
+      const gated = {
+        rule_matches: available(context.rules) || review,
+        screen_region: context.screen_calibration_requested === true,
+        control_gestures: available(context.controllable_lights),
+        room_approaches: available(context.night_lighting_rooms),
+        stillness_resolved: activeStillness,
+        related_view_request: available((context.regional_baseline || {}).related)
+      };
+      const properties = {};
+      for (let key of Object.keys(schema.properties)) {
+        if (gated[key] !== false) properties[key] = schema.properties[key];
+      }
+      const variants = schema.anyOf.filter(branch => branch.required.every(key => Object.prototype.hasOwnProperty.call(properties,key)));
+      if (gated.room_approaches) variants.push({required:['room_approaches'],not:{required:['no_change']}});
+      const definitions = {};
+      function collect(value) {
+        if (!value || typeof value !== 'object') return;
+        const ref = typeof value.$ref === 'string' && value.$ref.startsWith('#/$defs/') ? value.$ref.slice(8) : '';
+        if (ref && !definitions[ref] && schema.$defs[ref]) {
+          definitions[ref] = schema.$defs[ref];
+          collect(definitions[ref]);
+        }
+        for (let entry of Object.values(value)) collect(entry);
+      }
+      collect(properties);
+      const scopedPrompt = prompt.split('\n').filter(line =>
+        (gated.screen_region || !line.startsWith('只有 screen_calibration_requested')) &&
+        (gated.control_gestures || !line.startsWith('独立且明确的控制手势')) &&
+        (gated.room_approaches || !line.startsWith('当上下文 night_lighting_rooms')) &&
+        (gated.related_view_request || !line.startsWith('本机位看不清持续事件')) &&
+        (review || !line.startsWith('stillness_review 表示'))
+      ).map(line => line.startsWith('监控任务包含 stillness') ?
+        [gated.rule_matches ? line.split('。').slice(0,2).join('。')+'。' : '',
+          activeStillness ? line.slice(line.indexOf('active_stillness')) : ''].join('') : line).join('\n');
+      return {prompt:scopedPrompt,schema:{type:schema.type,properties,additionalProperties:false,anyOf:variants,$defs:definitions}};
+    },
+
     videoAssociationMessages(original, task) {
       const messages=original?.request?.messages;
       if(!Array.isArray(messages)||!messages.length)return null;

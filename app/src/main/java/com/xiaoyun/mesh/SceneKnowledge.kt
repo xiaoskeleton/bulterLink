@@ -20,6 +20,7 @@ internal class SceneKnowledge(private val node:MeshNode){
  private var stableSince=0L
  private var mapping=false
  private val mapPrompt by lazy{node.app.assets.open("scene-mapping-prompt.txt").bufferedReader().use{it.readText()}}
+ private val overlapPrompt by lazy{node.app.assets.open("scene-overlap-prompt.txt").bufferedReader().use{it.readText()}}
  private val revealPrompt by lazy{node.app.assets.open("scene-reveal-prompt.txt").bufferedReader().use{it.readText()}}
  private fun label(value:String)=value.trim().take(100)
  private fun normalized(value:String)=Normalizer.normalize(label(value),Normalizer.Form.NFKC).lowercase(Locale.ROOT)
@@ -102,7 +103,8 @@ internal class SceneKnowledge(private val node:MeshNode){
     put("scene/map-attempt",JSONObject().put("at",System.currentTimeMillis()))
     val context=JSONObject().put("cameras",JSONArray(inputs.values)).put("changed_cameras",JSONArray(updated.map{it.getString("id")}))
      .put("previous_overview",previous.optString("overview"))
-    val result=node.describeFrames(frames,mapPrompt+"\n"+context,attachMembers=false,maxTokens=4096)
+    val prompt=if(inputs.size>1)mapPrompt+"\n"+overlapPrompt else mapPrompt
+    val result=node.describeFrames(frames,prompt+"\n"+context,attachMembers=false,maxTokens=4096)
     fun isCurrent()=node.running&&node.cluster.isLeader()&&inputs.none{(id,input)->
      val pose=value("scene/pose/$id")
      pose.optBoolean("pending")||pose.optInt("revision")!=input.optInt("pose")

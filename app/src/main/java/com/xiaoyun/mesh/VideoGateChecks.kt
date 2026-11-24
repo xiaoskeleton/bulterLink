@@ -142,7 +142,18 @@ class VideoGateChecks(val node:MeshNode){
   val bytes=android.util.Base64.decode(data,android.util.Base64.NO_WRAP)
   val bounds=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
   android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
-  require(bounds.outWidth==576*selected.size&&bounds.outHeight==352)
+  require(bounds.outWidth==576*selected.size&&bounds.outHeight==346)
+  media.put("structured_video",true).put("common_prefix","公共上下文")
+  fun schema(context:JSONObject):JSONObject{
+   media.put("video_context",context.toString())
+   val messages=node.modelPolicy.vision(JSONObject(),media,JSONObject().put("inputs",JSONArray().put("image"))).getJSONArray("messages")
+   val instructions=messages.getJSONObject(2).getString("content")
+   return JSONObject(instructions.substringAfter("输出 Schema：\n").substringBefore("\n本轮专用配置："))
+  }
+  val regular=schema(JSONObject())
+  require(!regular.getJSONObject("properties").has("screen_region")&&!regular.getJSONObject("\$defs").has("screen"))
+  val calibration=schema(JSONObject().put("screen_calibration_requested",true))
+  require(calibration.getJSONObject("properties").has("screen_region")&&calibration.getJSONObject("\$defs").has("screen"))
   return "${bounds.outWidth}x${bounds.outHeight}"
  }
 }

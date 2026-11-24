@@ -32,6 +32,27 @@ test('the complete media and history are shared while each task uses its own sch
  assert.equal(typeof assoc.messages[1].content,'string');
 });
 
+test('video requests advertise optional outputs only when their inputs are available',()=>{
+ const media={kind:'video_clip',video:{data:'clip'},frames:[{jpeg:'f1'}],commonPrefix:prefix,
+  prompt:'普通观察\n只有 screen_calibration_requested 才输出电视框。',structuredVideo:true};
+ const request=context=>visionRequest({}, {...media,videoContext:JSON.stringify(context)},{inputs:['video','image']}).messages;
+ const schema=messages=>JSON.parse(messages[2].content.split('输出 Schema：\n')[1].split('\n本轮专用配置：')[0]);
+ const plain=request({}),enabled=request({rules:[{id:'r'}],screen_calibration_requested:true,controllable_lights:[{id:'l'}],
+  night_lighting_rooms:[{id:'room'}],active_stillness:[{id:'watch'}],regional_baseline:{related:[{a:'cam',b:'other'}]}});
+ const missing=schema(plain),present=schema(enabled);
+ for(const key of ['rule_matches','screen_region','control_gestures','room_approaches','stillness_resolved','related_view_request']){
+  assert.equal(Object.hasOwn(missing.properties,key),false);
+  assert.equal(Object.hasOwn(present.properties,key),true);
+  assert(present.anyOf.some(branch=>branch.required.includes(key)));
+ }
+ assert.equal(Object.hasOwn(missing.$defs,'screen'),false);
+ assert.equal(Object.hasOwn(present.$defs,'screen'),true);
+ assert(missing.properties.risks&&missing.properties.stillness_watch&&missing.properties.no_change);
+ assert.doesNotMatch(plain[2].content,/才输出电视框/);
+ assert.match(enabled[2].content,/才输出电视框/);
+ assert.deepEqual(rules.videoAssociationMessages({request:{messages:enabled}},{role:'user',content:'关联'}).slice(0,2),enabled.slice(0,2));
+});
+
 test('association writes the offered TV to the original event, skips unknown refs and skips repeated analysis',async()=>{
  const values=new Map([['edge',row]]);
  const store={value:key=>values.get(key),put:(key,value)=>values.set(key,value)};

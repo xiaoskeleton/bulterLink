@@ -92,7 +92,8 @@ async function verifyPortraits(node, crops, camera, anonymous) {
  if (!crops.length) return {accepted:[],usable:[],distinct:[]};
  const compare=crops.flatMap((candidate,index)=>anonymous.has(candidate.row)?[index+1]:[]);
  const prompt = readFileSync(path.join(node.project, 'app/src/main/assets/portrait-verification-prompt.txt'), 'utf8')
-  +(compare.length?'\n需先排除已有成员和陌生档案的候选编号：'+compare.join('、'):'');
+  +(compare.length?readFileSync(path.join(node.project, 'app/src/main/assets/portrait-distinct-prompt.txt'), 'utf8')+
+   '\n需先排除已有成员和陌生档案的候选编号：'+compare.join('、'):'');
  try {
   const answer = await node.models.describe(crops.map(candidate => ({jpeg:candidate.jpeg})), prompt,
    {...(compare.length?{referenceCamera:camera}:{references:[]}),maxTokens:compare.length?180:80,keyframeMontage:false});

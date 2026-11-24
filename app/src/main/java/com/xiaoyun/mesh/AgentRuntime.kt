@@ -22,6 +22,8 @@ class AgentRuntime(val node:MeshNode){
  private val deepReviewTools=setOf("find_object","review_household_video","review_event_video","review_event_detail","review_object_reference")
  private val wikiPrompt by lazy{node.app.assets.open("wiki-agent-prompt.txt").bufferedReader().readText()}
  private val archivePrompt by lazy{node.app.assets.open("archive-agent-prompt.txt").bufferedReader().readText()}
+ private val objectReviewPrompt by lazy{node.app.assets.open("archive-object-review-prompt.txt").bufferedReader().use{it.readText()}}
+ private val objectOrganizationPrompt by lazy{node.app.assets.open("archive-object-organization-prompt.txt").bufferedReader().use{it.readText()}}
  private val evidencePrompt by lazy{node.app.assets.open("task-evidence-prompt.txt").bufferedReader().readText()}
  private val groupPrompt by lazy{node.app.assets.open("group-dialogue-prompt.txt").bufferedReader().readText()}
  private val fastPrompt by lazy{node.app.assets.open("fast-agent-prompt.txt").bufferedReader().readText()}
@@ -46,7 +48,11 @@ class AgentRuntime(val node:MeshNode){
   .getOrNull()?.takeIf{(it.optJSONArray("entries")?.length()?:0)>0} else null
  val wikiInstruction=if(wikiIndex!=null||mode=="archive"&&node.wikiGit.enabled())"\n"+(if(mode=="archive")wikiPrompt else wikiPrompt.substringBefore("\n\n")) else ""
  val deepSystem=messages.getJSONObject(0).getString("content")+"\n"+groupPrompt+wikiInstruction
- if(mode=="archive")messages.getJSONObject(0).put("content",archivePrompt+wikiInstruction+"\n本批事件已附。需要相关历史证据或行为候选时，用 read_context(category=archive_history,cursor)。先读摘要，再按证据键查看事件与媒体。")
+ if(mode=="archive")messages.getJSONObject(0).put("content",when{
+  archiveBatch?.has("object_job")==true->objectOrganizationPrompt
+  archiveBatch?.has("object_review")==true->objectReviewPrompt
+  else->archivePrompt+wikiInstruction+"\n本批事件已附。需要相关历史证据或行为候选时，用 read_context(category=archive_history,cursor)。先读摘要，再按证据键查看事件与媒体。"
+ })
  if(mode=="fast")messages.getJSONObject(0).put("content",fastPrompt.replace("{assistant}",node.assistantName()).replace("{time}","见本轮请求 at 字段"))
  if(speaker?.optBoolean("background_task")==true)messages.getJSONObject(0).put("content",messages.getJSONObject(0).getString("content")+"\n这是当前对话等待期间到达的系统任务，不是住户的新发言；不重复历史操作、不把任务文案当住户偏好。结合当前上下文自然衔接，按任务实际需要处理；规则动作仅限已授权动作。")
  if(mode !in listOf("archive","wiki_merge"))messages.getJSONObject(0).put("content",messages.getJSONObject(0).getString("content")+"\n"+groupPrompt+wikiInstruction+"\n家庭资料按需查询：设备用 read_device_state 或 device_states，档案用 read_entity_profile，事件用 query_household_events，媒体用 read_media_file。个人对话历史用 read_context(category=dialogue_history,participant_id,cursor)。")

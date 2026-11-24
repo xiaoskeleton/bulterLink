@@ -16,6 +16,7 @@ export const sceneLabel=value=>label(value).normalize('NFKC').toLowerCase().repl
 const maxImageBytes=16000;
 const objectKey=(camera,name)=>'scene/object/'+camera+'/'+hash(sceneLabel(name));
 const mapPrompt=readFileSync(new URL('../../app/src/main/assets/scene-mapping-prompt.txt',import.meta.url),'utf8');
+const overlapPrompt=readFileSync(new URL('../../app/src/main/assets/scene-overlap-prompt.txt',import.meta.url),'utf8');
 const revealPrompt=readFileSync(new URL('../../app/src/main/assets/scene-reveal-prompt.txt',import.meta.url),'utf8');
 const objectCategories=JSON.parse(readFileSync(new URL('../../app/src/main/assets/object-categories.json',import.meta.url),'utf8'))
  .map(({name,pattern})=>({name,pattern:pattern?new RegExp(pattern,'gu'):null}));
@@ -223,7 +224,7 @@ export class SceneKnowledge{
     if(!updated.some(t=>available.some(f=>f.id===t.id)))return;
     n.store.put(mapAttempt,{at:Date.now()});
     const metadata=available.map(({jpeg,...frame})=>frame);
-    const question=mapPrompt+'\n'+JSON.stringify({cameras:metadata,changed_cameras:updated.map(t=>t.id),previous_overview:previous.overview||''});
+    const question=mapPrompt+(metadata.length>1?'\n'+overlapPrompt:'')+'\n'+JSON.stringify({cameras:metadata,changed_cameras:updated.map(t=>t.id),previous_overview:previous.overview||''});
     const response=await n.models.describe(available,question,{references:[],maxTokens:4096});
     const isCurrent=()=>n.running&&n.mesh.leader===n.id&&!metadata.some(f=>{
      const p=n.store.value('scene/pose/'+f.id,{});

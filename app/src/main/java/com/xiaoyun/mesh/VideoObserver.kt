@@ -35,7 +35,8 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
  private val reviewedFrameFile by lazy{
   java.io.File(node.app.filesDir,"review-tail-"+feed.sourceId.hashCode().toUInt().toString(16)+".bin")
  }
- private val inventoryPrompt by lazy{node.app.assets.open("camera-inventory-prompt.txt").bufferedReader().use{it.readText()}}
+ private val inventoryPrompt by lazy{node.app.assets.open("camera-inventory-prompt.txt").bufferedReader().use{it.readText()}+
+  node.app.assets.open("camera-inventory-live-prompt.txt").bufferedReader().use{it.readText()}}
  private fun initialInventory(frame:ContinuousCamera.Frame){
   val camera=feed.sourceId
   val legacy=node.externalInputs.source(camera)?.optString("room").orEmpty()
