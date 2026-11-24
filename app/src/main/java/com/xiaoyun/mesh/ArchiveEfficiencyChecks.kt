@@ -6,6 +6,8 @@ class ArchiveEfficiencyFixture(private val current:String,private val older:Stri
   steps++
   val tools=request.optJSONArray("tools")?:JSONArray()
   require((0 until tools.length()).none{tools.optJSONObject(it)?.optJSONObject("function")?.optString("name") in setOf("wiki_shell","write_file","read_files")})
+  val finish=(0 until tools.length()).map{tools.getJSONObject(it).getJSONObject("function")}.first{it.getString("name")=="finish_archive"}
+  require(finish.getJSONObject("parameters").getJSONObject("properties").keys().asSequence().toSet()==setOf("no_changes","summary","records","relationships"))
   val messages=request.getJSONArray("messages")
   val last=messages.optJSONObject(messages.length()-1)
   if(steps in 2..3){
@@ -15,10 +17,11 @@ class ArchiveEfficiencyFixture(private val current:String,private val older:Stri
   }
   val name=when(steps){1->"query_household_events";2->"read_events";else->"finish_archive"}
   val args=if(steps<=2)JSONObject().put("query","范围测试").put("limit",6) else if(steps==3)JSONObject().put("no_changes",false).put("updates",JSONArray().put(JSONObject().put("path","old.md")))else{
-   require((0 until messages.length()).any{messages.getJSONObject(it).optString("role")=="tool"&&messages.getJSONObject(it).optString("content").contains("旧协议")})
+   require((0 until messages.length()).any{messages.getJSONObject(it).optString("role")=="tool"&&messages.getJSONObject(it).optString("content").contains("空批次")})
    fun observation(body:String,key:String)=JSONObject().put("kind","household").put("entity_id","family").put("type","habit")
     .put("title","合成归档重复主题").put("body",body).put("evidence",JSONArray().put(key))
-   JSONObject().put("no_changes",true).put("records",JSONArray().put(observation("第一条合成观察","events/synthetic")).put(observation("第二条合成观察","events/synthetic-2")))
+   JSONObject().put("no_changes",true).put("object_merges",JSONArray()).put("updates",JSONArray().put(JSONObject().put("path","old.md")))
+    .put("records",JSONArray().put(observation("第一条合成观察","events/synthetic")).put(observation("第二条合成观察","events/synthetic-2")))
   }
   return JSONObject().put("choices",JSONArray().put(JSONObject().put("message",JSONObject().put("role","assistant").put("tool_calls",JSONArray().put(JSONObject().put("id","archive199-$steps").put("type","function").put("function",JSONObject().put("name",name).put("arguments",args.toString())))))))
  }

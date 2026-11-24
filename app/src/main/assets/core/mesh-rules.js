@@ -569,6 +569,26 @@
         home_brief: confirmed.join('\n')};
     },
 
+    archiveSubmissionFields(batch) {
+      const common = ['no_changes', 'summary'];
+      if (batch && batch.object_job) return common.concat('object_organization');
+      if (batch && batch.object_review) return common.concat('object_merges', 'object_corrections');
+      return common.concat('records', 'relationships');
+    },
+
+    archiveSubmissionTool(tool, batch) {
+      const fields = rules.archiveSubmissionFields(batch);
+      const definition = tool.function;
+      const properties = {};
+      for (let field of fields) properties[field] = definition.parameters.properties[field];
+      const description = batch && batch.object_job ? '整理已合并物品的资料与代表图。' :
+        batch && batch.object_review ? '提交有证据的物品合并或修正，或确认目录无需修改。' :
+        '提交从家庭事件归纳的档案结论、实体关系或已暂存的资料，或确认本批无变化。';
+      return Object.assign({}, tool, {function: Object.assign({}, definition, {
+        description, parameters: Object.assign({}, definition.parameters, {properties})
+      })});
+    },
+
     objectArchiveBudget() {
       return {steps: 25, submitAt: 22};
     },

@@ -214,6 +214,8 @@ test('multi-item merges queue archive work without new events and preserve delet
    modelCalls++;
    const prompt=JSON.parse(b.request.messages.find(m=>m.role==='user').content);
    assert.match(JSON.stringify(prompt),/整理这组住户已合并的物品/);
+   const finish=b.request.tools.find(t=>t.function.name==='finish_archive').function.parameters.properties;
+   assert.deepEqual(Object.keys(finish).sort(),['no_changes','object_organization','summary']);
    return calls(['finish_archive',{no_changes:false,object_organization:{summary:'带把手的杯子。',image_ids:[side]}}]);
   };
   assert.equal((await n.agent.archive()).batches,1);
@@ -254,6 +256,8 @@ test('archive reviews new same-room object cards and commits only model-selected
    rounds++;
    if(rounds<=22)return calls(['read_archive_object',{ids:ids.slice(0,2)}]);
    assert.deepEqual(request.tools.map(tool=>tool.function.name),['finish_archive']);
+   assert.deepEqual(Object.keys(request.tools[0].function.parameters.properties).sort(),
+    ['no_changes','object_corrections','object_merges','summary']);
    const proposed=rounds===23?[...groups,{ids:ids.slice(0,2),evidence:'编号重叠'}]:groups;
    return calls(['finish_archive',{object_merges:proposed}]);
   };
@@ -265,17 +269,20 @@ test('archive reviews new same-room object cards and commits only model-selected
  }finally{n.running=false;n.store.close()}
 });
 
-test('legacy payload is rejected and a valid repeated topic commits with a derived completion state',async()=>{
+test('archive ignores unrelated fields but still validates evidence and requires a completion decision',async()=>{
  const n=make();n.running=true;let step=0;
  try{
   const [first,second]=observations(n);
   n.models.run=async(_,b)=>{
    assert(!b.request.tools.some(t=>['wiki_shell','write_file'].includes(t.function.name)));
+   const finish=b.request.tools.find(t=>t.function.name==='finish_archive').function.parameters.properties;
+   assert.deepEqual(Object.keys(finish).sort(),['no_changes','records','relationships','summary']);
    if(step++===0)return calls(['finish_archive',{no_changes:false,updates:[{path:'old.md'},{path:'old.md'}]}]);
-   if(step===2)assert(b.request.messages.some(m=>m.role==='tool'&&m.content.includes('旧协议')));
+   if(step===2)assert(b.request.messages.some(m=>m.role==='tool'&&m.content.includes('空批次')));
    if(step===2)return calls(['finish_archive',{no_changes:false,records:[summary(first.key,'某天晚饭后阅读')]}]);
    assert(b.request.messages.some(m=>m.role==='tool'&&m.content.includes('两天')));
-   return calls(['finish_archive',{no_changes:false,records:[{...summary([first.key,second.key]),type:'habit'}]}]);
+   return calls(['finish_archive',{no_changes:false,records:[{...summary([first.key,second.key]),type:'habit'}],
+    object_merges:[],object_corrections:[{id:'outside-batch',action:'remove'}],updates:[{path:'old.md'}]}]);
   };
   const result=await n.agent.archive();
   assert.equal(result.events,2);
