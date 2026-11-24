@@ -26,6 +26,8 @@ function publicKey(encoded){
 }
 const encodePublic=key=>key.export({type:'spki',format:'der'}).toString('base64');
 const checkCode=row=>digest(row.public_key).slice(0,6).toUpperCase();
+const internetRequest=proof=>digest('internet-enrollment:'+proof);
+const internetDevice=proof=>'internet-'+digest('internet-terminal:'+proof).slice(0,40);
 function transport(privateKey,peerKey,request){
  const shared=diffieHellman({privateKey,publicKey:publicKey(peerKey)});
  return new MeshCrypto(digest(shared.toString('hex')+':'+request));
@@ -58,7 +60,7 @@ export class LanEnrollment {
   return this.n.store.statement('SELECT json FROM kv WHERE k>=? AND k<? AND deleted=0 ORDER BY clock DESC LIMIT 128')
    .all(prefix,'mesh/join-requests0').map(r=>JSON.parse(r.json).value)
    .filter(r=>r.status==='pending'&&r.expires_at>Date.now()).map(r=>({
-    id:r.id,name:r.name,issuer:r.issuer,code:checkCode(r),at:r.at,expires_at:r.expires_at
+    id:r.id,name:r.name,issuer:r.issuer,code:checkCode(r),at:r.at,expires_at:r.expires_at,access:r.access
    }));
  }
  async discover(){
@@ -113,14 +115,14 @@ export class LanEnrollment {
    return {status:'joined'};
   }finally{this.polling=false}
  }
- async acceptHttp(path,address,b){
+ async acceptHttp(path,address,b,access='lan'){
   if(!this.ready()||!enrollmentLanAddress(address))throw Error('没有可申请的局域网家庭');
   if(path==='/enrollment/info')return {family_id:this.tag(),name:this.n.store.value('config/household',{}).name||'我的家',terminal:this.n.domain.terminalName(this.n.id)};
   if(b.family_id!==this.tag())throw Error('家庭标识无效');
   if(path==='/enrollment/status'){
    if(!tokenFormat.test(b.proof||''))throw Error('申请校验无效');
    const id=digest('enrollment-request:'+b.proof),row=this.n.store.value(prefix+id);
-   if(!row||row.expires_at<=Date.now())return {status:'expired'};
+   if(!row||row.access==='internet'||row.expires_at<=Date.now())return {status:'expired'};
    if(row.status!=='approved')return {status:row.status};
    const token=this.inviteToken(id);
    const invitation=this.n.store.value('mesh/invitations/'+digest(token));
@@ -146,8 +148,33 @@ export class LanEnrollment {
   const repeat=this.n.store.statement('SELECT json FROM kv WHERE k>=? AND k<? AND deleted=0 ORDER BY clock DESC LIMIT 128')
    .all(prefix,'mesh/join-requests0').some(r=>{const x=JSON.parse(r.json).value;return x.device===device&&x.status==='pending'&&x.expires_at>now});
   if(repeat)throw Error('该终端已有待处理的申请');
-  this.n.store.put(prefix+id,{id,device,name,public_key:b.public_key,issuer:this.n.id,status:'pending',at:now,expires_at:now+ttl});
+  this.n.store.put(prefix+id,{id,device,name,public_key:b.public_key,issuer:this.n.id,status:'pending',at:now,expires_at:now+ttl,access});
   this.n.emit({type:'changed',key:prefix+id});return {status:'pending'};
+ }
+ async requestInternet(proof,name,address){
+  const {publicKey:key}=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+  const public_key=encodePublic(key);
+  await this.acceptHttp('/enrollment/request',address,{device:internetDevice(proof),name,public_key,
+   request_id:internetRequest(proof),family_id:this.tag()},'internet');
+  return {status:'pending',code:checkCode({public_key})};
+ }
+ internetStatus(proof){
+  if(typeof proof!=='string'||!tokenFormat.test(proof))return {status:'unknown'};
+  const id=internetDevice(proof), memberKey='mesh/members/'+id, member=this.n.store.value(memberKey);
+  if(member?.status==='removed')return {status:'removed'};
+  if(member?.status==='active'&&member.access==='internet')return {status:'joined'};
+  const request=this.n.store.value(prefix+internetRequest(proof));
+  if(!request||request.access!=='internet'||request.device!==id)return {status:'unknown'};
+  if(request.expires_at<=Date.now())return {status:'expired'};
+  if(request.status!=='approved')return {status:request.status,code:checkCode(request)};
+  this.n.store.put(memberKey,{id,name:request.name,status:'active',access:'internet',actor:request.issuer,
+   joined_at:new Date().toISOString()});
+  this.n.emit({type:'changed',key:memberKey});
+  return {status:'joined'};
+ }
+ internetTerminals(){
+  return Object.values(this.n.store.prefix('mesh/members/',500))
+   .filter(row=>row.access==='internet'&&row.status==='active').map(({id,name})=>({id,name}));
  }
  async decide(b,forwarded=false){
   if(!this.ready()||!tokenFormat.test(b.id||'')||!['approve','reject'].includes(b.decision))throw Error('入网审批无效');
@@ -159,7 +186,7 @@ export class LanEnrollment {
   }
   // The receiving terminal owns the decision. There is no asynchronous step before it is recorded.
   const status=b.decision==='approve'?'approved':'rejected';
-  if(status==='approved'){
+  if(status==='approved'&&row.access!=='internet'){
    this.n.store.put('mesh/invitations/'+digest(this.inviteToken(row.id)),{expires_at:row.expires_at,issued_by:this.n.id,approved_device:row.device});
   }
   this.n.store.put(prefix+b.id,{...row,status,decided_at:Date.now()});

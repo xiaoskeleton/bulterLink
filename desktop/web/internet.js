@@ -98,9 +98,20 @@ async function overview() {
   status(devices.length || cameras.length?'':'家中暂时没有可用的设备');
 }
 
-async function connect(invitation) {
-  if (invitation) await request('/connect',{invitation});
-  await overview();
+let pairingTimer;
+async function connect(name) {
+  const result=name?await request('/connect',{name}):await request('/connect/status',{});
+  clearTimeout(pairingTimer);
+  if(result.status==='joined')return overview();
+  const pending=result.status==='pending';
+  get('connect').hidden=pending;
+  get('devices').hidden=get('cameras').hidden=true;
+  get('refresh').hidden=true;
+  status(pending?'等待家人同意 · 核对码 '+result.code:
+    result.status==='removed'?'此终端已从家庭移除，可以重新申请。':
+    result.status==='rejected'?'申请已被拒绝。':
+    result.status==='expired'?'申请已过期。':'请提交入网申请。');
+  if(pending)pairingTimer=setTimeout(()=>connect().catch(handle),3000);
 }
 
 function handle(error) {
@@ -111,9 +122,8 @@ function handle(error) {
 
 get('connect').onsubmit=event=>{
   event.preventDefault();
-  connect(get('invitation').value.trim()).catch(handle);
+  connect(get('terminal-name').value.trim()).catch(handle);
 };
-get('refresh').onclick=()=>overview().catch(handle);
-const invitation=location.hash.slice(1);
-if (invitation) history.replaceState(null,'',location.pathname);
-connect(invitation).catch(handle);
+get('refresh').onclick=()=>connect().catch(handle);
+if(location.hash)history.replaceState(null,'',location.pathname);
+connect().catch(handle);

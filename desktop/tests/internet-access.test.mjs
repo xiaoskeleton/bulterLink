@@ -4,14 +4,19 @@ import {once} from 'node:events';
 import {test} from 'node:test';
 import {manageInternetAccess,selectInternetGateway,startInternetAccess} from '../src/internet-access.mjs';
 import {readBody} from '../src/server.mjs';
+import {LanEnrollment} from '../src/lan-enrollment.mjs';
+import {Membership} from '../src/membership.mjs';
 
-test('Internet access uses its own authorization and fetches media only on request',async()=>{
+test('Internet access uses terminal admission and removal without joining the coordination mesh',async()=>{
   const values=new Map(),calls=[];
   const origin='http://10.99.0.1:18947';
   const node={id:'home',running:true,private:{internetAccess:{publicUrl:origin}},
-    mesh:{leader:'home'},membership:{status:()=>({removed:false})},
+    crypto:{secret:'test family encryption secret'},emit:()=>{},
+    mesh:{leader:'home',joined:true,members:new Set(['home']),live:()=>[],withLease:async(_key,work)=>work()},
     store:{put:(key,value)=>values.set(key,value),value:(key,fallback)=>values.get(key)??fallback,
-      prefix:prefix=>Object.fromEntries([...values].filter(([key])=>key.startsWith(prefix)))},
+      meta:()=>false,setMeta:()=>{},
+      prefix:prefix=>Object.fromEntries([...values].filter(([key])=>key.startsWith(prefix))),
+      statement:()=>({all:prefix=>[...values].filter(([key])=>key.startsWith(prefix)).map(([,value])=>({json:JSON.stringify({value})}))})},
     domain:{terminals:()=>[{id:'home',name:'书房终端',online:true,resources:{camera:true}}]},
     command:async(op,data)=>{
       calls.push(op);
@@ -25,6 +30,8 @@ test('Internet access uses its own authorization and fetches media only on reque
       calls.push(kind);return {total:5,offset,data:Buffer.from('video'.slice(offset)).toString('base64')};
     }
   };
+  node.membership=new Membership(node);
+  node.enrollment=new LanEnrollment(node);
   values.set('recordings/index/home/clip.mp4',{complete:true});
   const gateway=await startInternetAccess({port:0,publicUrl:origin,currentNode:()=>node,readBody});
   async function request(path,{method='POST',session,data={},headers={}}={}) {
@@ -38,13 +45,17 @@ test('Internet access uses its own authorization and fetches media only on reque
   try {
     assert.equal((await request('/api',{data:{operation:'overview'}})).status,401);
     assert.equal((await request('/',{method:'GET',headers:{host:'localhost'}})).status,403);
-    const invite=gateway.manage('internet.access.invite',{name:'外出手机'});
-    const data={invitation:new URL(invite.url).hash.slice(1)};
+    const data={name:'外出手机'};
     assert.equal((await request('/connect',{data,headers:{origin:'http://other'}})).status,403);
     const login=await request('/connect',{data});
     assert.equal(login.status,200);
-    assert.equal((await request('/connect',{data})).status,401);
     const session=login.headers['set-cookie'][0].split(';')[0];
+    const [pending]=node.enrollment.pending();
+    assert.equal(pending.code,JSON.parse(login.body).code);
+    assert.equal(pending.access,'internet');
+    assert.equal((await request('/api',{session,data:{operation:'overview'}})).status,401);
+    await node.enrollment.decide({id:pending.id,decision:'approve'});
+    assert.ok([...values.keys()].every(key=>!key.startsWith('mesh/invitations/')));
     const overview=await request('/api',{session,data:{operation:'overview'}});
     assert.equal(JSON.parse(overview.body).leader,'home');
     assert.deepEqual(calls,['devices']);
@@ -59,10 +70,12 @@ test('Internet access uses its own authorization and fetches media only on reque
     assert.equal(video.status,206);
     assert.equal(video.body,'de');
     assert.equal((await request('/api',{session,data:{operation:'power',device:'light.study',enabled:false}})).status,200);
-    const [{id}]=gateway.manage('internet.access.status',{}).devices.filter(row=>row.active);
-    gateway.manage('internet.access.revoke',{id});
+    const [{id}]=node.enrollment.internetTerminals();
+    assert.deepEqual([...node.mesh.members],['home']);
+    const {token}=node.membership.preview({device:id});
+    await node.membership.remove({device:id,token,confirmed:true});
     assert.equal((await request('/api',{session,data:{operation:'overview'}})).status,401);
-    assert.ok([...values.keys()].every(key=>!key.startsWith('mesh/')));
+    assert.equal(JSON.parse((await request('/connect/status',{session})).body).status,'removed');
   } finally {await gateway.close();}
 });
 
@@ -78,7 +91,7 @@ test('Internet access stays off with an incomplete configuration',async()=>{
 });
 
 test('Mesh members prefer a configured leader and agree on a single fallback',()=>{
-  const config={enabled:true,corePath:'local process',configPath:'local file',publicUrl:'local url'};
+  const config={enabled:true,virtualIP:'10.99.0.1',networkName:'test',networkSecret:'test-credentials',peers:['tcp://relay:1000']};
   const desktop=(id,score,leader,peers)=>({id,displayName:()=>id,private:{internetAccess:config},
     mesh:{leader,capacity:()=>({score}),live:()=>peers}});
   const peer=(id,score,eligible)=>({id,resources:{capacity:{score},internet_access_candidate:eligible}});

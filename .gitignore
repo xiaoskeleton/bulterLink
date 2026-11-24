@@ -67,3 +67,4 @@ __pycache__/
 !/apple/
 apple/DerivedData/
 **/xcuserdata/
+/desktop/vendor/easytier/

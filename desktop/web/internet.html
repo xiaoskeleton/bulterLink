@@ -12,9 +12,9 @@
     <header><span class="brand" aria-hidden="true">⌂</span><h1>家庭远程访问</h1><button id="refresh" hidden>刷新</button></header>
     <p id="status" role="status"></p>
     <form id="connect" hidden>
-      <label for="invitation">接入码</label>
-      <input id="invitation" type="password" autocomplete="off" required>
-      <button>连接家庭</button>
+      <label for="terminal-name">终端名称</label>
+      <input id="terminal-name" maxlength="40" autocomplete="off" required>
+      <button>申请加入家庭</button>
     </form>
     <section id="devices" hidden><h2>家居设备</h2><div id="device-list" class="grid"></div></section>
     <section id="cameras" hidden><h2>家庭监控</h2><div id="camera-list" class="grid"></div></section>

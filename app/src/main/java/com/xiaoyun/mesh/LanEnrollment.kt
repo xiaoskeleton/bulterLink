@@ -87,8 +87,14 @@ internal class LanEnrollment(private val node:MeshNode){
  private fun pendingRows()=rows().filter{it.optString("status")=="pending"&&it.optLong("expires_at")>System.currentTimeMillis()}
  fun pending():JSONArray=if(!ready())JSONArray()else JSONArray(pendingRows().map{row->
   JSONObject().put("id",row.getString("id")).put("name",row.getString("name")).put("issuer",row.getString("issuer"))
-   .put("at",row.optLong("at")).put("expires_at",row.optLong("expires_at")).put("code",code(row))
+   .put("at",row.optLong("at")).put("expires_at",row.optLong("expires_at")).put("code",code(row)).put("access",row.optString("access"))
  })
+ fun internetTerminals():JSONArray {
+  val members=node.store.prefix("mesh/members/",500)
+  return JSONArray(members.keys().asSequence().mapNotNull{members.optJSONObject(it)}
+   .filter{it.optString("access")=="internet"&&it.optString("status")=="active"}
+   .map{JSONObject().put("id",it.getString("id")).put("name",it.optString("name"))}.toList())
+ }
  fun discover():JSONObject{
   require(node.onboarding.required()){"此终端已加入家庭"}
   val jobs=urls().map{url->node.pool.submit<JSONObject>{call(url,"info").put("url",url)}}
@@ -199,7 +205,7 @@ internal class LanEnrollment(private val node:MeshNode){
   }
   return synchronized(guard){
    val row=pending();val status=if(decision=="approve")"approved" else "rejected"
-   if(status=="approved")put("mesh/invitations/"+digest(inviteToken(id)),JSONObject().put("expires_at",row.getLong("expires_at"))
+   if(status=="approved"&&row.optString("access")!="internet")put("mesh/invitations/"+digest(inviteToken(id)),JSONObject().put("expires_at",row.getLong("expires_at"))
     .put("issued_by",node.id).put("approved_device",row.getString("device")))
    put(REQUESTS+id,JSONObject(row.toString()).put("status",status).put("decided_at",System.currentTimeMillis()))
    JSONObject().put("status",status)

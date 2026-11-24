@@ -31,6 +31,7 @@ final class MeshNode {
     private var incomingNonces = Set<Data>()
     private var nonceQueue: [Data] = []
     private var holds: [String: Fields] = [:]
+    private var terminalRemovals: [String: (device: String, expiry: Date)] = [:]
     private var loop: Task<Void, Never>?
     private var generation = 0
     private var joining = false
@@ -665,7 +666,29 @@ final class MeshNode {
                                                   "url": url.absoluteString, "resources": peer.resources,
                                                   "trusted": true, "seenAt": peer.seen] },
                 "terminals": terminals(), "desktop": false, "membership": ["removed": removed(id)],
-                "onboarding": ["required": family == nil, "step": setup?["step"] ?? "complete"], "pairing_requests": [], "syncing": !busy.isEmpty]
+                "onboarding": ["required": family == nil, "step": setup?["step"] ?? "complete"],
+                "pairing_requests": try pendingInternetTerminals(), "internet_terminals": try internetTerminals(),
+                "syncing": !busy.isEmpty]
+    }
+
+    private func pendingInternetTerminals() throws -> [Fields] {
+        try store.prefix("mesh/join-requests/", limit: 128).values.compactMap { entry in
+            guard var row = entry as? Fields, row["access"] as? String == "internet",
+                  row["status"] as? String == "pending", let key = row["public_key"] as? String,
+                  ((row["expires_at"] as? NSNumber)?.doubleValue ?? 0) > Date().timeIntervalSince1970 * 1000 else { return nil }
+            row.removeValue(forKey: "public_key")
+            row["code"] = String(digest(key).prefix(6)).uppercased()
+            return row
+        }
+    }
+
+    private func internetTerminals() throws -> [Fields] {
+        try store.prefix("mesh/members/", limit: 500).values.compactMap { entry in
+            guard let row = entry as? Fields, row["access"] as? String == "internet",
+                  row["status"] as? String == "active", let device = row["id"] as? String,
+                  let name = row["name"] as? String else { return nil }
+            return ["id":device,"name":name]
+        }
     }
 
     private func rooms() throws -> Fields {
@@ -689,6 +712,26 @@ final class MeshNode {
             throw MeshError("家庭服务已暂停，请先确认网络。")
         }
         switch operation {
+        case "enrollment.decide":
+            guard let request = data["id"] as? String,
+                  let row = try pendingInternetTerminals().first(where: { $0["id"] as? String == request }),
+                  let issuer = row["issuer"] as? String, let peer = live.first(where: { $0.1.id == issuer })
+            else { throw MeshError("接收申请的终端暂不可用") }
+            return try await call(peer.0, "/command", ["operation":"enrollment.decide.forward","data":data], timeout:15)
+        case "terminal.remove.preview":
+            guard let device = data["device"] as? String,
+                  let row = try internetTerminals().first(where: { $0["id"] as? String == device })
+            else { throw MeshError("终端不存在") }
+            let token = UUID().uuidString
+            terminalRemovals = terminalRemovals.filter { $0.value.expiry > Date() }
+            terminalRemovals[token] = (device, Date().addingTimeInterval(120))
+            return ["token":token,"id":device,"name":row["name"] as? String ?? device]
+        case "terminal.remove":
+            guard data["confirmed"] as? Bool == true, let token = data["token"] as? String,
+                  let target = terminalRemovals.removeValue(forKey: token), target.expiry > Date(),
+                  data["device"] as? String == target.device else { throw MeshError("请确认移除终端") }
+            try store.put("mesh/members/" + target.device, ["id":target.device,"status":"removed","actor":id], node:id)
+            return ["removed":true,"device":target.device]
         case "night.status": return try nightSignals()
         case "night.screen":
             guard running, let value = data["brightness"] as? Double, value.isFinite, value >= -1, value <= 1 else {

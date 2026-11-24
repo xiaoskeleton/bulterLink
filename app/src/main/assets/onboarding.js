@@ -2,16 +2,16 @@
 function showInternetAccess(container,back){
  container.replaceChildren();
  if(back) container.append(btn('‹ 返回',back,'setup-back'));
- setupHeading(container,'互联网接入','连接家庭的 EasyTier 网络后，打开家庭提供的接入链接。');
+ setupHeading(container,'互联网接入','输入家庭的接入地址。新终端可申请加入家庭。');
  const form=el('div',undefined,'setup-form');
- const address=field(form,'接入链接','','url');
+ const address=field(form,'接入地址','','url');
  address.autocomplete='off';
  try{address.value=localStorage.getItem('internet-access-origin')||''}catch{}
  form.append(btn('连接家庭',()=>{
   let url;
   try{url=new URL(address.value.trim())}catch{throw Error('请输入有效的接入链接')}
   if(!['http:','https:'].includes(url.protocol)||url.username||url.password||
-    url.pathname!=='/'||url.search||url.hash&&!/^#[a-f0-9]{64}$/.test(url.hash))throw Error('接入链接格式无效');
+    url.pathname!=='/'||url.search||url.hash)throw Error('接入地址格式无效');
   try{localStorage.setItem('internet-access-origin',url.origin)}catch{}
   if(window.desktopRequest)return window.open(url.href,'_blank','noopener,noreferrer');
   if(window.InternetAccessHost){
@@ -51,7 +51,7 @@ function paintJoinRequests(s,container=document.querySelector('main .mesh-join-r
   const card=el('article',undefined,'mesh-join-card'),symbol=el('span',undefined,'terminal-symbol');
   symbol.innerHTML=terminalIcon('terminal');
   const details=el('div',undefined,'mesh-join-details');
-  details.append(el('strong',item.name),el('small','核对码 '+item.code));
+  details.append(el('strong',item.name),el('small',(item.access==='internet'?'互联网接入 · ':'')+'核对码 '+item.code));
   const actions=el('div',undefined,'mesh-join-actions');
   const decide=async decision=>{
    for(const button of actions.children)button.disabled=true;

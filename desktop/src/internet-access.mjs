@@ -1,13 +1,11 @@
 import http from 'node:http';
 import {randomBytes, randomUUID} from 'node:crypto';
-import {readFileSync, renameSync, statSync, writeFileSync} from 'node:fs';
+import {readFileSync, renameSync, writeFileSync} from 'node:fs';
 import {spawn} from 'node:child_process';
 import path from 'node:path';
-import {digest} from './crypto.mjs';
+import {bundledEasyTier,writeEasyTierConfig} from './easytier-runtime.mjs';
 
-const prefix = 'internet-access/credentials/';
 const cookie = 'butler_internet';
-const isToken = value=>typeof value==='string' && /^[a-f0-9]{64}$/.test(value);
 const headers = {'Cache-Control':'no-store', 'Referrer-Policy':'no-referrer',
   'X-Content-Type-Options':'nosniff',
   'Content-Security-Policy':"default-src 'self'; img-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"};
@@ -15,7 +13,7 @@ const assets = new Map([['/', ['internet.html','text/html']], ['/internet.js',['
   ['/internet.css',['internet.css','text/css']]]);
 
 export function internetAccessCandidate(config) {
-  return config?.enabled===true && !!config.corePath && !!config.configPath && !!config.publicUrl;
+  return config?.enabled===true && !!config.virtualIP && !!config.networkName && !!config.networkSecret && !!config.peers?.length;
 }
 
 export function selectInternetGateway(node) {
@@ -35,18 +33,6 @@ export function selectInternetGateway(node) {
 function reply(res, status, data, extra = {}) {
   res.writeHead(status, {...headers, 'Content-Type':'application/json; charset=utf-8', ...extra});
   res.end(JSON.stringify(data));
-}
-
-function accessDevices(node) {
-  return Object.entries(node.store.prefix(prefix)).filter(([,row])=>!row.revoked && (row.active || row.expires>Date.now()))
-    .map(([key,row])=>({id:key.slice(prefix.length),name:row.name,active:row.active}));
-}
-
-function revokeAccess(node,id) {
-  if (!isToken(id)) throw Error('接入记录无效');
-  const row=node.store.value(prefix+id);
-  if (row) node.store.put(prefix+id,{...row,revoked:true});
-  return {revoked:true};
 }
 
 function miotPower(d) {
@@ -83,22 +69,8 @@ export async function startInternetAccess({port, publicUrl, currentNode, readBod
   const files = new Map([...assets].map(([route,[name,type]])=>
     [route,[readFileSync(new URL('../web/'+name,import.meta.url)),type]]));
   const attempts = new Map();
-  const credential = (node, value) => isToken(value) && node.store.value(prefix+digest(value));
   const enabled = node => node.private.internetAccess?.publicUrl===publicUrl &&
     node.running && !node.private.setupRequired && !node.networkEnvironment?.blocked && !node.membership.status().removed;
-  function manage(operation, data) {
-    const node = currentNode();
-    if (operation === 'internet.access.status') return {enabled:enabled(node), address:external.origin,
-      devices:accessDevices(node)};
-    if (!enabled(node)) throw Error('家庭服务未运行');
-    if (operation === 'internet.access.revoke') return revokeAccess(node,data.id);
-    if (operation !== 'internet.access.invite') throw Error('未知的互联网接入操作');
-    const invitation = randomBytes(32).toString('hex');
-    const name = String(data.name||'外网终端').trim().slice(0,40)||'外网终端';
-    const expires = Date.now()+15*60000;
-    node.store.put(prefix+digest(invitation),{name,expires,active:false});
-    return {url:external.origin+'/#'+invitation,expires};
-  }
   const server = http.createServer(async (req,res)=>{
     try {
       const node = currentNode();
@@ -120,17 +92,17 @@ export async function startInternetAccess({port, publicUrl, currentNode, readBod
         let rate=attempts.get(key);
         if (!rate || rate.until<now) attempts.set(key,rate={count:0,until:now+60000});
         if (++rate.count>20) return reply(res,429,{error:'尝试次数过多，请稍后重试'});
-        const {invitation} = JSON.parse(await readBody(req,2048));
-        const row = credential(node,invitation);
-        if (!row || row.active || row.revoked || row.expires<=now) return reply(res,401,{error:'接入码已失效'});
+        const {name} = JSON.parse(await readBody(req,2048));
+        const previous=node.enrollment.internetStatus(session);
+        if (['pending','joined'].includes(previous.status)) return reply(res,200,previous);
         const access = randomBytes(32).toString('hex');
-        node.store.put(prefix+digest(invitation),{...row,revoked:true});
-        node.store.put(prefix+digest(access),{name:row.name,active:true});
-        return reply(res,200,{connected:true},{'Set-Cookie':cookie+'='+access+
+        const result=await node.enrollment.requestInternet(access,name,req.socket.remoteAddress);
+        return reply(res,200,result,{'Set-Cookie':cookie+'='+access+
           '; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000'});
       }
-      const sessionRow=credential(node,session);
-      if (!sessionRow?.active || sessionRow.revoked) return reply(res,401,{error:'需要家庭接入码'});
+      const enrollment=node.enrollment.internetStatus(session);
+      if (url.pathname==='/connect/status' && req.method==='POST') return reply(res,200,enrollment);
+      if (enrollment.status!=='joined') return reply(res,401,{error:'需要终端入网审批'});
       if (url.pathname==='/api' && req.method==='POST') {
         const {operation,device,enabled:turnOn} = JSON.parse(await readBody(req,4096));
         if (operation==='overview') {
@@ -193,7 +165,7 @@ export async function startInternetAccess({port, publicUrl, currentNode, readBod
         res.writeHead(range?206:200,{...headers,'Content-Type':file.endsWith('.webm')?'video/webm':file.endsWith('.mov')?'video/quicktime':'video/mp4',
           'Content-Length':end-start+1,'Accept-Ranges':'bytes',...(range?{'Content-Range':`bytes ${start}-${end}/${size}`}:{})});
         for (let offset=start;offset<=end && !res.destroyed;) {
-          if (!enabled(node) || node.store.value(prefix+digest(session))?.revoked) return res.destroy();
+          if (!enabled(node) || node.enrollment.internetStatus(session).status!=='joined') return res.destroy();
           const part=offset===0?first:await chunk({file,offset});
           const bytes=Buffer.from(part.data||'','base64').subarray(0,end-offset+1);
           if (part.offset!==offset || !bytes.length || bytes.length>262144) throw Error('录像分块无效');
@@ -213,28 +185,25 @@ export async function startInternetAccess({port, publicUrl, currentNode, readBod
     server.once('error',reject);
     server.listen(port,'127.0.0.1',resolve);
   });
-  return {server,manage,close:()=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections()})};
+  return {server,close:()=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections()})};
 }
 
-function settings(input) {
-  let url;
-  try {url=new URL(input.publicUrl);} catch {throw Error('请填写 EasyTier 虚拟 IPv4 服务地址');}
-  const ip=url.hostname.split('.').map(Number), port=Number(url.port);
-  const privateAddress=/^\d+(?:\.\d+){3}$/.test(url.hostname) &&
+function settings(input,previous={}) {
+  const virtualIP=String(input.virtualIP||'').trim(), ip=virtualIP.split('.').map(Number), port=Number(input.port||18947);
+  const privateAddress=/^\d+(?:\.\d+){3}$/.test(virtualIP) && ip.every(value=>value>=0&&value<=255) &&
     (ip[0]===10 || ip[0]===172&&ip[1]>=16&&ip[1]<=31 || ip[0]===192&&ip[1]===168);
-  if (!privateAddress || !port || url.protocol!=='http:' || url.pathname!=='/' || url.hash || url.search ||
-      url.username || url.password) throw Error('请填写带端口的 EasyTier 虚拟 IPv4 服务地址');
-  const core=String(input.corePath||'').trim(), config=String(input.configPath||'').trim();
-  const file=value=>path.isAbsolute(value) && statSync(value,{throwIfNoEntry:false})?.isFile();
-  if (!file(core) || !/^easytier-core(?:\.exe)?$/i.test(path.basename(core))) throw Error('请填写本机 EasyTier 程序路径');
-  if (!file(config) || !/\.toml$/i.test(config)) throw Error('请填写本机 EasyTier TOML 配置文件路径');
-  if (statSync(config).size>128000) throw Error('EasyTier 配置文件过大');
-  const text=readFileSync(config,'utf8');
-  if (!/^\s*no_tun\s*=\s*true\s*(?:#.*)?$/m.test(text) ||
-      /^\s*enable_encryption\s*=\s*false\s*(?:#.*)?$/m.test(text)) {
-    throw Error('请在 EasyTier 配置中开启 no_tun 和加密');
-  }
-  return {port,publicUrl:url.origin,corePath:core,configPath:config};
+  if (!privateAddress || ip.join('.')!==virtualIP || !Number.isInteger(port) || port<1024 || port>65535) throw Error('请填写有效的虚拟 IPv4 地址和服务端口');
+  const networkName=String(input.networkName||'').trim(), networkSecret=String(input.networkSecret||previous.networkSecret||'');
+  if (!networkName || networkName.length>80 || networkSecret.length<8 || networkSecret.length>256 ||
+      /[\x00-\x1f\x7f]/.test(networkName+networkSecret)) throw Error('请填写网络名称和至少 8 字符的网络密钥');
+  const peers=Array.isArray(input.peers)?input.peers:String(input.peers||'').split(/[\s,，]+/).filter(Boolean);
+  if (!peers.length || peers.length>8 || peers.some(value=>{
+    try {
+      const uri=new URL(value);
+      return !['tcp:','udp:'].includes(uri.protocol)||!uri.hostname||!uri.port||uri.pathname||uri.username||uri.password||uri.search||uri.hash;
+    } catch {return true;}
+  })) throw Error('请填写共享节点地址，例如 tcp://主机名:端口');
+  return {port,publicUrl:'http://'+virtualIP+':'+port,virtualIP,networkName,networkSecret,peers};
 }
 
 export function manageInternetAccess(currentNode,readBody) {
@@ -273,10 +242,12 @@ export function manageInternetAccess(currentNode,readBody) {
     if (!shouldRun || gateway || Date.now()<retryAt) return;
     try {
       const validated=settings(config);
+      const executable=bundledEasyTier(path.join(node.project,'desktop','vendor'));
+      const tunnelConfig=writeEasyTierConfig(node.root,node.id,validated);
       gateway=await startInternetAccess({...validated,currentNode,readBody});
       if (closed) return disconnect();
-      child=spawn(validated.corePath,['-c',validated.configPath,'--tcp-whitelist',String(validated.port)],
-        {cwd:path.dirname(validated.configPath),windowsHide:true,stdio:'ignore'});
+      child=spawn(executable,['-c',tunnelConfig,'--tcp-whitelist',String(validated.port)],
+        {cwd:path.dirname(tunnelConfig),windowsHide:true,stdio:'ignore'});
       active=config;
       observe(child);
       error='';
@@ -296,10 +267,10 @@ export function manageInternetAccess(currentNode,readBody) {
   function status() {
     const node=currentNode(), config=node.private.internetAccess||{};
     const selected=node.mesh?.live?selectInternetGateway(node):undefined;
-    return {supported:true,enabled:config.enabled===true,running:!!child,configured:!!(config.configPath&&config.corePath&&config.publicUrl),
-      address:config.publicUrl||'',corePath:config.corePath||'',configPath:config.configPath||'',error,
-      selected:selected?.name||'', standby:!!selected&&selected.id!==node.id&&config.enabled===true,
-      devices:node.store?accessDevices(node):[]};
+    return {supported:true,enabled:config.enabled===true,running:!!child,configured:internetAccessCandidate({...config,enabled:true}),
+      address:config.publicUrl||'',virtualIP:config.virtualIP||'',port:config.port||18947,networkName:config.networkName||'',
+      hasSecret:!!config.networkSecret,peers:config.peers||[],error,selected:selected?.name||'',
+      standby:!!selected&&selected.id!==node.id&&config.enabled===true};
   }
   const timer=setInterval(()=>sequential(reconcile).catch(()=>{}),2500);
   timer.unref();
@@ -308,17 +279,13 @@ export function manageInternetAccess(currentNode,readBody) {
       return sequential(async()=>{
         if (operation==='internet.access.status') return status();
         const node=currentNode(), config=node.private.internetAccess||{};
-        if (operation==='internet.access.revoke') return revokeAccess(node,data.id);
         if (operation==='internet.access.configure') {
-          save(node,{...settings(data),enabled:config.enabled===true});
+          save(node,{...settings(data,config),enabled:config.enabled===true});
         } else if (operation==='internet.access.enable') {
           if (typeof data.enabled!=='boolean') throw Error('开关值无效');
           if (data.enabled) settings(config);
           save(node,{...config,enabled:data.enabled});
-        } else {
-          if (!gateway || !config.enabled) throw Error('请先在系统设置开启互联网接入');
-          return gateway.manage(operation,data);
-        }
+        } else throw Error('未知的互联网接入操作');
         error='';retryAt=0;
         await reconcile();
         return status();

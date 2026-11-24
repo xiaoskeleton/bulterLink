@@ -7,6 +7,13 @@ Xiaomi Miloco was a design reference for filtering frames on-device before model
 - [Miloco visual-gating reference](https://github.com/XiaoMi/xiaomi-miloco/blob/main/backend/miloco/src/miloco/perception/engine/gate/visual_gate.py)
 - [Xiaomi Miloco license](https://github.com/XiaoMi/xiaomi-miloco/blob/main/LICENSE.md)
 
+## EasyTier
+
+The desktop distribution uses the upstream EasyTier v2.6.4 core as a separate bundled program and pins the upstream release checksums. EasyTier is licensed under LGPL-3.0. Keep its binaries and applicable license notices together in a desktop distribution.
+
+- [Corresponding upstream source and license](https://github.com/EasyTier/EasyTier/tree/v2.6.4)
+- [Release packages and checksums](https://github.com/EasyTier/EasyTier/releases/expanded_assets/v2.6.4)
+
 ## Assets
 
 - [Landscape photo and video authors, sources, licenses, and changes](app/src/main/assets/standby-scenes/ATTRIBUTION.md)

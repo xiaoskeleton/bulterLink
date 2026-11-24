@@ -18,6 +18,24 @@ async function renderMeshPanel(main,s){
  tools.append(quick);
  const list=el('div',undefined,'device-room-list terminal-room-list');list.dataset.scrollKey='mesh-rooms';
  const requests=el('section',undefined,'mesh-join-requests');list.append(requests);paintJoinRequests(s,requests);
+ if(s.internet_terminals?.length){
+  const remote=el('section',undefined,'mesh-join-requests');
+  remote.append(el('h2','互联网终端'));
+  for(const terminal of s.internet_terminals){
+   const entry=el('article',undefined,'mesh-join-card');
+   const details=el('div',undefined,'mesh-join-details');
+   details.append(el('strong',terminal.name));
+   const actions=el('div',undefined,'mesh-join-actions');
+   actions.append(btn('详情',()=>{
+    const dialog=modal(terminal.name);
+    dialog.append(el('p','通过互联网访问家庭。','muted'),
+     btn('移除终端',()=>terminalRemoveDialog(terminal),'danger'));
+   }));
+   entry.append(details,actions);
+   remote.append(entry);
+  }
+  list.append(remote);
+ }
  const rooms=householdRoomGroups(items,catalog.rooms||[]);
  const sections=rooms.map(room=>{
   const {section}=householdRoomSection(room),grid=el('div',undefined,'terminal-grid');

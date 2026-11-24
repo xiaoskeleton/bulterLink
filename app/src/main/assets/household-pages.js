@@ -477,13 +477,20 @@ async function internetAccessSettings(){
   const description=el('p',status.error||(status.running?'本机正在提供互联网接入。':
    status.selected?'接入终端 · '+status.selected:status.enabled?'等待家庭服务可用。':'公网连接已关闭。'),'muted');
   const form=el('div',undefined,'setup-form');
-  const address=field(form,'EasyTier 虚拟服务地址',status.address,'url');
-  const runtime=field(form,'EasyTier 程序路径',status.corePath);
-  const config=field(form,'EasyTier 配置文件路径',status.configPath);
-  const configuration=()=>({publicUrl:address.value.trim(),corePath:runtime.value.trim(),configPath:config.value.trim()});
+  const peers=field(form,'共享节点',(status.peers||[]).join(' '));
+  peers.placeholder='tcp://主机名:端口';
+  const network=field(form,'虚拟网络名称',status.networkName);
+  const secret=field(form,'虚拟网络密钥','','password');
+  secret.autocomplete='new-password';
+  if(status.hasSecret)secret.placeholder='已保存';
+  const address=field(form,'本机虚拟 IPv4',status.virtualIP);
+  const port=field(form,'服务端口',status.port,'number');
+  port.min=1024;port.max=65535;port.step=1;
+  const configuration=()=>({peers:peers.value.trim(),networkName:network.value.trim(),
+   networkSecret:secret.value,virtualIP:address.value.trim(),port:Number(port.value)});
   appendSwitch(body,'允许互联网接入',status.enabled,async enabled=>{
    if(enabled&&!status.configured){
-    const missing=[address,runtime,config].find(input=>!input.value.trim());
+    const missing=[peers,network,...(status.hasSecret?[]:[secret]),address,port].find(input=>!input.value.trim());
     if(missing){missing.focus();throw Error('请先填写 EasyTier 配置')}
     await api('internet.access.configure',configuration());
    }
@@ -493,39 +500,11 @@ async function internetAccessSettings(){
   form.append(btn('保存配置',async()=>{
    paint(await api('internet.access.configure',configuration()));
   },'primary'));
-  const access=el('section',undefined,'setup-form');
-  const name=field(access,'外网终端名称','');
-  const invitation=el('div');
-  const issue=btn('生成接入链接',async()=>{
-   const result=await api('internet.access.invite',{name:name.value});
-   invitation.replaceChildren();
-   const copy=field(invitation,'接入链接（15 分钟内有效）',result.url);
-   copy.readOnly=true;
-   copy.select();
-   await updateDevices();
-  });
-  issue.disabled=!status.running;
-  name.disabled=!status.running;
-  const devices=el('div',undefined,'setup-form');
-  function renderDevices(rows){
-   devices.replaceChildren();
-   for(const device of rows){
-    const line=el('div',undefined,'typed-control');
-    line.append(el('span',device.name+(device.active?' · 已授权':' · 待连接')),
-     btn('撤销接入',async()=>{
-      await api('internet.access.revoke',{id:device.id});
-      line.remove();
-     }));
-    devices.append(line);
-   }
+  if(status.running&&status.address){
+   const link=field(body,'接入地址',status.address);
+   link.readOnly=true;
+   link.onclick=()=>link.select();
   }
-  async function updateDevices(){
-   renderDevices((await api('internet.access.status')).devices||[]);
-  }
-  access.prepend(el('h3','外网终端授权'));
-  access.append(issue,invitation,devices);
-  renderDevices(status.devices||[]);
-  body.append(access);
  }
  paint(await api('internet.access.status'));
 }
