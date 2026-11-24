@@ -26,6 +26,9 @@ final class MeshNode {
     private var family: String?
     private var members: Set<String>
     private var peers: [URL: Peer] = [:]
+    func householdConnectionAddresses() -> [String] {
+        Array(peers.keys.map(\.absoluteString).prefix(16))
+    }
     private var busy = Set<URL>()
     private var syncJobs: [URL: Task<Void, Never>] = [:]
     private var incomingNonces = Set<Data>()

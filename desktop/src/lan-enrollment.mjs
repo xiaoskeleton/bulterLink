@@ -172,9 +172,22 @@ export class LanEnrollment {
   this.n.emit({type:'changed',key:memberKey});
   return {status:'joined'};
  }
+ clientPresence=new Map();
+ noteClient(proof,transport){
+  this.clientPresence.set(internetDevice(proof),{transport,seen:Date.now()});
+ }
+ clientIdentity(proof){
+  const id=internetDevice(proof);
+  return {id,name:this.n.store.value('terminal-labels/'+id)?.name||this.n.store.value('mesh/members/'+id)?.name||'家庭终端'};
+ }
  internetTerminals(){
   return Object.values(this.n.store.prefix('mesh/members/',500))
-   .filter(row=>row.access==='internet'&&row.status==='active').map(({id,name})=>({id,name}));
+      .filter(row=>row.access==='internet'&&row.status==='active').map(({id,name})=>{
+    const recent=this.clientPresence.get(id);
+    const online=!!recent&&Date.now()-recent.seen<25000;
+    return {id,name:this.n.store.value('terminal-labels/'+id)?.name||name,online,room:this.n.domain?.room?.(id)||'',room_id:this.n.domain?.roomId?.(id)||'',
+      ...(online?{connection_transport:recent.transport}:{})};
+   });
  }
  async decide(b,forwarded=false){
   if(!this.ready()||!tokenFormat.test(b.id||'')||!['approve','reject'].includes(b.decision))throw Error('入网审批无效');

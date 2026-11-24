@@ -1,99 +1,139 @@
 package com.xiaoyun.mesh
 
 import android.app.Activity
-import android.app.Dialog
-import android.net.Uri
-import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import android.widget.Button
-import android.widget.LinearLayout
-import com.easytier.jni.EasyTierJNI
+import org.json.JSONArray
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.UUID
+import com.easytier.jni.EasyTierJNI
 
-internal class InternetClient(private val activity: Activity) {
+internal class InternetClient(activity: Activity, private val node: MeshNode) {
     private val profile = activity.getSharedPreferences("internet-client", Activity.MODE_PRIVATE)
-    private val localUrl = "http://127.0.0.1:18968/"
-    private var dialog: Dialog? = null
-    @Volatile private var running = false
+    private val localUrl = "http://127.0.0.1:18968"
+    private val path = "/household-client/v1"
+    private val jobs = ConcurrentHashMap<String, String>()
+    private val workers = Executors.newFixedThreadPool(4)
+    private var running = false
 
-    @JavascriptInterface
-    @Synchronized
-    fun request(operation: String, payload: String): String = try {
-        val saved = JSONObject(profile.getString("profile", "{}") ?: "{}")
-        val result = when (operation) {
-            "status" -> saved.apply {
+    private fun saved() = JSONObject(profile.getString("profile", "{}") ?: "{}")
+
+    @JavascriptInterface fun request(operation: String, payload: String): String = try {
+        val data = JSONObject(payload)
+        when (operation) {
+            "status" -> saved().apply {
                 put("hasSecret", optString("networkSecret").isNotEmpty())
                 remove("networkSecret")
             }
-            "secret" -> JSONObject().put("networkSecret", saved.optString("networkSecret"))
-            "open" -> {
-                check(EasyTierJNI.available) { "本安装包缺少内置 EasyTier 内核" }
-                val data = JSONObject(payload)
-                endTunnel()
-                check(EasyTierJNI.runNetworkInstance(data.getString("configuration").toByteArray(Charsets.UTF_8)) == 0) {
-                    "家庭连接未能启动，请检查网络配置"
+            "secret" -> JSONObject().put("networkSecret", saved().optString("networkSecret"))
+            "save" -> {
+                val value = data.getJSONObject("profile")
+                val previous = saved()
+                if (listOf("address", "networkName", "networkSecret").any { previous.optString(it) != value.optString(it) }) {
+                    closeTunnel()
+                    profile.edit().remove("proof").remove("approved").apply()
                 }
-                running = true
-                profile.edit().putString("profile", data.getJSONObject("profile").toString()).apply()
-                activity.runOnUiThread { if (!activity.isDestroyed) showPortal() else close() }
-                JSONObject().put("opened", true)
+                profile.edit().putString("profile", value.toString()).apply()
+                JSONObject().put("saved", true)
             }
+            "approved" -> {
+                profile.edit().putString("approved", "true").apply()
+                JSONObject()
+            }
+            "remembered" -> JSONObject().put("approved", profile.contains("approved") || oldProof() != null)
+            "lan" -> JSONObject().put("addresses", JSONArray(
+                (MeshService.node ?: node).peers.values.map { it.optString("url") }
+                    .filter { it.matches(Regex("http://[0-9.]+:[0-9]{1,5}")) && !it.startsWith("http://127.") }
+                    .distinct().take(16)))
+            "stop" -> { closeTunnel(); JSONObject() }
             else -> error("未知的互联网接入操作")
-        }
-        result.toString()
+        }.toString()
     } catch (failure: Exception) {
-        JSONObject().put("error", failure.message ?: "互联网接入未完成").toString()
+        JSONObject().put("error", failure.message ?: "家庭连接未完成").toString()
     }
 
-    private fun showPortal() {
-        if (dialog?.isShowing == true) return
-        val panel = Dialog(activity, android.R.style.Theme_Material_NoActionBar)
-        val web = WebView(activity)
-        val layout = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        val back = Button(activity).apply { text = "返回管家"; setOnClickListener { panel.dismiss() } }
-        layout.addView(back, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        layout.addView(web, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        web.settings.javaScriptEnabled = true
-        web.settings.domStorageEnabled = true
-        web.settings.allowFileAccess = false
-        web.settings.allowContentAccess = false
-        web.webViewClient = object : WebViewClient() {
-            private var retries = 0
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                !allows(request.url)
-            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (request.isForMainFrame && allows(request.url) && retries++ < 8) {
-                    view.postDelayed({ if (panel.isShowing) view.loadUrl(localUrl) }, 1100)
-                }
+    private fun oldProof(): String? =
+        CookieManager.getInstance().getCookie(localUrl)?.split(';')
+            ?.map { it.trim() }?.firstOrNull { it.startsWith("butler_internet=") }
+            ?.substringAfter('=')?.takeIf { it.matches(Regex("[a-f0-9]{64}")) }
+
+    @Synchronized private fun proof(): String =
+        profile.getString("proof", null) ?: (oldProof() ?: random()).also {
+            profile.edit().putString("proof", it).apply()
+        }
+
+    private fun random() = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+
+    @JavascriptInterface fun submit(payload: String): String {
+        val id = UUID.randomUUID().toString()
+        workers.submit {
+            jobs[id] = try { exchange(JSONObject(payload)).toString() }
+            catch (failure: Exception) {
+                JSONObject().put("transport_error", true).put("error", failure.message ?: "家庭连接暂不可用").toString()
             }
         }
-        panel.setContentView(layout)
-        panel.setOnDismissListener {
-            dialog = null
-            web.destroy()
-            endTunnel()
-        }
-        dialog = panel
-        panel.show()
-        panel.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        web.loadUrl(localUrl)
+        return id
     }
 
-    private fun allows(url: Uri) = url.scheme == "http" && url.host == "127.0.0.1" && url.port == 18968
+    @JavascriptInterface fun result(id: String): String = jobs.remove(id) ?: ""
 
-    @Synchronized
-    private fun endTunnel() {
-        if (!running) return
-        EasyTierJNI.stopNetworkInstance()
+    @Synchronized private fun ensureTunnel(configuration: String) {
+        if (running) return
+        check(EasyTierJNI.available) { "本安装包缺少内置 EasyTier 内核" }
+        check(EasyTierJNI.runNetworkInstance(configuration.toByteArray(Charsets.UTF_8)) == 0) { "家庭连接未能启动" }
+        running = true
+    }
+
+    private fun exchange(input: JSONObject): JSONObject {
+        val direct = input.optString("address")
+        val base = if (direct.isEmpty()) {
+            ensureTunnel(input.getString("configuration"))
+            localUrl
+        } else {
+            require((MeshService.node ?: node).peers.values.any { it.optString("url") == direct } &&
+                direct.matches(Regex("http://[0-9.]+:[0-9]{1,5}")) && !direct.startsWith("http://127."))
+            direct
+        }
+        val saved = saved()
+        val key = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(("butlermesh-household-client-v1\n" + saved.getString("networkName") + "\n" + saved.getString("networkSecret")).toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        val box = MeshCrypto { key }
+        val nonce = random()
+        val packet = JSONObject().put("operation", input.getString("operation"))
+            .put("data", input.optJSONObject("data") ?: JSONObject()).put("proof", proof())
+            .put("at", System.currentTimeMillis()).put("nonce", nonce).put("platform", "android")
+        val connection = URL(base + path).openConnection(java.net.Proxy.NO_PROXY) as HttpURLConnection
+        try {
+            val probe = input.optString("operation") == "connect.status"
+            connection.connectTimeout = if (probe) 1800 else 5000
+            connection.readTimeout = if (probe) 2400 else 110000
+            connection.instanceFollowRedirects = false
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.outputStream.use { it.write(box.seal(packet, path).toString().toByteArray()) }
+            check(connection.responseCode == 200) { "家庭连接暂不可用" }
+            val response = box.open(JSONObject(connection.inputStream.bufferedReader().use { it.readText() }), "$path:reply")
+            require(response.remove("nonce") == nonce) { "家庭连接响应无效" }
+            return response
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    @Synchronized private fun closeTunnel() {
+        if (running) EasyTierJNI.stopNetworkInstance()
         running = false
     }
 
     fun close() {
-        dialog?.dismiss()
-        endTunnel()
+        closeTunnel()
+        workers.shutdownNow()
     }
 }

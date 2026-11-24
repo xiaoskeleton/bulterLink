@@ -3,13 +3,8 @@ function showInternetAccess(container,back){
  container.replaceChildren();
  if(back) container.append(btn('‹ 返回',back,'setup-back'));
  setupHeading(container,'互联网接入','输入家庭的接入地址。新终端可申请加入家庭。');
- if(window.InternetClientHost || window.webkit?.messageHandlers?.butler){
-  const mobileCall=(operation,data={})=>{
-   if(!window.InternetClientHost)return api('internet.client.'+operation,data);
-   const result=JSON.parse(window.InternetClientHost.request(operation,JSON.stringify(data)));
-   if(result.error)throw Error(result.error);
-   return result;
-  };
+ if(window.householdConnection){
+  const mobileCall=window.householdConnection.gateway;
   Promise.resolve().then(()=>mobileCall('status')).then(saved=>{
    if(!container.isConnected)return;
    const form=el('div',undefined,'setup-form setup-internet-form');
@@ -18,12 +13,17 @@ function showInternetAccess(container,back){
    peers.placeholder='tcp://主机名:端口';
    const name=field(form,'虚拟网络名称',saved.networkName);
    const key=internetKeyField(form,{saved:saved.hasSecret,read:()=>mobileCall('secret')});
-   form.append(btn('连接家庭',async()=>{
+   const terminal=field(form,'终端名称',saved.terminalName||'');
+   terminal.maxLength=40;
+   const feedback=el('small','','setup-feedback');
+   feedback.setAttribute('role','status');
+   form.append(feedback,btn('连接家庭',async()=>{
     const profile={address:address.value.trim(),peers:peers.value.trim().split(/[\s,，]+/).filter(Boolean),
-     networkName:name.value.trim(),networkSecret:key.value};
+     networkName:name.value.trim(),networkSecret:key.value,terminalName:terminal.value.trim()};
     if(!profile.networkSecret&&saved.hasSecret)profile.networkSecret=(await mobileCall('secret')).networkSecret;
-    const configuration=MeshRules.mobileInternetConfiguration(profile);
-    await mobileCall('open',{profile,configuration});
+    await window.householdConnection.connect(profile,profile.terminalName,(status,code)=>{
+     feedback.textContent=({pending:'等待家人同意 · 核对码 '+code,joined:'已连接家庭',rejected:'入网申请未获通过',expired:'入网申请已过期'})[status]||'';
+    });
    },'primary setup-submit'));
    container.append(form);
   }).catch(error=>notify(error.message));

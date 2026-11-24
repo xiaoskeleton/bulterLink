@@ -20,7 +20,7 @@ import {HomeNode} from './node.mjs';
 import {PresentationBundle} from './presentation-bundle.mjs';
 import {WebDevelopment} from './web-development.mjs';
 import {safePath} from './store.mjs';
-import {manageInternetAccess} from './internet-access.mjs';
+import {manageInternetAccess,householdClientPath,householdClient} from './internet-access.mjs';
 export async function readBody(req,limit=4000000){const chunks=[];let bytes=0;for await(const chunk of req){bytes+=chunk.length;if(bytes>limit)throw Error('请求内容过大');chunks.push(chunk)}return Buffer.concat(chunks)}
 const json=(res,value,status=200)=>{const data=JSON.stringify(value);res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(data)};
 export async function createServers(node,{uiPort=18900,meshPort=node.meshPort,uiHost='127.0.0.1',meshHost='0.0.0.0',watchNetwork=false,readNetwork}={}){
@@ -34,7 +34,7 @@ export async function createServers(node,{uiPort=18900,meshPort=node.meshPort,ui
  const uiAssets=()=>presentation.active()?.dir||assets;
  const uiVersion=()=>Math.max(...[uiAssets(),web].flatMap(dir=>readdirSync(dir).filter(f=>/\.(js|css|html)$/.test(f)).map(f=>statSync(path.join(dir,f)).mtimeMs)));
  const internet=manageInternetAccess(()=>node,readBody);
- const mesh=http.createServer(async(req,res)=>{const url=new URL(req.url,'http://mesh');if(node.networkEnvironment?.blocked){json(res,{error:networkPauseMessage},503);return}if(node.membership.status().removed){json(res,{error:'终端已从家庭组网中移出'},403);return}if(isEnrollmentPath(url.pathname)){
+ const mesh=http.createServer(async(req,res)=>{const url=new URL(req.url,'http://mesh');if(req.url===householdClientPath)return householdClient(node,req,res,readBody);if(node.networkEnvironment?.blocked){json(res,{error:networkPauseMessage},503);return}if(node.membership.status().removed){json(res,{error:'终端已从家庭组网中移出'},403);return}if(isEnrollmentPath(url.pathname)){
   try{
    if(req.method!=='POST'){json(res,{error:'仅允许 POST'},405);return}
    json(res,await node.enrollment.acceptHttp(url.pathname,req.socket.remoteAddress,JSON.parse((await readBody(req,8192)).toString())));

@@ -8,9 +8,13 @@ import WebKit
 @MainActor
 private final class IOSInternetClient {
     private let profileKey = "internet-client-profile"
-    private let localURL = URL(string: "http://127.0.0.1:18968/")!
+    private let proofKey = "internet-client-proof"
+    private let approvedKey = "internet-client-approved"
+    private let localURL = URL(string: "http://127.0.0.1:18968")!
+    private let path = "/household-client/v1"
+    private var running = false
 
-    func request(_ operation: String, _ data: Fields, view: WKWebView?) throws -> Fields {
+    func request(_ operation: String, _ data: Fields, view: WKWebView?, addresses: [String]) async throws -> Fields {
         var saved = UserDefaults.standard.dictionary(forKey: profileKey) ?? [:]
         switch operation {
         case "status":
@@ -18,73 +22,83 @@ private final class IOSInternetClient {
             return saved
         case "secret":
             return ["networkSecret":saved["networkSecret"] as? String ?? ""]
-        case "open":
-            #if EASYTIER_EMBEDDED
-            guard let configuration = data["configuration"] as? String, configuration.utf8.count < 16000,
-                  let profile = data["profile"] as? Fields,
-                  let presenter = view?.window?.rootViewController else { throw MeshError("无法打开家庭接入页面") }
-            _ = retain_network_instance(nil,0)
-            guard configuration.withCString({ run_network_instance($0) }) == 0 else {
-                throw MeshError("家庭连接未能启动，请检查网络配置")
+        case "save":
+            guard let next = data["profile"] as? Fields else { throw MeshError("家庭连接资料无效") }
+            if ["address", "networkName", "networkSecret"].contains(where: { (next[$0] as? String) != (saved[$0] as? String) }) {
+                stop()
+                UserDefaults.standard.removeObject(forKey:proofKey)
+                UserDefaults.standard.removeObject(forKey:approvedKey)
             }
-            UserDefaults.standard.set(profile,forKey:profileKey)
-            let portal = IOSInternetPortal(localURL) { _ = retain_network_instance(nil,0) }
-            portal.navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem:.done,
-                target:portal,action:#selector(IOSInternetPortal.finish))
-            let surface = UINavigationController(rootViewController:portal)
-            surface.modalPresentationStyle = .fullScreen
-            presenter.present(surface,animated:true)
-            return ["opened":true]
-            #else
-            throw MeshError("本安装包缺少内置 EasyTier 内核")
-            #endif
+            UserDefaults.standard.set(next,forKey:profileKey)
+            return ["saved":true]
+        case "approved":
+            UserDefaults.standard.set(true,forKey:approvedKey)
+            return [:]
+        case "remembered":
+            let legacy = await oldProof(view)
+            return ["approved":UserDefaults.standard.bool(forKey:approvedKey) || legacy != nil]
+        case "lan": return ["addresses":addresses]
+        case "stop":
+            stop()
+            return [:]
+        case "exchange":
+            do { return try await exchange(data, saved, view, addresses) }
+            catch { return ["error":error.localizedDescription,"transport_error":true] }
         default: throw MeshError("未知的互联网接入操作")
         }
     }
-}
 
-@MainActor
-private final class IOSInternetPortal: UIViewController, WKNavigationDelegate {
-    private let address: URL
-    private let stop: () -> Void
-    private var retries = 0
-    init(_ address: URL, stop: @escaping () -> Void) {
-        self.address = address
-        self.stop = stop
-        super.init(nibName:nil,bundle:nil)
-    }
-    @available(*,unavailable) required init?(coder: NSCoder) { fatalError() }
-
-    override func loadView() {
-        let config = WKWebViewConfiguration()
-        config.allowsInlineMediaPlayback = true
-        let web = WKWebView(frame:.zero,configuration:config)
-        web.navigationDelegate = self
-        view = web
-        title = "家庭远程访问"
-        web.load(URLRequest(url:address))
+    private func oldProof(_ view: WKWebView?) async -> String? {
+        guard let view else { return nil }
+        return await view.configuration.websiteDataStore.httpCookieStore.allCookies()
+            .first(where: { $0.name == "butler_internet" && $0.domain == "127.0.0.1" })?.value
     }
 
-    @objc func finish() {
-        stop()
-        dismiss(animated:true)
-    }
-
-    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
-                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        let target = action.request.url
-        decisionHandler(target?.scheme == address.scheme && target?.host == address.host &&
-            target?.port == address.port ? .allow : .cancel)
-    }
-
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        guard retries < 8 else { return }
-        retries += 1
-        Task { @MainActor [weak self, weak webView] in
-            try? await Task.sleep(for:.milliseconds(1100))
-            guard let self, self.viewIfLoaded?.window != nil else { return }
-            webView?.load(URLRequest(url:self.address))
+    private func exchange(_ data: Fields, _ saved: Fields, _ view: WKWebView?, _ addresses: [String]) async throws -> Fields {
+        let address = data["address"] as? String ?? ""
+        let base: URL
+        if address.isEmpty {
+            try open(data["configuration"] as? String ?? "")
+            base = localURL
+        } else {
+            guard addresses.contains(address), let direct = URL(string:address) else { throw MeshError("局域网地址已失效") }
+            base = direct
         }
+        guard let name = saved["networkName"] as? String, let secret = saved["networkSecret"] as? String,
+              let operation = data["operation"] as? String else { throw MeshError("家庭连接资料无效") }
+        let legacy = await oldProof(view)
+        let proof = UserDefaults.standard.string(forKey:proofKey) ?? legacy ?? randomKey()
+        UserDefaults.standard.set(proof,forKey:proofKey)
+        let crypto = MeshCrypto(digest(["butlermesh-household-client-v1",name,secret].joined(separator:"\n")))
+        let nonce = randomKey()
+        let payload: Fields = ["nonce":nonce,"at":now(),"proof":proof,"platform":"ios",
+                               "operation":operation,"data":data["data"] as? Fields ?? [:]]
+        let packet = try object(crypto.seal(payload,at:path))
+        let reply = try await MeshTransport.call(base,path,packet,timeout:operation == "connect.status" ? 3 : 110)
+        var response = try crypto.open(encoded(reply),at:path+":reply").0
+        guard response.removeValue(forKey:"nonce") as? String == nonce else { throw MeshError("家庭连接响应无效") }
+        return response
+    }
+
+    private func open(_ configuration: String) throws {
+        if running { return }
+        #if EASYTIER_EMBEDDED
+        guard !configuration.isEmpty, configuration.utf8.count < 16000,
+              configuration.withCString({ run_network_instance($0) }) == 0 else {
+            throw MeshError("家庭连接未能启动，请检查网络配置")
+        }
+        running = true
+        #else
+        throw MeshError("本安装包缺少内置 EasyTier 内核")
+        #endif
+    }
+
+    private func stop() {
+        guard running else { return }
+        #if EASYTIER_EMBEDDED
+        _ = retain_network_instance(nil,0)
+        #endif
+        running = false
     }
 }
 
@@ -247,7 +261,8 @@ private struct HouseholdWeb: UIViewRepresentable {
                 do {
                     let data = try object(Data(body.utf8))
                     if op.hasPrefix("internet.client.") {
-                        result = try self.internetClient.request(String(op.dropFirst("internet.client.".count)), data, view: message.webView)
+                        result = try await self.internetClient.request(String(op.dropFirst("internet.client.".count)), data,
+                            view: message.webView, addresses: await node.householdConnectionAddresses())
                     } else if op == "presentation.development.pending" {
                         result = ["preview":pendingPreview?.payload as Any? ?? NSNull()]
                     } else if op == "presentation.development.decide" {

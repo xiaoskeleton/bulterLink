@@ -1,0 +1,197 @@
+(function(){
+ const native=window.InternetClientHost,apple=window.webkit?.messageHandlers?.butler;
+ if(!native&&!apple)return;
+ let currentRoute=null, connecting=false, retryAt=0, attempt=0, blockedRevision=null, preference=null;
+ const gateway=(op,data={})=>native?Promise.resolve(JSON.parse(native.request(op,JSON.stringify(data)))):localHouseholdApi('internet.client.'+op,data);
+ const request=async(input)=>{
+  if(!native)return localHouseholdApi('internet.client.exchange',input);
+  const job=native.submit(JSON.stringify(input));
+  for(let i=0;i<1200;i++){
+   const result=native.result(job);
+   if(result)return JSON.parse(result);
+   await sleep(i<25?35:100);
+  }
+  throw Error('家庭请求超时');
+ };
+ const transportError=error=>Object.assign(Error(error||'家庭连接暂不可用'),{transport:true});
+ async function exchange(address,operation,data={},configuration=''){
+  const result=await request({address:address||'',operation,data,configuration});
+  if(result.transport_error)throw transportError(result.error);
+  if(result.error)throw Error(result.error);
+  return result;
+ }
+ async function savedConfiguration(){
+  const saved=await gateway('status');
+  if(!saved.address||!saved.hasSecret)return null;
+  const {networkSecret}=await gateway('secret');
+  return MeshRules.mobileInternetConfiguration({...saved,networkSecret});
+ }
+ function badge(){
+  const mark=document.querySelector('.assistant-mark');
+  if(!mark)return;
+  mark.classList.toggle('via-internet',currentRoute?.kind==='internet');
+  if(currentRoute?.kind==='internet')mark.setAttribute('title','通过互联网连接家庭');
+  else mark.removeAttribute('title');
+ }
+ function closePrompt(){document.querySelector('#household-connecting')?.remove()}
+ function prompt(cancel){
+  closePrompt();
+  const dialog=document.createElement('dialog');
+  dialog.id='household-connecting';dialog.className='household-connecting';
+  dialog.setAttribute('aria-labelledby','household-connecting-title');
+  const title=el('h2','正在连接家庭');
+  title.id='household-connecting-title';
+  dialog.append(title,el('p','正在检查局域网和互联网连接。'),btn('取消',cancel));
+  dialog.addEventListener('cancel',event=>{event.preventDefault();cancel()});
+  document.body.append(dialog);dialog.showModal();
+ }
+ async function lanRoute(){
+  const {addresses=[]}=await gateway('lan');
+  try{
+   return await Promise.any(addresses.slice(0,12).map(async address=>{
+    const status=await exchange(address,'connect.status');
+    if(status.status!=='joined')throw Error();
+    return {kind:'lan',address};
+   }));
+  }catch{return null}
+ }
+ function setRoute(route){
+  currentRoute=route;
+  badge();
+  if(route?.kind==='lan')void gateway('stop');
+ }
+ async function select(configuration,ticket){
+  const local=await lanRoute();
+  if(ticket!==attempt)return null;
+  if(local)return local;
+  for(let i=0;i<7&&ticket===attempt;i++){
+   try{
+    const result=await exchange('','connect.status',{},configuration);
+    return {kind:'internet',address:'',configuration,status:result.status,code:result.code};
+   }catch(error){if(i===6)throw error;await sleep(500)}
+  }
+  return null;
+ }
+ function refreshRoute(){if(typeof render==='function')void render({force:true})}
+ async function fallback(snapshot){
+  if(connecting||Date.now()<retryAt)return;
+  const revision=snapshot.network_environment?.revision??'onboarding';
+  if(blockedRevision===revision)return;
+  const {approved}=await gateway('remembered');
+  if(!approved||connecting)return;
+  const configuration=await savedConfiguration();
+  if(!configuration||connecting||blockedRevision===revision)return;
+  connecting=true;
+  const ticket=++attempt;
+  prompt(()=>{
+   ++attempt;blockedRevision=revision;connecting=false;
+   closePrompt();void gateway('stop');refreshRoute();
+  });
+  try{
+   const next=await select(configuration,ticket);
+   if(ticket!==attempt)return;
+   if(next?.status&&next.status!=='joined'){
+    retryAt=Date.now()+15000;
+    void gateway('stop');
+    return;
+   }
+   setRoute(next);await gateway('approved');refreshRoute();
+  }catch{retryAt=Date.now()+15000}
+  finally{if(ticket===attempt){connecting=false;closePrompt()}}
+ }
+ async function pollLan(){
+  if(document.hidden||!currentRoute||connecting)return;
+  if(preference)return preference;
+  preference=(async()=>{
+   try{
+    const local=await localHouseholdApi('state',{view:'组网'});
+    if(!local.onboarding?.required&&!local.network_environment&&local.running!==false&&
+       (local.peers||[]).some(peer=>peer.trusted&&peer.online!==false)){
+     setRoute(null);await gateway('stop');refreshRoute();return;
+    }
+    const route=await lanRoute();
+    if(route&&route.address!==currentRoute?.address){setRoute(route);refreshRoute()}
+    else if(!route&&currentRoute?.kind==='lan'){
+     setRoute(null);
+     await fallback(local);
+     refreshRoute();
+    }
+   }catch{}
+  })().finally(()=>{preference=null});
+  return preference;
+ }
+ setInterval(pollLan,7000);
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)void pollLan()});
+ window.householdConnection={
+  gateway,
+  async connect(profile,name,onStatus){
+   const configuration=MeshRules.mobileInternetConfiguration(profile);
+   const saved=await gateway('save',{profile});
+   if(saved.error)throw Error(saved.error);
+   const ticket=++attempt;
+   blockedRevision=null;connecting=true;
+   const cancel=()=>{++attempt;connecting=false;closePrompt();void gateway('stop')};
+   prompt(cancel);
+   try{
+    const route=await select(configuration,ticket);
+    if(!route||ticket!==attempt)return;
+    closePrompt();
+    let status=route.status;
+    if(status!=='joined'&&status!=='pending'){
+     if(!name)throw Error('请填写终端名称');
+     const result=await exchange(route.address,'connect.apply',{name},configuration);
+     status=result.status;onStatus(status,result.code);
+    }else onStatus(status,route.code);
+    while(status==='pending'&&ticket===attempt){
+     await sleep(2500);
+     if(ticket!==attempt)return;
+     const result=await exchange(route.address,'connect.status',{},configuration);
+     status=result.status;onStatus(status,result.code);
+    }
+    if(ticket!==attempt||status!=='joined')return;
+    setRoute(route);await gateway('approved');refreshRoute();
+   }finally{if(ticket===attempt){connecting=false;closePrompt()}}
+  },
+  async call(operation,data){
+   const localOnly=/^(internet\.client\.|presentation\.|update\.|dashboard\.layout\.|night\.|standby\.)/;
+   if(currentRoute&&!localOnly.test(operation)){
+    const route=currentRoute;
+    try{
+     const out=await exchange(route.address,operation,data,route.configuration);
+     if(operation==='state'){
+      const local=await localHouseholdApi('state',{view:'总览'});
+      out.dashboard_layout=local.dashboard_layout;
+      out.terminals=(out.terminals||[]).map(terminal=>({...terminal,self:terminal.id===out.id}));
+      out.connection_transport=route.kind;
+     }
+     if(out.remote_recording)return openRemoteRecording(route,out.remote_recording);
+     return out;
+    }catch(error){
+     if(error.transport&&operation==='state')setRoute(null);
+     else throw error;
+    }
+   }
+   const snapshot=await localHouseholdApi(operation,data);
+   if(operation==='state'&&(snapshot.network_environment||snapshot.onboarding?.required||
+      (snapshot.running!==false&&!snapshot.membership?.removed&&(snapshot.peers||[]).length>0&&
+       !(snapshot.peers||[]).some(peer=>peer.trusted&&peer.online!==false))))
+    void fallback(snapshot).catch(()=>{});
+   return snapshot;
+  }
+ };
+ async function openRemoteRecording(route,recording){
+  const chunks=[];
+  let offset=0,size;
+  do{
+   const part=await exchange(route.address,'recordings.read.chunk',{...recording,offset},route.configuration);
+   size=part.total;
+   if(!Number.isSafeInteger(size)||size<1||size>64*1024*1024||part.offset!==offset)throw Error('录像大小或分块无效');
+   const bytes=Uint8Array.from(atob(part.data),char=>char.charCodeAt(0));
+   if(!bytes.length||offset+bytes.length>size)throw Error('录像分块无效');
+   chunks.push(bytes);offset+=bytes.length;
+  }while(offset<size);
+  const url=URL.createObjectURL(new Blob(chunks,{type:recording.file.endsWith('.webm')?'video/webm':'video/mp4'}));
+  setTimeout(()=>URL.revokeObjectURL(url),300000);
+  return {url};
+ }
+})();

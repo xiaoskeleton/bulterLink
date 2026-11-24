@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+import {test} from 'node:test';
+
+const script=readFileSync(new URL('../../app/src/main/assets/household-connection.js',import.meta.url),'utf8');
+
+function fixture() {
+  let discover=[], mode='internet', ready=true, poll, statusPrompt, local={onboarding:{required:true}};
+  const calls=[], replies=new Map();
+  const native={
+    request(op){
+      return JSON.stringify(op==='status'?{address:'home',hasSecret:true}:op==='secret'?{networkSecret:'secret'}:
+        op==='remembered'?{approved:true}:op==='lan'?{addresses:discover}:{});
+    },
+    submit(raw){
+      const input=JSON.parse(raw), id=String(calls.push(input));
+      const reachable=input.address?mode==='lan':ready;
+      replies.set(id,JSON.stringify(!reachable?{transport_error:true}:input.operation==='connect.status'?
+        {status:'joined'}:{id:'fixture',running:true}));
+      return id;
+    },
+    result(id){const value=replies.get(id);replies.delete(id);return value}
+  };
+  function element(){
+    return {append(){},setAttribute(){},remove(){statusPrompt=null},addEventListener(){},showModal(){statusPrompt=this}};
+  }
+  const window={InternetClientHost:native};
+  vm.runInNewContext(script,{
+    window,document:{querySelector:id=>id==='#household-connecting'?statusPrompt:null,
+      createElement:element,body:{append(){}},addEventListener(){}},
+    el:element,btn:(label,click)=>{if(label==='取消')native.cancel=click;return element()},
+    localHouseholdApi:async()=>local,
+    MeshRules:{mobileInternetConfiguration:()=>'fixture'},
+    setInterval:callback=>{poll=callback},
+    sleep:ms=>new Promise(resolve=>setTimeout(resolve,Math.min(ms,5))),
+    render(){},console
+  });
+  return {client:window.householdConnection,native,calls,poll:()=>poll(),
+    route(value){mode=value;discover=value==='lan'?['http://192.168.1.3:18890']:[]},
+    available(value){ready=value},
+    local(next){local=next}};
+}
+
+test('saved family opens in the normal state and takes a validated LAN route without reapproval',async()=>{
+  const f=fixture();
+  await f.client.call('state',{});
+  await new Promise(resolve=>setTimeout(resolve,20));
+  assert.equal((await f.client.call('state',{})).connection_transport,'internet');
+  f.route('lan');
+  await f.poll();
+  assert.equal((await f.client.call('state',{})).connection_transport,'lan');
+  assert.ok(!f.calls.some(call=>call.operation==='connect.apply'));
+  f.route('internet');
+  await f.poll();
+  assert.equal((await f.client.call('state',{})).connection_transport,'internet');
+});
+
+test('cancel restores network change confirmation for this revision',async()=>{
+  const f=fixture();
+  f.available(false);
+  f.local({network_environment:{revision:3,phase:'change'}});
+  await f.client.call('state',{});
+  await new Promise(resolve=>setTimeout(resolve,5));
+  f.native.cancel();
+  await new Promise(resolve=>setTimeout(resolve,15));
+  const requests=f.calls.length;
+  assert.equal((await f.client.call('state',{})).network_environment.revision,3);
+  await new Promise(resolve=>setTimeout(resolve,15));
+  assert.equal(f.calls.length,requests);
+});

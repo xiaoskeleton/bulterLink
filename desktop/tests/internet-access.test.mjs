@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import {once} from 'node:events';
+import {randomBytes} from 'node:crypto';
+import {MeshCrypto,digest} from '../src/crypto.mjs';
 import {test} from 'node:test';
 import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import meshRules from '../../app/src/main/assets/core/mesh-rules.js';
-import {manageInternetAccess,selectInternetGateway,startInternetAccess} from '../src/internet-access.mjs';
+import {householdClient,manageInternetAccess,selectInternetGateway,startInternetAccess} from '../src/internet-access.mjs';
 import {readBody} from '../src/server.mjs';
 import {LanEnrollment} from '../src/lan-enrollment.mjs';
 import {Membership} from '../src/membership.mjs';
@@ -14,7 +16,7 @@ import {Membership} from '../src/membership.mjs';
 test('Internet access uses terminal admission and removal without joining the coordination mesh',async()=>{
   const values=new Map(),calls=[];
   const origin='http://10.99.0.1:18947';
-  const node={id:'home',running:true,private:{internetAccess:{publicUrl:origin}},
+  const node={id:'home',running:true,private:{internetAccess:{enabled:true,publicUrl:origin,virtualIP:'10.99.0.1',networkName:'fixture',networkSecret:'fixture-password',peers:['tcp://relay:1234']}},
     crypto:{secret:'test family encryption secret'},emit:()=>{},
     mesh:{leader:'home',joined:true,members:new Set(['home']),live:()=>[],withLease:async(_key,work)=>work()},
     store:{put:(key,value)=>values.set(key,value),value:(key,fallback)=>values.get(key)??fallback,
@@ -38,8 +40,10 @@ test('Internet access uses terminal admission and removal without joining the co
   node.enrollment=new LanEnrollment(node);
   values.set('recordings/index/home/clip.mp4',{complete:true});
   const gateway=await startInternetAccess({port:0,publicUrl:origin,currentNode:()=>node,readBody});
-  async function request(path,{method='POST',session,data={},headers={}}={}) {
-    const req=http.request({host:'127.0.0.1',port:gateway.server.address().port,path,method,
+  const direct=http.createServer((req,res)=>householdClient(node,req,res,readBody));
+  await new Promise(resolve=>direct.listen(0,'127.0.0.1',resolve));
+  async function request(path,{method='POST',session,data={},headers={},lan=false}={}) {
+    const req=http.request({host:'127.0.0.1',port:(lan?direct:gateway.server).address().port,path,method,
       headers:{host:new URL(origin).host,origin,...(session?{cookie:session}:{}),...headers}});
     req.end(method==='POST'?JSON.stringify(data):undefined);
     const [res]=await once(req,'response'),chunks=[];
@@ -67,6 +71,31 @@ test('Internet access uses terminal admission and removal without joining the co
     const overview=await request('/api',{session,data:{operation:'overview'}});
     assert.equal(JSON.parse(overview.body).leader,'home');
     assert.deepEqual(calls,['devices']);
+    const proof=session.split('=')[1];
+    const clientPath='/household-client/v1',box=new MeshCrypto(digest('butlermesh-household-client-v1\nfixture\nfixture-password'));
+    const packet=(operation,data={},credential=proof)=>({
+      nonce:randomBytes(32).toString('hex'),at:Date.now(),proof:credential,platform:'android',operation,data
+    });
+    const exchange=async (packet,lan=false)=>{
+      const response=await request(clientPath,{data:box.seal(packet,clientPath),headers:appOrigin,lan});
+      assert.equal(response.status,200);
+      const data=box.open(JSON.parse(response.body),clientPath+':reply');
+      assert.equal(data.nonce,packet.nonce);
+      return data;
+    };
+    assert.equal((await exchange(packet('connect.status',{},'f'.repeat(64)))).status,'unknown');
+    assert.equal((await exchange(packet('connect.status'))).status,'joined');
+    assert.equal((await exchange(packet('devices'))).devices[0].id,'light.study');
+    const identity=node.enrollment.clientIdentity(proof);
+    assert.equal(node.enrollment.internetTerminals()[0].connection_transport,'internet');
+    assert.equal((await exchange(packet('connect.status'),true)).status,'joined');
+    assert.equal(node.enrollment.internetTerminals()[0].connection_transport,'lan');
+    assert.deepEqual(node.enrollment.clientIdentity(proof),identity);
+    assert.match((await exchange(packet('private'))).error,/对应终端/);
+    assert.match((await exchange(packet('ha',{path:'services/shell_command/run'}))).error,/家居操作/);
+    const sent=box.seal(packet('connect.status'),clientPath);
+    assert.equal((await request(clientPath,{data:sent,headers:appOrigin})).status,200);
+    assert.equal((await request(clientPath,{data:sent,headers:appOrigin})).status,401);
     assert.equal((await request('/sync',{session})).status,404);
     assert.equal((await request('/lease',{session})).status,404);
     assert.equal((await request('/resource',{session})).status,404);
@@ -84,7 +113,7 @@ test('Internet access uses terminal admission and removal without joining the co
     await node.membership.remove({device:id,token,confirmed:true});
     assert.equal((await request('/api',{session,data:{operation:'overview'}})).status,401);
     assert.equal(JSON.parse((await request('/connect/status',{session})).body).status,'removed');
-  } finally {await gateway.close();}
+  } finally {await gateway.close();await new Promise(resolve=>direct.close(resolve));}
 });
 
 test('mobile profile forwards only the household connection to the app loopback port',()=>{

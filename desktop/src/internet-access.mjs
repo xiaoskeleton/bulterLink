@@ -1,4 +1,5 @@
 import http from 'node:http';
+import {MeshCrypto, digest} from './crypto.mjs';
 import {randomBytes, randomUUID} from 'node:crypto';
 import {readFileSync, renameSync, writeFileSync} from 'node:fs';
 import {spawn} from 'node:child_process';
@@ -64,6 +65,99 @@ function waitForDrain(response) {
   });
 }
 
+export const householdClientPath='/household-client/v1';
+const clientCrypto=new WeakMap();
+const approvedProof=/^[a-f0-9]{64}$/;
+const householdCommands=new Set(`
+ state devices mesh.devices configure device.presentation.adapt
+ rooms.list rooms.save rooms.assign rooms.delete rooms.sync
+ member.create member.observed.manage member.assets.summary member.assets.list member.assets.get member.assets.thumbnail
+ member.thumbnail member.assets.update member.appearance.supplement
+ life.object.list life.object.detail life.object.references life.object.profile life.object.merge life.object.edit
+ life.object.delete life.object.event.photo life.object.photo.original life.detail life.screen.suggest
+ life.care life.care.pending life.care.answer
+ relations.list relations.entities relations.get relations.save relations.delete relations.core
+ records.operations records.life records.errors records.errors.detail records.errors.unread records.profile records.evidence
+ events.read events.query events.activities events.lifecycle household.recent household.data
+ monitor.records monitor.frame monitor.tasks attention attention.stop rules.list rules.save rules.delete
+ scene.map scene.baseline scene.baseline.frame scene.baseline.recalibrate camera.preview camera.snapshot
+ recordings.list recordings.open recordings.protect inputs.list
+ schedule.list schedule.history schedule.save schedule.finish schedule.cancel
+ models.list model.limits.status usage.stats speech.status agent terminal.capture xiaomi.status xiaomi.check
+`.trim().split(/\s+/));
+export async function householdClient(node,req,res,readBody,transport='lan') {
+  const config=node.private.internetAccess;
+  if(req.method!=='POST')return reply(res,405,{error:'仅允许 POST'});
+  if(!node.running||node.private.setupRequired||node.networkEnvironment?.blocked||
+      node.membership.status().removed||!internetAccessCandidate(config))return reply(res,503,{error:'家庭服务暂不可用'});
+  let box=clientCrypto.get(node);
+  const key=digest(['butlermesh-household-client-v1',config.networkName,config.networkSecret].join('\n'));
+  if(box?.secret!==key)clientCrypto.set(node,box=new MeshCrypto(key));
+  let query;
+  try {
+    query=box.open(JSON.parse(await readBody(req,6_000_000)),householdClientPath,true);
+    if(typeof query.nonce!=='string'||!approvedProof.test(query.nonce)||
+        !Number.isSafeInteger(query.at)||Math.abs(Date.now()-query.at)>60_000)throw Error();
+  } catch {return reply(res,401,{error:'家庭连接校验无效'});}
+  const send=value=>reply(res,200,box.seal({...value,nonce:query.nonce},householdClientPath+':reply'));
+  const proof=query.proof||'';
+  try {
+    if(query.operation==='connect.apply'){
+      if(!approvedProof.test(proof))throw Error('终端凭据无效');
+      const previous=node.enrollment.internetStatus(proof);
+      if(['pending','joined'].includes(previous.status))return send(previous);
+      return send(await node.enrollment.requestInternet(proof,query.data?.name,req.socket.remoteAddress));
+    }
+    const enrollment=node.enrollment.internetStatus(proof);
+    if(enrollment.status==='joined')node.enrollment.noteClient(proof,transport);
+    if(query.operation==='connect.status')return send(enrollment);
+    if(enrollment.status==='removed'&&query.operation==='state')return send({membership:{removed:true},running:false,
+      id:node.enrollment.clientIdentity(proof).id,data:{},resources:{},terminals:[]});
+    if(enrollment.status!=='joined')return send({error:'需要终端入网审批',enrollment:enrollment.status});
+    const op=query.operation, data=query.data||{};
+    const client=node.enrollment.clientIdentity(proof);
+    if(op==='recordings.read.chunk'){
+      if(!/^[A-Za-z0-9_.-]+\.(mp4|webm|mov)$/.test(data.file||'')||
+         !/^[A-Za-z0-9_-]{1,100}$/.test(data.owner||'')||!node.store.value('recordings/index/'+data.owner+'/'+data.file))
+        throw Error('录像不存在');
+      const input={file:data.file,offset:data.offset};
+      return send(await (data.owner===node.id?node.resource('recordings.chunk',input):
+        node.mesh.resource(data.owner,'recordings.chunk',input)));
+    }
+    if(op==='terminal.capture'&&data.device===client.id)throw Error('这个终端当前未接入本地采集');
+    if(op==='terminal.rename'){
+      const name=String(data.name||'').trim();
+      if(data.device!==client.id||!name||name.length>40||/[\x00-\x1f]/.test(name))throw Error('请填写有效的本机名称');
+      node.store.put('terminal-labels/'+client.id,{device_id:client.id,name,updated_at:Date.now()});
+      node.emit({type:'changed',key:'terminal-labels/'+client.id});
+      return send({saved:true,device:client.id,name});
+    }
+    if(op==='configure'&&!['assistant','voice','video','monitor','archive','pipeline','model_routes','tts','appearance'].includes(data.key))
+      throw Error('此设置需要在对应终端上修改');
+    if((typeof data!=='object'||Array.isArray(data))||!householdCommands.has(op)&&!['ha','miio'].includes(op))throw Error('此操作需要在对应终端上执行');
+    if(op==='ha'&&!/^(states(?:\/[a-z0-9_]+\.[a-z0-9_]+)?|services\/(?:light|switch|fan|humidifier|media_player|climate|cover|lock|vacuum|water_heater|valve|button|number|select|input_boolean|input_number|input_select)\/[a-z0-9_]+)$/.test(data.path||''))
+      throw Error('仅开放设备状态和家居操作接口');
+    if(op==='miio'&&!['get_properties','set_properties','action'].includes(data.method)&&
+        !['list','spec'].includes(data.operation))throw Error('此设备接口不可用');
+    const result=await node.command(op,data);
+    if(op==='state'){
+      const {id,name}=client;
+      const {data:values,...state}=result;
+      const householdData=Object.fromEntries(Object.entries(values||{}).filter(([key])=>
+        !/^config\/(?:agent_gateway|models_private|cloud_credentials|internet_access|xiaomi_private)/.test(key)));
+      return send({...state,id,name,desktop:undefined,voice:undefined,network_environment:undefined,onboarding:undefined,
+        pairing_requests:[],internet_terminals:node.enrollment.internetTerminals().map(row=>({...row,self:row.id===id})),
+        room:node.domain.room?.(id)||'',room_id:node.domain.roomId?.(id)||'',microphone:false,
+        resources:{platform:query.platform==='ios'?'ios':'android'},
+        data:householdData});
+    }
+    if(op==='recordings.open'&&result.url){
+      const source=new URL(result.url,'http://localhost');
+      return send({remote_recording:{file:source.searchParams.get('file'),owner:source.searchParams.get('device')||node.id}});
+    }
+    return send(result);
+  }catch(error){return send({error:error.message});}
+}
 export async function startInternetAccess({port, publicUrl, currentNode, readBody}) {
   const external = new URL(publicUrl);
   if (external.protocol!=='http:' || external.username || external.password ||
@@ -74,6 +168,7 @@ export async function startInternetAccess({port, publicUrl, currentNode, readBod
   const enabled = node => node.private.internetAccess?.publicUrl===publicUrl &&
     node.running && !node.private.setupRequired && !node.networkEnvironment?.blocked && !node.membership.status().removed;
   const server = http.createServer(async (req,res)=>{
+    if(req.url===householdClientPath)return householdClient(currentNode(),req,res,readBody,'internet');
     try {
       const node = currentNode();
       const host=req.headers.host;
@@ -193,7 +288,7 @@ export async function startInternetAccess({port, publicUrl, currentNode, readBod
 }
 
 function settings(input,previous={}) {
-  const virtualIP=String(input.virtualIP||'').trim(), ip=virtualIP.split('.').map(Number), port=Number(input.port||18947);
+  const virtualIP=String(input.virtualIP??previous.virtualIP??'').trim(), ip=virtualIP.split('.').map(Number), port=Number(input.port??previous.port??18947);
   const privateAddress=/^\d+(?:\.\d+){3}$/.test(virtualIP) && ip.every(value=>value>=0&&value<=255) &&
     (ip[0]===10 || ip[0]===172&&ip[1]>=16&&ip[1]<=31 || ip[0]===192&&ip[1]===168);
   if (!privateAddress || ip.join('.')!==virtualIP || !Number.isInteger(port) || port<1024 || port>65535) throw Error('请填写有效的虚拟 IPv4 地址和服务端口');
