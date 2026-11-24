@@ -42,10 +42,10 @@ test('Internet access uses terminal admission and removal without joining the co
   const gateway=await startInternetAccess({port:0,publicUrl:origin,currentNode:()=>node,readBody});
   const direct=http.createServer((req,res)=>householdClient(node,req,res,readBody));
   await new Promise(resolve=>direct.listen(0,'127.0.0.1',resolve));
-  async function request(path,{method='POST',session,data={},headers={},lan=false}={}) {
+  async function request(path,{method='POST',session,data={},headers={},lan=false,raw}={}) {
     const req=http.request({host:'127.0.0.1',port:(lan?direct:gateway.server).address().port,path,method,
       headers:{host:new URL(origin).host,origin,...(session?{cookie:session}:{}),...headers}});
-    req.end(method==='POST'?JSON.stringify(data):undefined);
+    req.end(raw??(method==='POST'?JSON.stringify(data):undefined));
     const [res]=await once(req,'response'),chunks=[];
     for await(const chunk of res)chunks.push(chunk);
     return {status:res.statusCode,body:Buffer.concat(chunks).toString(),headers:res.headers};
@@ -96,6 +96,25 @@ test('Internet access uses terminal admission and removal without joining the co
     assert.equal(camera.capture.running,true);
     assert.equal(camera.preview,false);
     assert.equal(camera.jpeg,undefined);
+    const control=()=>exchange(packet('device.capture.poll',{capture_status:{capture_supported:true,camera:true,
+      recording:true,capture_desired:{video:true},capture:{running:true}}}));
+    assert.equal((await control()).preview,false);
+    const requested=node.enrollment.captureClient(identity.id,{video:true});
+    const {action}=await control();
+    assert.deepEqual(action.change,{video:true});
+    await exchange(packet('device.capture.poll',{ack:{id:action.id,ok:true}}));
+    assert.equal((await requested).desired.video,true);
+    assert.equal(node.enrollment.requestClientPreview(identity.id),null);
+    assert.equal((await control()).preview,true);
+    await exchange(packet('device.capture.poll',{frame:{jpeg:'/9j/2Q==',captured_at:new Date().toISOString()}}));
+    assert.equal(node.enrollment.requestClientPreview(identity.id).jpeg,'/9j/2Q==');
+    const uploadPath=clientPath+'/camera';
+    const uploaded=await request(uploadPath,{raw:[
+      box.seal({proof,at:Date.now()},uploadPath),
+      box.seal({jpeg:'/9j/4A==',captured_at:new Date(Date.now()+100).toISOString()},uploadPath),
+    ].map(x=>JSON.stringify(x)+'\n').join(''),headers:appOrigin});
+    assert.equal(JSON.parse(uploaded.body).frames,1);
+    assert.equal(node.enrollment.requestClientPreview(identity.id).jpeg,'/9j/4A==');
     assert.deepEqual(node.enrollment.clientIdentity(proof),identity);
     assert.equal((await exchange(packet('configure',{key:'standby',value:{mode:'black',seconds:90}}))).error,undefined);
     assert.match((await exchange(packet('private'))).error,/对应终端/);

@@ -376,5 +376,5 @@ function homeDashboardAddDevices(candidates,rooms,onAdd){
 function terminalCaptureIcon(s,t,key){
  const r=t.resources||{},active=!!terminalCaptureState(s,t)[key],label=key==='audio'?'语音监听':'视频监控';
  const control=btn('',async()=>{control.disabled=true;try{await api('terminal.capture',{device:t.id,[key]:!active});await render()}finally{if(control.isConnected)control.disabled=false}});control.className='capture-icon';control.dataset.kind=key;control.dataset.active=String(active);control.setAttribute('role','switch');control.setAttribute('aria-checked',String(active));control.setAttribute('aria-label',label+' · '+(active?'已开启，点击关闭':'已关闭，点击开启')+' · '+terminalDisplayName(s,t));control.title=control.getAttribute('aria-label');control.innerHTML=terminalIcon(key==='audio'?'mic':'camera');if(!active)control.append(el('i',undefined,'capture-off-slash'));
- if(!t.self&&(!t.online||!(r.api_version>=3))){control.disabled=true;control.title=t.online?(r.capture_supported?'请在该终端操作':'更新该终端后可控制'):'终端离线'}return control
+ if(!t.self&&(!t.online||!(r.api_version>=3||r.gateway_capture===true))){control.disabled=true;control.title=t.online?(r.capture_supported?'请在该终端操作':'更新该终端后可控制'):'终端离线'}return control
 }

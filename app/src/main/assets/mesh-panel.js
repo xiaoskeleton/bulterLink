@@ -37,6 +37,12 @@ setInterval(()=>{if(document.hidden||typeof current==='undefined'||(!['组网','
 async function terminalRemoveDialog(t){const confirmation=await api('terminal.remove.preview',{device:t.id}),d=modal('确认移除终端');d.classList.add('terminal-remove-dialog');const icon=el('div','!','remove-warning-icon'),title=el('h2','将「'+confirmation.name+'」从家庭移除？'),detail=el('p',(confirmation.room?confirmation.room+' · ':'')+(confirmation.self?'这是当前终端。':'')+'移除后将停止家庭组网、语音和视频服务，且不会因自动发现再次加入。重新加入需要家庭内终端提供新的邀请。','muted'),check=el('input'),label=el('label',undefined,'remove-confirm-check');check.type='checkbox';check.setAttribute('aria-label','我确认移除这个终端');label.append(check,el('span','我确认将此终端从家庭组网中移除'));const action=btn('确认移除终端',async()=>{await api('terminal.remove',{device:t.id,token:confirmation.token,confirmed:true});d.remove();scheduleRefresh();notify('终端已从家庭组网中移除')},'danger');action.disabled=true;check.onchange=()=>action.disabled=!check.checked;d.append(icon,title,detail,el('p','家庭中已有的历史记录和资料将继续保留。','remove-history-note'),label,toolbar(btn('取消',()=>d.remove()),action));return d}
 function removedHouseholdPage(main,s){document.body.classList.add('household-removed');document.querySelectorAll('.modal-layer').forEach(n=>n.remove());const dialog=el('section',undefined,'removed-family-dialog');dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label','已从家庭组网中移出');const mark=el('i');mark.innerHTML=terminalIcon('terminal');dialog.append(mark,el('h1','已从家庭组网中移出'),el('p','此终端已停止家庭服务。原家庭资料会隔离备份，不会带入新的家庭。','muted'));for(const [mode,label]of [['create','初始化新的家庭'],['join','重新加入组网']])dialog.append(btn(label,async()=>{await api('household.reset',{mode});current='总览';await render({snapshot:await api('state'),force:true})},mode==='join'?'primary':''));main.append(dialog)}
 
+function terminalPreviewSource(s,t){
+ if(t.self&&s.resources?.platform==='android'&&window.InternetClientHost)return '/local-camera-stream';
+ if(s.desktop&&t.resources?.gateway_preview)return '/ui/terminal-preview?device='+encodeURIComponent(t.id);
+ if(s.desktop&&t.self&&t.resources?.capture?.background)return '/ui/live-video';
+ return '';
+}
 function dashboardPreviewImage(s,t,large=false,allowStream=true){
  const alt=terminalDisplayName(s,t)+'实时监控画面';
  if(allowStream&&s.desktop&&t.external&&t.resources?.live_video&&window.desktopExternalPreview)
@@ -45,7 +51,14 @@ function dashboardPreviewImage(s,t,large=false,allowStream=true){
  image.dataset.terminal=t.id;
  image.alt=alt;
  if(large)image.dataset.large='true';
- if(s.desktop&&t.self&&t.resources?.capture?.background){
+ const source=allowStream&&terminalPreviewSource(s,t);
+ if(source){
+  image.dataset.background='true';
+  image.src=source;
+  let retries=0;
+  image.onerror=()=>{if(retries++<4)setTimeout(()=>{if(image.isConnected)image.src=source+(source.includes('?')?'&':'?')+'retry='+retries},650)};
+  image.onload=()=>{const stamp=image.parentElement?.querySelector('.frame-stamp');if(stamp)stamp.textContent='实时画面'};
+ }else if(s.desktop&&t.self&&t.resources?.capture?.background){
   image.dataset.background='true';
   if(window.desktopLastFrame)image.src=window.desktopLastFrame;
  }else{

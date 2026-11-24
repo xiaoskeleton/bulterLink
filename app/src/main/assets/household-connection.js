@@ -148,6 +148,43 @@
   })().finally(()=>{preference=null});
   return preference;
  }
+ let captureRoute=null, captureAck=null, previewRequested=false;
+ async function pollCapture(){
+  const route=currentRoute;
+  let interval=750;
+  try{
+   if(document.hidden||!route||!localDeviceId)return;
+   if(captureRoute!==route){
+    captureRoute=route;captureAck=null;previewRequested=false;
+   }
+   const previous=captureAck;
+   const report=await readCapture();
+   if(!report)return;
+   let frame;
+   if(native&&previewRequested){
+    await request({operation:'device.capture.uplink',address:route.address,configuration:route.configuration,
+     data:{enabled:report.capture?.running===true}});
+   }else if(previewRequested&&report.capture?.running){
+    const next=await request({operation:'device.capture.preview'});
+    if(next.jpeg)frame={jpeg:next.jpeg,captured_at:next.captured_at};
+   }
+   const result=await exchange(route.address,'device.capture.poll',
+    {capture_status:report,ack:previous,frame},route.configuration);
+   if(currentRoute!==route)return;
+   previewRequested=result.preview===true;
+   if(result.action&&result.action.id!==captureAck?.id){
+    const {id,change}=result.action;
+    const receipt=await request({operation:'device.capture.set',data:change});
+    if(receipt.capture_supported)captureStatus=receipt;
+    captureAck={id,ok:!receipt.error,error:receipt.error};
+    interval=30;
+    refreshRoute();
+   }
+  }catch{}finally{
+   setTimeout(pollCapture,previewRequested&&!native?180:interval);
+  }
+ }
+ setTimeout(pollCapture,750);
  setInterval(pollLan,7000);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)void pollLan()});
  window.householdConnection={

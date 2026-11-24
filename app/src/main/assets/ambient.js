@@ -99,13 +99,23 @@ standby=function(){
  const panel=$('#standby');if(!panel.hidden&&standbyMode===mode)return;
  stopStandbyPlaylist();standbyMode=mode;panel.className='ambient '+mode;panel.replaceChildren();panel.dataset.mood='calm';
  if(mode==='eyes'){const face=el('div',undefined,'face-stage'),eyes=el('div',undefined,'eyes');eyes.append(el('i',undefined,'eye'),el('i',undefined,'eye'));face.append(eyes);panel.append(face);faceNext=Date.now()+3500}
- if(mode==='camera'){const picture=el('img');picture.id='standby-camera';picture.alt='';panel.append(picture);appendLiveCaptions(panel,state?.id);standbyFrameAt=0}
+ if(mode==='camera'){
+  const picture=el('img');picture.id='standby-camera';picture.alt='摄像头实时预览';
+  const current=state&&(state.terminals||[]).find(t=>t.id===state.id);
+  const source=current&&terminalPreviewSource(state,current);
+  if(source){
+   picture.dataset.stream='true';picture.src=source;
+   const visibility=new MutationObserver(()=>{if(panel.hidden||!picture.isConnected){picture.removeAttribute('src');visibility.disconnect()}});
+   visibility.observe(panel,{attributes:true,attributeFilter:['hidden'],childList:true});
+  }
+  panel.append(picture);appendLiveCaptions(panel,state?.id);standbyFrameAt=0;
+ }
  panel.hidden=false;if(standbyPlaylistModes.includes(mode))startStandbyPlaylist(panel,mode,undefined,mode==='scenery'?(standbyPlaylistSettings().scenerySeconds||12):undefined);panel.onclick=()=>{panel.hidden=true;lastTouch=Date.now()};
 };
 setInterval(async()=>{
  const panel=$('#standby');if(panel.hidden)return;
  if(standbyMode==='eyes'&&!['thinking','speaking','listening'].includes(document.body?.dataset?.voice)&&Date.now()>=faceNext){panel.dataset.mood=faceActions[faceAction++%faceActions.length];faceNext=Date.now()+4000+(faceAction%3)*1200}
- if(standbyMode==='camera'&&!standbyFrameBusy&&Date.now()-standbyFrameAt>2000){standbyFrameBusy=true;standbyFrameAt=Date.now();try{const r=await api('camera.preview');const img=$('#standby-camera');if(img&&!panel.hidden)img.src='data:image/jpeg;base64,'+r.jpeg}catch{}finally{standbyFrameBusy=false}}
+ if(standbyMode==='camera'&&!document.querySelector('#standby-camera[data-stream]')&&!standbyFrameBusy&&Date.now()-standbyFrameAt>2000){standbyFrameBusy=true;standbyFrameAt=Date.now();try{const r=await api('camera.preview');const img=$('#standby-camera');if(img&&!panel.hidden)img.src='data:image/jpeg;base64,'+r.jpeg}catch{}finally{standbyFrameBusy=false}}
 },700);
 const previousHomeEvent=window.homeEvent;
 window.homeEvent=event=>{previousHomeEvent(event);if(event.type==='voice_stage'){document.body.dataset.voice=event.stage;$('#standby').dataset.mood=event.stage==='thinking'?'focused':event.stage==='speaking'?'laugh':'calm'}if(event.type==='listening'){document.body.dataset.voice=Number(event.until)>Date.now()?'listening':'idle';$('#standby').dataset.mood='curious'}};

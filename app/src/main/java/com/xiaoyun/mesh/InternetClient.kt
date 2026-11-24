@@ -19,6 +19,9 @@ internal class InternetClient(activity: Activity, private val node: MeshNode) {
     private val path = "/household-client/v1"
     private val jobs = ConcurrentHashMap<String, String>()
     private val workers = Executors.newFixedThreadPool(4)
+    private val previewWorker=Executors.newSingleThreadExecutor()
+    @Volatile private var publishUntil=0L
+    @Volatile private var uploading=false
     private var running = false
     private var captureRestored = false
 
@@ -117,32 +120,85 @@ internal class InternetClient(activity: Activity, private val node: MeshNode) {
             .put("capture_desired", desired)
     }
 
+    private fun endpoint(input:JSONObject):String {
+        val direct=input.optString("address")
+        if(direct.isEmpty()){
+            ensureTunnel(input.getString("configuration"))
+            return localUrl
+        }
+        require((MeshService.node?:node).peers.values.any{it.optString("url")==direct} &&
+            direct.matches(Regex("http://[0-9.]+:[0-9]{1,5}"))&&!direct.startsWith("http://127."))
+        return direct
+    }
+
+    private fun box():MeshCrypto {
+        val saved=saved()
+        val key=java.security.MessageDigest.getInstance("SHA-256")
+            .digest(("butlermesh-household-client-v1\n"+saved.getString("networkName")+"\n"+saved.getString("networkSecret")).toByteArray())
+            .joinToString(""){"%02x".format(it)}
+        return MeshCrypto{key}
+    }
+
+    @Synchronized private fun publish(input:JSONObject):JSONObject {
+        check(profile.contains("approved")){"家庭终端尚未通过授权"}
+        if(!input.optJSONObject("data").let{it?.optBoolean("enabled")==true}){
+            publishUntil=0
+            return JSONObject().put("stream",true)
+        }
+        publishUntil=System.currentTimeMillis()+1700
+        if(uploading)return JSONObject().put("stream",true)
+        uploading=true
+        previewWorker.submit{
+            val camera=(MeshService.node?:node).capture
+            var connection:HttpURLConnection?=null
+            try{
+                val target=path+"/camera"
+                val crypto=box()
+                val request=URL(endpoint(input)+target).openConnection(java.net.Proxy.NO_PROXY) as HttpURLConnection
+                connection=request
+                request.requestMethod="POST";request.doOutput=true
+                request.instanceFollowRedirects=false;request.connectTimeout=2200;request.readTimeout=3000
+                request.setRequestProperty("Content-Type","application/x-ndjson")
+                request.setChunkedStreamingMode(8192)
+                request.outputStream.buffered().use{output->
+                    fun send(value:JSONObject){
+                        output.write((crypto.seal(value,target).toString()+"\n").toByteArray(Charsets.UTF_8))
+                        output.flush()
+                    }
+                    val deadline=System.currentTimeMillis()+10000
+                    send(JSONObject().put("proof",proof()).put("at",System.currentTimeMillis()))
+                    var stamp=0L
+                    while(camera.running&&System.currentTimeMillis()<minOf(deadline,publishUntil)){
+                        val frame=camera.latestPreview(stamp)
+                        if(frame!=null){
+                            stamp=frame.time
+                            send(JSONObject().put("jpeg",android.util.Base64.encodeToString(frame.jpeg,android.util.Base64.NO_WRAP))
+                                .put("captured_at",java.time.Instant.ofEpochMilli(stamp).toString()))
+                        }
+                        Thread.sleep(130)
+                    }
+                }
+                request.responseCode
+            }catch(_:Exception){}finally{connection?.disconnect();uploading=false}
+        }
+        return JSONObject().put("stream",true)
+    }
+
     private fun exchange(input: JSONObject): JSONObject {
         val operation = input.getString("operation")
+        if(operation=="device.capture.uplink")return publish(input)
         if (operation in setOf("device.capture.status", "device.capture.set", "device.capture.preview")) {
             return localCapture(operation, input.optJSONObject("data") ?: JSONObject())
         }
-        val direct = input.optString("address")
-        val base = if (direct.isEmpty()) {
-            ensureTunnel(input.getString("configuration"))
-            localUrl
-        } else {
-            require((MeshService.node ?: node).peers.values.any { it.optString("url") == direct } &&
-                direct.matches(Regex("http://[0-9.]+:[0-9]{1,5}")) && !direct.startsWith("http://127."))
-            direct
-        }
-        val saved = saved()
-        val key = java.security.MessageDigest.getInstance("SHA-256")
-            .digest(("butlermesh-household-client-v1\n" + saved.getString("networkName") + "\n" + saved.getString("networkSecret")).toByteArray())
-            .joinToString("") { "%02x".format(it) }
-        val box = MeshCrypto { key }
+        val base=endpoint(input)
+        val box=box()
         val nonce = random()
         val packet = JSONObject().put("operation", input.getString("operation"))
             .put("data", input.optJSONObject("data") ?: JSONObject()).put("proof", proof())
             .put("at", System.currentTimeMillis()).put("nonce", nonce).put("platform", "android")
         val connection = URL(base + path).openConnection(java.net.Proxy.NO_PROXY) as HttpURLConnection
         try {
-            val probe = input.optString("operation") == "connect.status"
+            val probe = operation in setOf("connect.status","device.capture.poll")
             connection.connectTimeout = if (probe) 1800 else 5000
             connection.readTimeout = if (probe) 2400 else 110000
             connection.instanceFollowRedirects = false

@@ -37,7 +37,7 @@ function fixture() {
     el:element,btn:(label,click)=>{if(label==='取消')native.cancel=click;return element()},
     localHouseholdApi:async()=>local,
     MeshRules:{mobileInternetConfiguration:()=>'fixture'},
-    setInterval:callback=>{poll=callback},
+    setInterval:callback=>{poll=callback},setTimeout(){},
     sleep:ms=>new Promise(resolve=>setTimeout(resolve,Math.min(ms,5))),
     render(){},console
   });

@@ -66,6 +66,7 @@ function waitForDrain(response) {
 }
 
 export const householdClientPath='/household-client/v1';
+export const householdCameraPath=householdClientPath+'/camera';
 const clientCrypto=new WeakMap();
 const approvedProof=/^[a-f0-9]{64}$/;
 const householdCommands=new Set(`
@@ -86,14 +87,54 @@ const householdCommands=new Set(`
  schedule.list schedule.history schedule.save schedule.finish schedule.cancel
  models.list model.limits.status usage.stats speech.status agent terminal.capture xiaomi.status xiaomi.check
 `.trim().split(/\s+/));
+function clientBox(node,config){
+  let box=clientCrypto.get(node);
+  const key=digest(['butlermesh-household-client-v1',config.networkName,config.networkSecret].join('\n'));
+  if(box?.secret!==key)clientCrypto.set(node,box=new MeshCrypto(key));
+  return box;
+}
+
+export async function householdCameraUpload(node,req,res){
+  const config=node.private.internetAccess;
+  if(req.method!=='POST')return reply(res,405,{error:'仅允许 POST'});
+  const available=()=>node.running&&!node.private.setupRequired&&!node.networkEnvironment?.blocked&&
+    !node.membership.status().removed&&internetAccessCandidate(config)&&node.private.internetAccess===config;
+  if(!available())return reply(res,503,{error:'家庭服务暂不可用'});
+  const box=clientBox(node,config);
+  let data='',proof='',frames=0;
+  try{
+    req.setEncoding('utf8');
+    req.setTimeout(5000,()=>req.destroy());
+    for await(const chunk of req){
+      if(!available())break;
+      data+=chunk;
+      if(data.length>600000)throw Error('画面块超过大小限制');
+      let end;
+      while((end=data.indexOf('\n'))>=0){
+        const line=data.slice(0,end);
+        data=data.slice(end+1);
+        const packet=box.open(JSON.parse(line),householdCameraPath,true);
+        if(!proof){
+          if(!approvedProof.test(packet.proof||'')||!Number.isSafeInteger(packet.at)||Math.abs(Date.now()-packet.at)>15000||
+             node.enrollment.internetStatus(packet.proof).status!=='joined')throw Error('画面来源未授权');
+          proof=packet.proof;
+        }else{
+          if(!node.enrollment.acceptClientFrame(proof,packet))return reply(res,200,{frames});
+          frames++;
+        }
+      }
+    }
+    return reply(res,200,{frames});
+  }catch{
+    if(!res.destroyed)return reply(res,401,{error:'终端画面流已断开'});
+  }
+}
 export async function householdClient(node,req,res,readBody,transport='lan') {
   const config=node.private.internetAccess;
   if(req.method!=='POST')return reply(res,405,{error:'仅允许 POST'});
   if(!node.running||node.private.setupRequired||node.networkEnvironment?.blocked||
       node.membership.status().removed||!internetAccessCandidate(config))return reply(res,503,{error:'家庭服务暂不可用'});
-  let box=clientCrypto.get(node);
-  const key=digest(['butlermesh-household-client-v1',config.networkName,config.networkSecret].join('\n'));
-  if(box?.secret!==key)clientCrypto.set(node,box=new MeshCrypto(key));
+  const box=clientBox(node,config);
   let query;
   try {
     query=box.open(JSON.parse(await readBody(req,6_000_000)),householdClientPath,true);
@@ -117,6 +158,7 @@ export async function householdClient(node,req,res,readBody,transport='lan') {
     if(enrollment.status!=='joined')return send({error:'需要终端入网审批',enrollment:enrollment.status});
     const op=query.operation, data=query.data||{};
     const client=node.enrollment.clientIdentity(proof);
+    if(op==='device.capture.poll')return send(node.enrollment.pollClientCapture(proof,data));
     if(op==='onboarding.complete')return send({saved:true});
     if(op==='recordings.read.chunk'){
       if(!/^[A-Za-z0-9_.-]+\.(mp4|webm|mov)$/.test(data.file||'')||
@@ -172,6 +214,7 @@ export async function startInternetAccess({port, publicUrl, currentNode, readBod
   const enabled = node => node.private.internetAccess?.publicUrl===publicUrl &&
     node.running && !node.private.setupRequired && !node.networkEnvironment?.blocked && !node.membership.status().removed;
   const server = http.createServer(async (req,res)=>{
+    if(req.url===householdCameraPath)return householdCameraUpload(currentNode(),req,res);
     if(req.url===householdClientPath)return householdClient(currentNode(),req,res,readBody,'internet');
     try {
       const node = currentNode();

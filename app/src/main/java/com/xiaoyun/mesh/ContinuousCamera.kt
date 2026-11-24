@@ -33,6 +33,42 @@ class ContinuousCamera(val node:MeshNode):VideoFeed{
  fun pcm(bytes:ByteArray,time:Long){if(!running)return;lastPcmAt=System.currentTimeMillis();if(pcm.size<150)pcm.offer(time to bytes.copyOf())}
  fun status()=JSONObject().put("state",stage).put("running",running&&lastFrame!=null).put("error",error).put("last_frame_ms",lastFrame?.time?:0).put("recording",muxer!=null).put("audio_track",audioCount>0).put("audio_active",running&&System.currentTimeMillis()-lastPcmAt<3000).put("preview_frames",previewCount).put("gate_frames",gateCount).put("capture_fps",15).put("video_samples",videoCount).put("audio_samples",audioCount)
  @Synchronized override fun frame(persist:Boolean):JSONObject{if(!persist)previewUntil=System.currentTimeMillis()+1500;val f=(if(persist)lastFrame else lastPreview?:lastFrame)?:throw Exception(error.ifBlank{"摄像头正在启动"});require(System.currentTimeMillis()-f.time<5000){"摄像头画面已中断"};val stamp=Instant.ofEpochMilli(f.time).toString();val r=JSONObject().put("camera",node.id).put("captured_at",stamp).put("jpeg",Base64.encodeToString(f.jpeg,Base64.NO_WRAP));if(persist){val file=node.frameStore.save(f.time,f.jpeg);r.put("file",file.name)};return r}
+ fun latestPreview(after:Long):Frame?{
+  if(!running)return null
+  val now=System.currentTimeMillis()
+  previewUntil=now+1500
+  return (lastPreview?:lastFrame)?.takeIf{it.time>after&&now-it.time<5000}
+ }
+ fun previewStream():InputStream=object:InputStream(){
+  @Volatile private var closed=false
+  private var packet=ByteArray(0)
+  private var offset=0
+  private var delivered=0L
+  private val one=ByteArray(1)
+  override fun read():Int=if(read(one,0,1)<0)-1 else one[0].toInt() and 255
+  override fun read(buffer:ByteArray,start:Int,length:Int):Int{
+   if(length==0)return 0
+   while(!closed&&offset>=packet.size){
+    if(!running)return -1
+    previewUntil=System.currentTimeMillis()+1500
+    val frame=lastPreview?:lastFrame
+    if(frame==null||frame.time<=delivered||System.currentTimeMillis()-frame.time>5000){
+     try{Thread.sleep(20)}catch(_:InterruptedException){return -1}
+     continue
+    }
+    delivered=frame.time
+    packet=("--butler-frame\r\nContent-Type: image/jpeg\r\nContent-Length: "+frame.jpeg.size+"\r\n\r\n").toByteArray()+
+     frame.jpeg+"\r\n".toByteArray()
+    offset=0
+   }
+   if(closed)return -1
+   val count=minOf(length,packet.size-offset)
+   packet.copyInto(buffer,start,offset,offset+count)
+   offset+=count
+   return count
+  }
+  override fun close(){closed=true}
+ }
  @Synchronized override fun window(start:Long,end:Long):List<Frame> = frames.filter{it.time in start..end}.toList()
  private fun canRecordAudio()=node.nightSignals.audioAllowed() && node.app.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==android.content.pm.PackageManager.PERMISSION_GRANTED
  fun reconcile(){if(node.app.checkSelfPermission(android.Manifest.permission.CAMERA)!=android.content.pm.PackageManager.PERMISSION_GRANTED){if(running)close();stage="未授权";return};if(running&&recordAudio!=canRecordAudio())close();changeThreshold=recordings.config().optDouble("changeThreshold",.005);if(enabled()&&running&&System.currentTimeMillis()-startedAt>12000){if(lastFrame==null||System.currentTimeMillis()-(lastFrame?.time?:0)>10000){close()}else if(recordAudio&&!node.microphone.running){runCatching{node.microphone.startForRecording()}}else if(recordAudio&&System.currentTimeMillis()-lastPcmAt>10000){node.microphone.stop()}};if(enabled()&&!running){try{start()}catch(e:Exception){fail(e)}}else if(!enabled()&&running&&clipUsers==0)close()}

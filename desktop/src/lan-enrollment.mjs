@@ -1,5 +1,6 @@
 import {createPublicKey,diffieHellman,generateKeyPairSync,randomBytes,createPrivateKey} from 'node:crypto';
 import {isIP} from 'node:net';
+import {setTimeout as delay} from 'node:timers/promises';
 import {MeshCrypto,digest} from './crypto.mjs';
 
 const prefix='mesh/join-requests/';
@@ -183,7 +184,75 @@ export class LanEnrollment {
     capture_desired:{video:report.capture_desired?.video===true,audio:report.capture_desired?.audio===true},
     capture:{running,state:running?'正常':report.capture?.state==='启动中'?'启动中':report.capture?.state==='异常'?'异常':'已停止'}};
   }
-  this.clientPresence.set(id,{transport,seen:Date.now(),resources});
+  this.clientPresence.set(id,{...previous,transport,seen:Date.now(),resources});
+ }
+ isInternetClient(id){
+  const member=this.n.store.value('mesh/members/'+id);
+  return member?.access==='internet'&&member.status==='active';
+ }
+ pollClientCapture(proof,query){
+  const id=internetDevice(proof), row=this.clientPresence.get(id), now=Date.now();
+  if(!row?.resources?.capture_supported)throw Error('此终端不支持采集');
+  row.capturePolledAt=now;
+  const pending=row.captureAction;
+  if(pending&&query.ack?.id===pending.id){
+   delete row.captureAction;
+   if(query.ack.ok===true)pending.resolve({requested:true,device:id,desired:row.resources.capture_desired});
+   else pending.reject(Error(String(query.ack.error||'终端未能切换采集状态').slice(0,180)));
+   this.n.emit({type:'device_state_changed',device:id});
+  }
+  const preview=row.previewUntil>now&&row.resources.capture_desired.video;
+  if(query.frame)this.acceptClientFrame(proof,query.frame);
+  return {preview,action:row.captureAction?{id:row.captureAction.id,change:row.captureAction.change}:undefined};
+ }
+ acceptClientFrame(proof,frame){
+  const id=internetDevice(proof),row=this.clientPresence.get(id),now=Date.now();
+  if(!row||!this.isInternetClient(id)||!(row.previewUntil>now)||!row.resources?.capture_desired.video)return false;
+  const jpeg=frame?.jpeg,stamp=Date.parse(frame?.captured_at);
+  if(typeof jpeg==='string'&&jpeg.length<=270000&&/^\/9j\/[a-z0-9+/=]+$/i.test(jpeg)&&
+     Number.isFinite(stamp)&&Math.abs(stamp-now)<10000&&stamp>(row.frame?.stamp||0)){
+   row.frame={stamp,jpeg,camera:id,captured_at:frame.captured_at};
+  }
+  return true;
+ }
+ captureClient(id,data){
+  const row=this.clientPresence.get(id);
+  if(!this.isInternetClient(id)||!row?.capturePolledAt||Date.now()-row.capturePolledAt>5000)
+   throw Error('终端未连接或尚未支持远程开关');
+  const change={};
+  for(const key of ['video','audio'])if(key in data){
+   if(typeof data[key]!=='boolean')throw Error('音视频开关必须为布尔值');
+   change[key]=data[key];
+  }
+  if(!Object.keys(change).length)throw Error('请选择音频或视频开关');
+  if(row.captureAction)throw Error('终端正在处理上一项操作，请稍后重试');
+  return new Promise((resolve,reject)=>{
+   const action={id:randomBytes(16).toString('hex'),change,
+    resolve:value=>{clearTimeout(timer);resolve(value)},
+    reject:error=>{clearTimeout(timer);reject(error)}};
+   const timer=setTimeout(()=>{
+    const current=this.clientPresence.get(id);
+    if(current?.captureAction===action)delete current.captureAction;
+    reject(Error('终端未确认，本次操作可能尚未完成，请刷新状态'));
+   },6500);
+   row.captureAction=action;
+  });
+ }
+ requestClientPreview(id){
+  const row=this.clientPresence.get(id);
+  if(!this.isInternetClient(id)||!row?.capturePolledAt||Date.now()-row.capturePolledAt>5000||
+     !row.resources.capture_desired.video)throw Error('终端当前未开启视频监控');
+  const now=Date.now();
+  row.previewUntil=now+1400;
+  return row.frame&&now-row.frame.stamp<2000?row.frame:null;
+ }
+ async clientSnapshot(id){
+  for(let attempt=0;attempt<15;attempt++){
+   const frame=this.requestClientPreview(id);
+   if(frame)return frame;
+   await delay(130);
+  }
+  throw Error('终端画面正在连接，请稍后再试');
  }
  clientIdentity(proof){
   const id=internetDevice(proof);
@@ -195,7 +264,8 @@ export class LanEnrollment {
     const recent=this.clientPresence.get(id);
     const online=!!recent&&Date.now()-recent.seen<25000;
     return {id,name:this.n.store.value('terminal-labels/'+id)?.name||name,online,room:this.n.domain?.room?.(id)||'',room_id:this.n.domain?.roomId?.(id)||'',
-      ...(online?{connection_transport:recent.transport,resources:recent.resources}:{})};
+      ...(online?{connection_transport:recent.transport,resources:recent.resources?{...recent.resources,gateway_capture:Date.now()-(recent.capturePolledAt||0)<5000,
+       gateway_preview:Date.now()-(recent.capturePolledAt||0)<5000,preview:Date.now()-(recent.capturePolledAt||0)<5000}:undefined}:{})};
    });
  }
  async decide(b,forwarded=false){

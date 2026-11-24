@@ -84,7 +84,7 @@ private final class IOSInternetClient {
         let payload: Fields = ["nonce":nonce,"at":now(),"proof":proof,"platform":"ios",
                                "operation":operation,"data":data["data"] as? Fields ?? [:]]
         let packet = try object(crypto.seal(payload,at:path))
-        let reply = try await MeshTransport.call(base,path,packet,timeout:operation == "connect.status" ? 3 : 110)
+        let reply = try await MeshTransport.call(base,path,packet,timeout:["connect.status", "device.capture.poll"].contains(operation) ? 3 : 110)
         var response = try crypto.open(encoded(reply),at:path+":reply").0
         guard response.removeValue(forKey:"nonce") as? String == nonce else { throw MeshError("家庭连接响应无效") }
         return response
