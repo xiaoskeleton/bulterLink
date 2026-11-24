@@ -85,7 +85,10 @@ class MainActivity:Activity(){
      val source=request.url.getQueryParameter("device")?:active.id
      val stream=runCatching{
       if(request.url.getQueryParameter("gateway")=="1")internetClient.openCameraViewer(source)
-      else active.openCameraStream(if(request.url.getQueryParameter("self")=="1")active.id else source)
+      else if(request.url.getQueryParameter("self")=="1"){
+       require(source==active.id||internetClient.ownsCamera(source))
+       active.openCameraStream(active.id)
+      }else active.openCameraStream(source)
      }.getOrNull()?:return missingAsset()
      return WebResourceResponse("application/octet-stream",null,200,"OK",mapOf("Cache-Control" to "no-store"),stream)
     }

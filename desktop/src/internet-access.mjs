@@ -145,7 +145,7 @@ export async function householdPreviewDownload(node,req,res,readBody){
   }catch{return reply(res,401,{error:'终端画面未授权'});}
   try{
     const stream=previewSource(node,selection.source);
-    await pipePreview(res,stream,{format:'sealed',encode:frame=>box.seal(frame,clientViewerPath+':frame'),
+    await pipePreview(res,stream,{format:'sealed',encode:frame=>box.seal({...frame,source:selection.source},clientViewerPath+':frame'),
       available:()=>available()&&node.enrollment.internetStatus(selection.proof).status==='joined'});
   }catch(error){if(!res.headersSent)return reply(res,404,{error:error.message});}
 }

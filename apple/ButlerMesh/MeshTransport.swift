@@ -129,6 +129,8 @@ struct MeshTransport {
             try Task.checkCancellation()
             guard !line.isEmpty, line.utf8.count <= 750_000 else { continue }
             let (packet, _) = try crypto.open(Data(line.utf8), at: path + ":frame")
+            let source = packet["source"] as? String ?? packet["camera"] as? String ?? packet["source_device_id"] as? String
+            guard source != nil, source == selection["source"] as? String else { throw MeshError("视频帧机位与请求不符") }
             await frame(packet)
         }
     }

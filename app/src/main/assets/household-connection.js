@@ -251,8 +251,12 @@
        {...terminal,self:true,resources:{...terminal.resources,...out.resources}}:{...terminal,self:false});
       out.connection_transport=route.kind;
      }
-     if(operation==='devices'&&captureStatus)out.devices=(out.devices||[]).map(device=>device.id===localDeviceId&&device.terminal?
-      {...device,terminal:{...device.terminal,self:true,resources:{...device.terminal.resources,...captureStatus}}}:device);
+     if(operation==='devices')out.devices=(out.devices||[]).map(device=>{
+      if(!device.terminal)return device;
+      const self=device.id===localDeviceId;
+      return {...device,terminal:{...device.terminal,self,
+       resources:{...device.terminal.resources,...(self?captureStatus:{})}}};
+     });
      if(out.remote_recording)return openRemoteRecording(route,out.remote_recording);
      return out;
     }catch(error){

@@ -41,7 +41,12 @@ async function* peerFrames(node,peer,source,signal){
   while((end=buffer.indexOf('\n'))>=0){
    const line=buffer.slice(0,end);
    buffer=buffer.slice(end+1);
-   if(line)yield box.open(JSON.parse(line),previewFrameContext);
+   if(line){
+    const frame=box.open(JSON.parse(line),previewFrameContext);
+    const sourceId=frame.source||frame.camera||frame.source_device_id;
+    if(sourceId!==source)throw Error('视频帧机位与请求不符');
+    yield frame;
+   }
   }
  }
 }
@@ -103,7 +108,7 @@ export async function serveMeshPreview(node,req,res,readBody){
   const read=localPreview(node,source);
   if(!read){res.writeHead(404).end();return;}
   await pipePreview(res,{frames:signal=>localFrames(read,signal)},{format:'sealed',
-   encode:frame=>box.seal(frame,previewFrameContext),
+   encode:frame=>box.seal({...frame,source},previewFrameContext),
    available:()=>node.running&&!node.networkEnvironment?.blocked&&node.crypto===box&&!node.membership.removed(sender)});
  }catch{if(!res.headersSent)res.writeHead(401).end();}
 }

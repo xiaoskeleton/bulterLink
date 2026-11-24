@@ -36,7 +36,7 @@ async function terminalRemoveDialog(t){const confirmation=await api('terminal.re
 function removedHouseholdPage(main,s){document.body.classList.add('household-removed');document.querySelectorAll('.modal-layer').forEach(n=>n.remove());const dialog=el('section',undefined,'removed-family-dialog');dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label','已从家庭组网中移出');const mark=el('i');mark.innerHTML=terminalIcon('terminal');dialog.append(mark,el('h1','已从家庭组网中移出'),el('p','此终端已停止家庭服务。原家庭资料会隔离备份，不会带入新的家庭。','muted'));for(const [mode,label]of [['create','初始化新的家庭'],['join','重新加入组网']])dialog.append(btn(label,async()=>{await api('household.reset',{mode});current='总览';await render({snapshot:await api('state'),force:true})},mode==='join'?'primary':''));main.append(dialog)}
 
 function terminalPreviewSource(s,t){
- const own=t.self||t.id===s.id;
+ const own=t.id===s.id;
  const params=new URLSearchParams({device:t.id});
  if(s.desktop){params.set('format','length');return '/ui/terminal-preview?'+params}
  if(own)params.set('self','1');

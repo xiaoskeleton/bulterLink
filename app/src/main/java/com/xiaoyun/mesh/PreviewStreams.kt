@@ -34,7 +34,7 @@ internal fun MeshNode.serveCameraStream(socket: Socket, request: JSONObject) {
             delivered=frame.time
             sentAt=System.currentTimeMillis()
             val packet=JSONObject().put("jpeg",Base64.encodeToString(frame.jpeg,Base64.NO_WRAP))
-                .put("captured_at",Instant.ofEpochMilli(frame.time).toString()).put("camera",source)
+                .put("captured_at",Instant.ofEpochMilli(frame.time).toString()).put("camera",source).put("source",source)
             out.write((crypto.seal(packet,"$meshPreviewPath:frame").toString()+"\n").toByteArray())
             out.flush()
         } else if(System.currentTimeMillis()-sentAt>5000) break
@@ -66,6 +66,8 @@ internal fun sealedCameraStream(base:String,path:String,key:MeshCrypto,selection
                     val line=input.readLine()?:return -1
                     require(line.length<=750000)
                     val packet=key.open(JSONObject(line),"$path:frame")
+                    val source=packet.optString("source").ifBlank{packet.optString("camera").ifBlank{packet.optString("source_device_id")}}
+                    require(source==selection.optString("source")){"视频帧机位与请求不符"}
                     val jpeg=Base64.decode(packet.getString("jpeg"),Base64.DEFAULT)
                     require(jpeg.size in 1..400000)
                     frame=ByteBuffer.allocate(4+jpeg.size).putInt(jpeg.size).put(jpeg).array()

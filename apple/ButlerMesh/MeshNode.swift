@@ -463,7 +463,7 @@ final class MeshNode {
             else { throw MeshError("家庭连接已结束") }
             guard let frame = try? localPreviewFrame(), let current = frame["captured_at"] as? String, current != stamp else { return nil }
             stamp = current
-            return try crypto.seal(frame, at:path + ":frame")
+            return try crypto.seal(frame.merging(["source":id]) { _, selected in selected }, at:path + ":frame")
         }
     }
     private func serve(_ path: String, authorization: String?, data: Data) async -> (Int, Data) {

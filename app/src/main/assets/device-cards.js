@@ -7,7 +7,7 @@ function deviceValue(field){
 function homeDeviceCard(device){
  const stateLabels={on:'已开启',off:'已关闭',unavailable:'暂不可用',unknown:'状态未知',idle:'待机',playing:'播放中',paused:'已暂停',standby:'待机',open:'已打开',closed:'已关闭',opening:'正在打开',closing:'正在关闭',cleaning:'清扫中',returning:'回充中',docked:'充电中',heat:'制热',cool:'制冷',auto:'自动',fan_only:'送风',dry:'除湿'};
  const offline=device.connectivity==='offline'||device.state==='unavailable';
- const terminal=device.source==='mesh-terminal'?{id:device.id,self:device.id===state.id,online:!offline,...device.terminal}:null;
+ const terminal=device.source==='mesh-terminal'?{id:device.id,online:!offline,...device.terminal,self:device.id===state.id}:null;
  const presentation=terminal?null:devicePresentation(device);
  const power=presentation?.quick.find(devicePowerControl);
  const powered=typeof power?.value==='boolean'?power.value:['on','已开启','playing','cool','heat'].includes(device.power_state||device.state);

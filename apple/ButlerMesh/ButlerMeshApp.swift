@@ -15,6 +15,7 @@ private final class IOSInternetClient {
     private var running = false
     private var captureRestored = false
     private var viewerGateway: URL?
+    private(set) var gatewayDeviceId: String?
     private var previewPublisher: Task<Void, Never>?
     private var publishUntil = Date.distantPast
 
@@ -90,7 +91,10 @@ private final class IOSInternetClient {
         let reply = try await MeshTransport.call(base,path,packet,timeout:["connect.status", "device.capture.poll"].contains(operation) ? 3 : 110)
         var response = try crypto.open(encoded(reply),at:path+":reply").0
         guard response.removeValue(forKey:"nonce") as? String == nonce else { throw MeshError("家庭连接响应无效") }
-        if operation == "state", response["error"] == nil { viewerGateway = base }
+        if operation == "state", response["error"] == nil {
+            viewerGateway = base
+            gatewayDeviceId = (response["membership"] as? Fields)?["removed"] as? Bool == true ? nil : response["id"] as? String
+        }
         return response
     }
 
@@ -308,7 +312,7 @@ private struct HouseholdWeb: UIViewRepresentable {
                 }
                 do {
                     if data["gateway"] as? Bool == true { try await internetClient.viewCamera(source,frame:emit) }
-                    else { try await node.viewCamera(source,selfCamera:data["self"] as? Bool == true,frame:emit) }
+                    else { try await node.viewCamera(source,selfCamera:data["self"] as? Bool == true && internetClient.gatewayDeviceId == source,frame:emit) }
                     if !Task.isCancelled { await emit(["ended":true]) }
                 } catch { if !Task.isCancelled { await emit(["error":error.localizedDescription]) } }
             }

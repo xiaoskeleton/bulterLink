@@ -22,7 +22,7 @@ function fixture() {
       }
       const reachable=input.address?mode==='lan':ready;
       replies.set(id,JSON.stringify(!reachable?{transport_error:true}:input.operation==='connect.status'?
-        {status:'joined'}:{id:'fixture',running:true}));
+        {status:'joined'}:input.operation==='devices'?{devices:[{id:'desktop',terminal:{self:true}},{id:'fixture',terminal:{self:false}}]}:{id:'fixture',running:true}));
       return id;
     },
     result(id){const value=replies.get(id);replies.delete(id);return value}
@@ -99,4 +99,17 @@ test('an approved installation awaits its saved family before returning startup 
   const failed=await offline.client.call('state',{});
   assert.equal(failed.onboarding,undefined);
   assert.equal(failed.network_environment.phase,'saved_connection');
+});
+
+test('gateway devices are never mistaken for the phone camera',async()=>{
+  const f=fixture();
+  const state=await f.client.call('state',{});
+  const {devices}=await f.client.call('devices',{});
+  assert.equal(devices[0].terminal.self,false);
+  assert.equal(devices[1].terminal.self,true);
+  const assets=readFileSync(new URL('../../app/src/main/assets/mesh-panel.js',import.meta.url),'utf8');
+  const fn=assets.slice(assets.indexOf('function terminalPreviewSource'),assets.indexOf('const previewReaders'));
+  const source=vm.runInNewContext(fn+'\nterminalPreviewSource',{URLSearchParams,window:{InternetClientHost:{}}});
+  assert.equal(source(state,{id:'desktop',self:true}),'/camera-stream?device=desktop&gateway=1');
+  assert.equal(source(state,{id:state.id,self:false}),'/camera-stream?device=fixture&self=1');
 });
