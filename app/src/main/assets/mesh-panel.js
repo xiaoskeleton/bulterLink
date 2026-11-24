@@ -57,7 +57,7 @@ function dashboardPreviewImage(s,t,large=false,allowStream=true){
 
 function terminalPreviewAvailable(s,t){
  const r=t.resources||{};
- return !!(t.online&&terminalCaptureState(s,t).video&&(r.preview||r.camera||r.capture?.camera));
+ return !!(t.online&&r.preview!==false&&terminalCaptureState(s,t).video&&(r.preview||r.camera||r.capture?.camera));
 }
 function terminalLivePicture(s,t,large=false){
  const frame=el('div',undefined,'dashboard-preview-expanded');

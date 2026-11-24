@@ -20,6 +20,7 @@ internal class InternetClient(activity: Activity, private val node: MeshNode) {
     private val jobs = ConcurrentHashMap<String, String>()
     private val workers = Executors.newFixedThreadPool(4)
     private var running = false
+    private var captureRestored = false
 
     private fun saved() = JSONObject(profile.getString("profile", "{}") ?: "{}")
 
@@ -89,7 +90,38 @@ internal class InternetClient(activity: Activity, private val node: MeshNode) {
         running = true
     }
 
+    @Synchronized private fun localCapture(operation: String, change: JSONObject): JSONObject {
+        check(profile.contains("approved")) { "家庭终端尚未通过授权" }
+        val active = MeshService.node ?: node
+        check(active.running) { "请先启动本机管家服务" }
+        if (operation == "device.capture.preview") return active.capture.frame(false)
+        if (operation == "device.capture.set") {
+            if (change.optBoolean("video")) check(active.app.checkSelfPermission(android.Manifest.permission.CAMERA) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED) { "尚无摄像头权限，请在手机设置中授权" }
+            if (change.optBoolean("audio")) check(active.app.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED) { "尚无麦克风权限，请在手机设置中授权" }
+            active.terminals.capture(change.put("device", active.id), localClient = true)
+            captureRestored = true
+        } else if (!captureRestored) {
+            active.capture.reconcile()
+            active.terminals.reconcileCapture()
+            captureRestored = true
+        }
+        val desired = active.terminals.captureDesired()
+        val capture = active.capture.status()
+        return JSONObject().put("capture_supported", true).put("api_version", 4)
+            .put("camera", active.app.checkSelfPermission(android.Manifest.permission.CAMERA) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED)
+            .put("preview", true).put("capture", capture).put("recording", capture.optBoolean("recording"))
+            .put("microphone_active", active.microphone.running && active.microphone.transcribing)
+            .put("capture_desired", desired)
+    }
+
     private fun exchange(input: JSONObject): JSONObject {
+        val operation = input.getString("operation")
+        if (operation in setOf("device.capture.status", "device.capture.set", "device.capture.preview")) {
+            return localCapture(operation, input.optJSONObject("data") ?: JSONObject())
+        }
         val direct = input.optString("address")
         val base = if (direct.isEmpty()) {
             ensureTunnel(input.getString("configuration"))

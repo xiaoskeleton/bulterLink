@@ -90,6 +90,12 @@ test('Internet access uses terminal admission and removal without joining the co
     assert.equal(node.enrollment.internetTerminals()[0].connection_transport,'internet');
     assert.equal((await exchange(packet('connect.status'),true)).status,'joined');
     assert.equal(node.enrollment.internetTerminals()[0].connection_transport,'lan');
+    await exchange(packet('connect.status',{capture_status:{capture_supported:true,camera:true,
+      recording:true,capture_desired:{video:true},capture:{running:true},jpeg:'not-accepted'}}));
+    const camera=node.enrollment.internetTerminals()[0].resources;
+    assert.equal(camera.capture.running,true);
+    assert.equal(camera.preview,false);
+    assert.equal(camera.jpeg,undefined);
     assert.deepEqual(node.enrollment.clientIdentity(proof),identity);
     assert.equal((await exchange(packet('configure',{key:'standby',value:{mode:'black',seconds:90}}))).error,undefined);
     assert.match((await exchange(packet('private'))).error,/对应终端/);

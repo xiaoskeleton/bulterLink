@@ -173,8 +173,17 @@ export class LanEnrollment {
   return {status:'joined'};
  }
  clientPresence=new Map();
- noteClient(proof,transport){
-  this.clientPresence.set(internetDevice(proof),{transport,seen:Date.now()});
+ noteClient(proof,transport,report){
+  const id=internetDevice(proof), previous=this.clientPresence.get(id);
+  let resources=previous?.resources;
+  if(report?.capture_supported===true){
+   const running=report.capture?.running===true;
+   resources={capture_supported:true,camera:report.camera===true,preview:false,
+    recording:report.recording===true,microphone_active:report.microphone_active===true,
+    capture_desired:{video:report.capture_desired?.video===true,audio:report.capture_desired?.audio===true},
+    capture:{running,state:running?'正常':report.capture?.state==='启动中'?'启动中':report.capture?.state==='异常'?'异常':'已停止'}};
+  }
+  this.clientPresence.set(id,{transport,seen:Date.now(),resources});
  }
  clientIdentity(proof){
   const id=internetDevice(proof);
@@ -186,7 +195,7 @@ export class LanEnrollment {
     const recent=this.clientPresence.get(id);
     const online=!!recent&&Date.now()-recent.seen<25000;
     return {id,name:this.n.store.value('terminal-labels/'+id)?.name||name,online,room:this.n.domain?.room?.(id)||'',room_id:this.n.domain?.roomId?.(id)||'',
-      ...(online?{connection_transport:recent.transport}:{})};
+      ...(online?{connection_transport:recent.transport,resources:recent.resources}:{})};
    });
  }
  async decide(b,forwarded=false){

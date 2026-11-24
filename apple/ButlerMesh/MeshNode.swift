@@ -604,6 +604,18 @@ final class MeshNode {
         (try? store.value("terminal-labels/" + id))?["name"] as? String ?? "iPhone"
     }
 
+    func householdClientCapture(_ change: Fields?, restore: Bool, preview: Bool) async throws -> Fields {
+        if preview { return try media.preview(source: id) }
+        let previous = try store.metadata("capture") ?? [:]
+        if change != nil || restore && (previous["video"] as? Bool == true || previous["audio"] as? Bool == true) {
+            let video = change?["video"] as? Bool ?? previous["video"] as? Bool ?? false
+            let audio = change?["audio"] as? Bool ?? previous["audio"] as? Bool ?? false
+            try await media.apply(video:video,audio:audio)
+            if change != nil { try store.save("capture", ["video":video,"audio":audio]) }
+        }
+        return media.resources.merging(["capture_supported":true,"api_version":4,"capture_desired":media.desired]) { _, own in own }
+    }
+
     private func resources() -> Fields {
         let own: Fields = ["night_screen": true, "night_inputs": nightInputs(), "node_id": id, "platform": "ios", "name": name, "service_running": running,
                            "capacity": ["score": 0], "agent": false, "room_id": roomID(), "voice_claim_vote": false,

@@ -39,7 +39,7 @@ export class Domain {
  displayTerminals(){
   const terminals=this.terminals(), ids=new Set(terminals.map(row=>row.id));
   return [...terminals,...(this.n.enrollment?.internetTerminals()||[]).filter(row=>!ids.has(row.id))
-   .map(row=>({...row,paired:true,resources:{capture_supported:false}}))];
+   .map(row=>({...row,paired:true,resources:row.resources||{capture_supported:false}}))];
  }
  withTerminals(){return{devices:[...this.inventory.map(d=>this.decorate(d)),...this.displayTerminals().map(t=>({id:t.id,name:t.name,room:t.room,room_id:t.room_id,source:'mesh-terminal',state:t.online?'在线':'unavailable',connectivity:t.online?'online':'offline',terminal:t,common_fields:[]}))],ha_status:this.n.private.haToken?'ok':this.mesh.live().some(p=>p.resources?.home)?'ok':''}}
  async ha(b){if(!this.n.private.haUrl||!this.n.private.haToken){const p=this.mesh.live().find(p=>p.resources?.home);if(!p)throw Error('尚未授权 Home Assistant，也没有在线授权终端');return this.mesh.command(p.id,'ha',b)}if(!/^(states(?:\/[a-z_]+\.[a-zA-Z0-9_]+)?|services\/[a-z_]+\/[a-z_]+)$/.test(b.path))throw Error('HA接口路径无效');const write=b.path.startsWith('services/'),invoke=async()=>{const r=await fetch(this.n.private.haUrl.replace(/\/$/,'')+'/api/'+b.path,{method:write?'POST':'GET',headers:{Authorization:'Bearer '+this.n.private.haToken,'Content-Type':'application/json'},body:write?JSON.stringify(b.body||{}):undefined,signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('HA HTTP '+r.status);const data=await r.json();return Array.isArray(data)?{items:data}:data};if(!write)return invoke();const receipt=await this.mesh.withLease('ha:'+b.path,()=>this.mesh.execute(b.operationId,{path:b.path,body:b.body},invoke));this.inventoryAt=0;this.n.emit({type:'device_state_changed'});return receipt}

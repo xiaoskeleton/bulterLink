@@ -13,6 +13,7 @@ private final class IOSInternetClient {
     private let localURL = URL(string: "http://127.0.0.1:18968")!
     private let path = "/household-client/v1"
     private var running = false
+    private var captureRestored = false
 
     func request(_ operation: String, _ data: Fields, view: WKWebView?, addresses: [String]) async throws -> Fields {
         var saved = UserDefaults.standard.dictionary(forKey: profileKey) ?? [:]
@@ -48,6 +49,15 @@ private final class IOSInternetClient {
         }
     }
 
+    func camera(_ operation: String, _ data: Fields, node: MeshNode) async throws -> Fields {
+        guard UserDefaults.standard.bool(forKey: approvedKey) else { throw MeshError("家庭终端尚未通过授权") }
+        let change = operation == "device.capture.set" ? data : nil
+        let restore = !captureRestored && operation != "device.capture.preview"
+        let result = try await node.householdClientCapture(change, restore: restore,
+            preview: operation == "device.capture.preview")
+        if operation != "device.capture.preview" { captureRestored = true }
+        return result
+    }
     private func oldProof(_ view: WKWebView?) async -> String? {
         guard let view else { return nil }
         return await view.configuration.websiteDataStore.httpCookieStore.allCookies()
@@ -260,7 +270,11 @@ private struct HouseholdWeb: UIViewRepresentable {
                 let result: Fields
                 do {
                     let data = try object(Data(body.utf8))
-                    if op.hasPrefix("internet.client.") {
+                    if op == "internet.client.exchange",
+                       let capture = data["operation"] as? String,
+                       ["device.capture.status", "device.capture.set", "device.capture.preview"].contains(capture) {
+                        result = try await self.internetClient.camera(capture, data["data"] as? Fields ?? [:], node:node)
+                    } else if op.hasPrefix("internet.client.") {
                         result = try await self.internetClient.request(String(op.dropFirst("internet.client.".count)), data,
                             view: message.webView, addresses: await node.householdConnectionAddresses())
                     } else if op == "presentation.development.pending" {

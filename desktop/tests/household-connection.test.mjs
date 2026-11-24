@@ -15,6 +15,11 @@ function fixture() {
     },
     submit(raw){
       const input=JSON.parse(raw), id=String(calls.push(input));
+      if(input.operation?.startsWith('device.capture.')){
+       replies.set(id,JSON.stringify(input.operation.endsWith('preview')?{jpeg:'test-frame'}:
+        {capture_supported:true,capture_desired:{video:input.data?.video===true}}));
+       return id;
+      }
       const reachable=input.address?mode==='lan':ready;
       replies.set(id,JSON.stringify(!reachable?{transport_error:true}:input.operation==='connect.status'?
         {status:'joined'}:{id:'fixture',running:true}));
@@ -68,4 +73,18 @@ test('cancel restores network change confirmation for this revision',async()=>{
   assert.equal((await f.client.call('state',{})).network_environment.revision,3);
   await new Promise(resolve=>setTimeout(resolve,15));
   assert.equal(f.calls.length,requests);
+});
+
+test('the current phone opens and reads its camera locally over an internet connection',async()=>{
+  const f=fixture();
+  await f.client.call('state',{});
+  await new Promise(resolve=>setTimeout(resolve,20));
+  const state=await f.client.call('state',{});
+  assert.equal(state.resources.capture_supported,true);
+  assert.equal((await f.client.call('terminal.capture',{device:state.id,video:true})).desired.video,true);
+  assert.equal((await f.client.call('camera.preview',{device:state.id})).jpeg,'test-frame');
+  assert.equal(f.calls.find(call=>call.operation==='device.capture.set').data.video,true);
+  assert.equal(f.calls.some(call=>call.operation==='terminal.capture'),false);
+  await f.client.call('camera.preview',{device:'another-camera'});
+  assert.equal(f.calls.at(-1).operation,'camera.preview');
 });

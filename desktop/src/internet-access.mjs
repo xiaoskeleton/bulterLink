@@ -110,7 +110,7 @@ export async function householdClient(node,req,res,readBody,transport='lan') {
       return send(await node.enrollment.requestInternet(proof,query.data?.name,req.socket.remoteAddress));
     }
     const enrollment=node.enrollment.internetStatus(proof);
-    if(enrollment.status==='joined')node.enrollment.noteClient(proof,transport);
+    if(enrollment.status==='joined')node.enrollment.noteClient(proof,transport,query.data?.capture_status);
     if(query.operation==='connect.status')return send(enrollment);
     if(enrollment.status==='removed'&&query.operation==='state')return send({membership:{removed:true},running:false,
       id:node.enrollment.clientIdentity(proof).id,data:{},resources:{},terminals:[]});

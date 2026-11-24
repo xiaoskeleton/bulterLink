@@ -1,6 +1,7 @@
 (function(){
  const native=window.InternetClientHost,apple=window.webkit?.messageHandlers?.butler;
  if(!native&&!apple)return;
+ let localDeviceId=null, captureStatus=null;
  let currentRoute=null, connecting=false, retryAt=0, attempt=0, blockedRevision=null, preference=null;
  const gateway=(op,data={})=>native?Promise.resolve(JSON.parse(native.request(op,JSON.stringify(data)))):localHouseholdApi('internet.client.'+op,data);
  const request=async(input)=>{
@@ -58,11 +59,16 @@
   dialog.addEventListener('cancel',event=>{event.preventDefault();cancel()});
   document.body.append(dialog);dialog.showModal();
  }
+ async function readCapture(){
+  const result=await request({operation:'device.capture.status'});
+  if(result.capture_supported)captureStatus=result;
+  return captureStatus;
+ }
  async function lanRoute(){
   const {addresses=[]}=await gateway('lan');
   try{
    return await Promise.any(addresses.slice(0,12).map(async address=>{
-    const status=await exchange(address,'connect.status');
+    const status=await exchange(address,'connect.status',captureStatus?{capture_status:captureStatus}:{});
     if(status.status!=='joined')throw Error();
     return {kind:'lan',address};
    }));
@@ -128,7 +134,8 @@
      const active=currentRoute;
      if(active.kind==='internet'){
       try{
-       const status=await exchange('','connect.status',{},active.configuration);
+       await readCapture().catch(()=>{});
+       const status=await exchange('','connect.status',captureStatus?{capture_status:captureStatus}:{},active.configuration);
        if(status.status==='joined'||status.status==='removed')return;
       }catch{}
      }
@@ -178,13 +185,36 @@
    if(currentRoute&&!localOnly.test(operation)){
     const route=currentRoute;
     try{
-     const out=await exchange(route.address,operation,data,route.configuration);
+     const target=data.device||data.camera;
+     const ownDevice=localDeviceId&&(!target||target===localDeviceId);
+     if(ownDevice&&operation==='terminal.capture'){
+      const change=Object.fromEntries(['video','audio'].filter(key=>key in data).map(key=>[key,data[key]]));
+      const result=await request({operation:'device.capture.set',data:change});
+      if(result.error)throw Error(result.error);
+      captureStatus=result;
+      return {requested:true,device:localDeviceId,desired:result.capture_desired};
+     }
+     if(ownDevice&&['camera.preview','camera.snapshot'].includes(operation)){
+      const frame=await request({operation:'device.capture.preview'});
+      if(frame.error)throw Error(frame.error);
+      return {...frame,camera:localDeviceId};
+     }
+     if(operation==='state')await readCapture().catch(()=>{});
+     const out=await exchange(route.address,operation,operation==='state'&&captureStatus?{...data,capture_status:captureStatus}:data,route.configuration);
      if(operation==='state'){
       const local=await localHouseholdApi('state',{view:'总览'});
       out.dashboard_layout=local.dashboard_layout;
-      out.terminals=(out.terminals||[]).map(terminal=>({...terminal,self:terminal.id===out.id}));
+      localDeviceId=out.id;
+      if(captureStatus&&!out.membership?.removed){
+       out.resources={...out.resources,...captureStatus};
+       out.microphone=captureStatus.microphone_active===true;
+      }
+      out.terminals=(out.terminals||[]).map(terminal=>terminal.id===out.id?
+       {...terminal,self:true,resources:{...terminal.resources,...out.resources}}:{...terminal,self:false});
       out.connection_transport=route.kind;
      }
+     if(operation==='devices'&&captureStatus)out.devices=(out.devices||[]).map(device=>device.id===localDeviceId&&device.terminal?
+      {...device,terminal:{...device.terminal,self:true,resources:{...device.terminal.resources,...captureStatus}}}:device);
      if(out.remote_recording)return openRemoteRecording(route,out.remote_recording);
      return out;
     }catch(error){
