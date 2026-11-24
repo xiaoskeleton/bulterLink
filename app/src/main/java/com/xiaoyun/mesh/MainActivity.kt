@@ -23,6 +23,7 @@ class MainActivity:Activity(){
  private val entryUrl = "https://$assetHost/index.html"
  private var pageGeneration = 0
  private val standbyMedia by lazy { StandbyMedia(applicationContext) }
+ private val internetClient by lazy { InternetClient(this) }
 
  private fun attachWeb() {
   if (::web.isInitialized) return
@@ -33,19 +34,7 @@ class MainActivity:Activity(){
   web.settings.allowFileAccess = false
   web.settings.allowContentAccess = false
   web.addJavascriptInterface(node, "Native")
-  web.addJavascriptInterface(object {
-   @JavascriptInterface fun open(address: String): Boolean {
-    val uri = runCatching { URI(address) }.getOrNull() ?: return false
-    if (uri.scheme !in listOf("http", "https") || uri.host.isNullOrBlank() || uri.rawUserInfo != null ||
-        uri.rawPath != "/" || uri.rawQuery != null ||
-        uri.rawFragment?.matches(Regex("[a-f0-9]{64}")) == false) return false
-    runOnUiThread {
-     try { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(address))) }
-     catch (_: android.content.ActivityNotFoundException) { presentationMessage("没有可用的浏览器") }
-    }
-    return true
-   }
-  }, "InternetAccessHost")
+  web.addJavascriptInterface(internetClient, "InternetClientHost")
   web.addJavascriptInterface(object {
    @JavascriptInterface fun apply(value: Double) { runOnUiThread {
     MeshService.node?.nightSignals?.illuminated = value > 0
@@ -196,7 +185,7 @@ class MainActivity:Activity(){
  }
  override fun onNewIntent(intent:android.content.Intent){super.onNewIntent(intent);setIntent(intent);if(::node.isInitialized)ProvisionImport(this).handle(intent)}
  override fun onRequestPermissionsResult(code:Int,permissions:Array<out String>,results:IntArray){super.onRequestPermissionsResult(code,permissions,results);val active=MeshService.node;if(active?.running==true&&results.isNotEmpty()&&results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED&&code==601&&active.terminals.captureDesired().optBoolean("audio"))active.submit("microphone.start","{}")}
- override fun onDestroy(){if(::node.isInitialized)node.listeners.remove(events);MeshService.node?.listeners?.remove(events);if(::web.isInitialized)web.destroy();bootstrap.shutdownNow();super.onDestroy()}
+ override fun onDestroy(){internetClient.close();if(::node.isInitialized)node.listeners.remove(events);MeshService.node?.listeners?.remove(events);if(::web.isInitialized)web.destroy();bootstrap.shutdownNow();super.onDestroy()}
 }
 class MeshNode(val app:android.content.Context):TextToSpeech.OnInitListener{
  fun inputContext(source:String):JSONObject{if(source==id)return JSONObject().put("id",id).put("room",location()).put("resources",resources());val inputs=store.get("config/inputs")?.optJSONObject("value")?.optJSONArray("sources")?:JSONArray();for(i in 0 until inputs.length()){val input=inputs.getJSONObject(i);if(input.optString("id")==source)return JSONObject().put("id",source).put("room",input.optString("room")).put("processor_node_id",id).put("resources",JSONObject().put("camera",input.optString("videoUrl").isNotBlank()).put("audio_input",input.optString("audioUrl").isNotBlank()))};return JSONObject().put("id",source).put("room","未知位置").put("processor_node_id",id)}

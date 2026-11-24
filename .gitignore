@@ -68,3 +68,5 @@ __pycache__/
 apple/DerivedData/
 **/xcuserdata/
 /desktop/vendor/easytier/
+/apple/vendor/easytier/
+/app/src/main/jniLibs/*/libeasytier_*.so

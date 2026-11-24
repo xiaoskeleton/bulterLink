@@ -482,23 +482,8 @@ async function internetAccessSettings(){
   const peers=field(form,'共享节点',(status.peers||[]).join(' '));
   peers.placeholder='tcp://主机名:端口';
   const network=field(form,'虚拟网络名称',status.networkName);
-  const keyControl=el('div',undefined,'internet-key-control');
-  const secret=field(keyControl,'虚拟网络密钥','','password');
-  secret.autocomplete='new-password';
-  if(status.hasSecret)secret.placeholder='已保存';
-  const toggleKey=btn('查看密钥',async()=>{
-   const show=secret.type==='password';
-   if(show&&!secret.value&&status.hasSecret){
-    const result=await api('internet.access.secret');
-    if(!secret.value)secret.value=result.networkSecret||'';
-   }
-   secret.type=show?'text':'password';
-   toggleKey.textContent=show?'隐藏密钥':'查看密钥';
-   toggleKey.setAttribute('aria-pressed',String(show));
-  });
-  toggleKey.setAttribute('aria-pressed','false');
-  keyControl.append(toggleKey);
-  form.append(keyControl,el('p','外网终端使用相同的网络名称和密钥加入 EasyTier，家庭访问仍需终端审批。','muted'));
+  const secret=internetKeyField(form,{saved:status.hasSecret,read:()=>api('internet.access.secret')});
+  form.append(el('p','外网终端使用相同的网络名称和密钥加入 EasyTier，家庭访问仍需终端审批。','muted'));
   const address=field(form,'本机虚拟 IPv4',status.virtualIP);
   const port=field(form,'服务端口',status.port,'number');
   port.min=1024;port.max=65535;port.step=1;
@@ -521,6 +506,40 @@ async function internetAccessSettings(){
   },'primary')));
  }
  paint(await api('internet.access.status'));
+}
+let internetKeySequence=0;
+function internetKeyField(parent,{saved=false,read}={}){
+ const fieldRow=el('div',undefined,'internet-key-field');
+ const label=el('label','虚拟网络密钥','form-label');
+ const control=el('div',undefined,'internet-key-control');
+ const key=el('input');
+ key.id='internet-key-'+(++internetKeySequence);
+ key.type='password';
+ key.autocomplete='new-password';
+ label.htmlFor=key.id;
+ if(saved)key.placeholder='已保存';
+ const toggle=btn('',async()=>{
+  const show=key.type==='password';
+  if(show&&!key.value&&saved){
+   const result=await read();
+   if(!key.value)key.value=result.networkSecret||'';
+  }
+  key.type=show?'text':'password';
+  paint(show);
+ },'internet-key-toggle');
+ toggle.type='button';
+ function paint(show){
+  const title=show?'隐藏密钥':'查看密钥';
+  toggle.title=title;
+  toggle.setAttribute('aria-label',title);
+  toggle.setAttribute('aria-pressed',String(show));
+  toggle.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.6"/>'+(show?'<path d="m4 4 16 16"/>':'')+'</svg>';
+ }
+ paint(false);
+ control.append(key,toggle);
+ fieldRow.append(label,control);
+ parent.append(fieldRow);
+ return key;
 }
 function privateSettings(title,fields){const d=modal(title),inputs={};d.append(el('p','留空保留现有配置；凭据仅加密保存在本机。','muted'));for(const[k,label,value]of fields)inputs[k]=field(d,label,value,/Key|Token/.test(k)?'password':'text');d.append(btn('保存连接',async()=>{const values=Object.fromEntries(Object.entries(inputs).filter(([,v])=>v.value.trim()).map(([k,v])=>[k,v.value.trim()]));if(!Object.keys(values).length)throw Error('请填写要更新的配置');await api('private',values);d.remove();notify('连接配置已保存')},'primary'))}
 function modelConnectionSettings(){const d=modal('模型与连接'),entries=[['文字模型',[['modelUrl','API 地址 /v1',''],['modelKey','API Key',''],['model','模型名称','']]],['视觉模型',[['visionUrl','视觉 API 地址 /v1',''],['visionKey','API Key',''],['visionModel','模型名称','']]],['公开搜索',[['searchUrl','HTTPS JSON 搜索接口','']]],['家庭认证',[['familyKey','已有家庭密钥（至少32字符）','']]]];for(const[name,fields]of entries)d.append(btn(name,()=>privateSettings(name,fields),'settings-row'));d.append(btn('登记米家 LAN 设备',()=>{const p=modal('米家局域网连接'),inputs={};for(const[k,label]of[['did','稳定设备 ID'],['name','名称'],['ip','局域网 IP'],['token','32位设备 Token'],['urn','MIoT 规格 URN'],['room','房间']])inputs[k]=field(p,label,'',k==='token'?'password':'text');p.append(btn('保存私有授权',async()=>{await api('miio.add',Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value])));p.remove();notify('设备已保存')},'primary'))}))}

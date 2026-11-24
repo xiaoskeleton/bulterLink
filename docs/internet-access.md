@@ -16,6 +16,8 @@ EasyTier 隧道使用 no-TUN 和加密模式，只暴露配置的服务端口。
 
 ## 移动端范围
 
-Android 和 iPhone 的家庭终端页可以处理同步来的互联网终端申请与移除。手机浏览器可通过已经接通的 EasyTier 链路访问家庭网关。手机自身的内置组网运行时尚未实现。
+Android 和 iPhone 的家庭终端页可以处理同步来的互联网终端申请与移除。「互联网接入」使用独立的 App 内页面。用户填写家庭接入地址、共享节点、虚拟网络名称和密钥，并分配一个与家庭接入终端不同的本机虚拟 IPv4。
 
-移动端的内置接入范围仅限管家 App。由 App 内的 EasyTier 用户态转发连接家庭接口和播放器，只监听应用使用的本机入口，不配置系统 VPN、默认路由或其他应用的流量。这个原生转发入口尚未随 Android 或 iPhone 版本发布。
+移动端的内置接入范围仅限管家 App。由 App 内的 EasyTier 用户态转发连接家庭接口和播放器，只监听应用使用的本机入口，不配置系统 VPN、默认路由或其他应用的流量。
+
+移动端使用 EasyTier v2.6.4 官方的 FFI 和 JNI。Android 先通过上游的 `easytier-contrib/easytier-android-jni/build.sh` 编译，再用 `node tools/stage-easytier-mobile.mjs android <源码目录> <Cargo target 目录> <ABI>` 打包原生库。iPhone 用支持 iOS 目标的 Rust 和 Xcode 编译 `cargo rustc --locked -p easytier-ffi --target aarch64-apple-ios --release --lib -- --crate-type staticlib`，运行同一脚本的 `ios` 模式后，在真机版构建中带上 `-xcconfig vendor/easytier/EmbeddedEasyTier.xcconfig`。未编入原生库的开发包会显示内核缺失状态。

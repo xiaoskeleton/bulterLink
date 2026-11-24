@@ -3,6 +3,33 @@ function showInternetAccess(container,back){
  container.replaceChildren();
  if(back) container.append(btn('‹ 返回',back,'setup-back'));
  setupHeading(container,'互联网接入','输入家庭的接入地址。新终端可申请加入家庭。');
+ if(window.InternetClientHost || window.webkit?.messageHandlers?.butler){
+  const mobileCall=(operation,data={})=>{
+   if(!window.InternetClientHost)return api('internet.client.'+operation,data);
+   const result=JSON.parse(window.InternetClientHost.request(operation,JSON.stringify(data)));
+   if(result.error)throw Error(result.error);
+   return result;
+  };
+  Promise.resolve().then(()=>mobileCall('status')).then(saved=>{
+   if(!container.isConnected)return;
+   const form=el('div',undefined,'setup-form');
+   const address=field(form,'家庭接入地址',saved.address,'url');
+   const peers=field(form,'共享节点',(saved.peers||[]).join(' '));
+   peers.placeholder='tcp://主机名:端口';
+   const name=field(form,'虚拟网络名称',saved.networkName);
+   const key=internetKeyField(form,{saved:saved.hasSecret,read:()=>mobileCall('secret')});
+   const client=field(form,'本机虚拟 IPv4',saved.virtualIP);
+   form.append(btn('连接家庭',async()=>{
+    const profile={address:address.value.trim(),peers:peers.value.trim().split(/[\s,，]+/).filter(Boolean),
+     networkName:name.value.trim(),networkSecret:key.value,virtualIP:client.value.trim()};
+    if(!profile.networkSecret&&saved.hasSecret)profile.networkSecret=(await mobileCall('secret')).networkSecret;
+    const configuration=MeshRules.mobileInternetConfiguration(profile);
+    await mobileCall('open',{profile,configuration});
+   },'primary'));
+   container.append(form);
+  }).catch(error=>notify(error.message));
+  return;
+ }
  const form=el('div',undefined,'setup-form');
  const address=field(form,'接入地址','','url');
  address.autocomplete='off';
@@ -14,11 +41,7 @@ function showInternetAccess(container,back){
     url.pathname!=='/'||url.search||url.hash)throw Error('接入地址格式无效');
   try{localStorage.setItem('internet-access-origin',url.origin)}catch{}
   if(window.desktopRequest)return window.open(url.href,'_blank','noopener,noreferrer');
-  if(window.InternetAccessHost){
-   if(!window.InternetAccessHost.open(url.href))throw Error('接入链接格式无效');
-   return;
-  }
-  return api('internet.access.open',{url:url.href});
+  throw Error('此版本暂未提供 App 内互联网接入');
  },'primary'));
  container.append(form);
 }

@@ -49,9 +49,11 @@ body:has(.household-setup) main {
 .setup-status { overflow-wrap: anywhere; }
 .setup-form, .setup-choices, .setup-nearby-list { display: grid; gap: 12px; }
 .setup-form > label { display: grid; gap: 7px; margin: 0; font-weight: 550; color: var(--ink); }
-.internet-key-control { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
-.internet-key-control .form-field { min-width: 0; margin: 0; }
-.internet-key-control button { min-height: 44px; }
+.internet-key-field { display: grid; gap: 7px; min-width: 0; }
+.internet-key-control { position: relative; min-width: 0; }
+.setup-form .internet-key-control input, .center-dialog .internet-key-control input:not([type=range]):not([type=checkbox]) { display: block; box-sizing: border-box; min-height: 44px; padding-inline-end: 44px; margin: 0; }
+.internet-key-control .internet-key-toggle { position: absolute; inset-block-start: 0; inset-inline-end: 0; width: 44px; height: 100%; min-height: 0; display: grid; place-items: center; margin: 0; padding: 0; border: 0; background: transparent; color: var(--muted); }
+.internet-key-toggle svg { width: 19px; height: 19px; pointer-events: none; }
 .setup-form input:not([type="checkbox"]), .setup-form select { min-height: 44px; width: 100%; }
 .household-setup button.setup-option, label.setup-switch {
   display: grid;

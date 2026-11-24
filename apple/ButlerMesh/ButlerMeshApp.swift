@@ -5,6 +5,89 @@ import SwiftUI
 import UIKit
 import WebKit
 
+@MainActor
+private final class IOSInternetClient {
+    private let profileKey = "internet-client-profile"
+    private let localURL = URL(string: "http://127.0.0.1:18968/")!
+
+    func request(_ operation: String, _ data: Fields, view: WKWebView?) throws -> Fields {
+        var saved = UserDefaults.standard.dictionary(forKey: profileKey) ?? [:]
+        switch operation {
+        case "status":
+            saved["hasSecret"] = !(saved.removeValue(forKey: "networkSecret") as? String ?? "").isEmpty
+            return saved
+        case "secret":
+            return ["networkSecret":saved["networkSecret"] as? String ?? ""]
+        case "open":
+            #if EASYTIER_EMBEDDED
+            guard let configuration = data["configuration"] as? String, configuration.utf8.count < 16000,
+                  let profile = data["profile"] as? Fields,
+                  let presenter = view?.window?.rootViewController else { throw MeshError("无法打开家庭接入页面") }
+            _ = retain_network_instance(nil,0)
+            guard configuration.withCString({ run_network_instance($0) }) == 0 else {
+                throw MeshError("家庭连接未能启动，请检查网络配置")
+            }
+            UserDefaults.standard.set(profile,forKey:profileKey)
+            let portal = IOSInternetPortal(localURL) { _ = retain_network_instance(nil,0) }
+            portal.navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem:.done,
+                target:portal,action:#selector(IOSInternetPortal.finish))
+            let surface = UINavigationController(rootViewController:portal)
+            surface.modalPresentationStyle = .fullScreen
+            presenter.present(surface,animated:true)
+            return ["opened":true]
+            #else
+            throw MeshError("本安装包缺少内置 EasyTier 内核")
+            #endif
+        default: throw MeshError("未知的互联网接入操作")
+        }
+    }
+}
+
+@MainActor
+private final class IOSInternetPortal: UIViewController, WKNavigationDelegate {
+    private let address: URL
+    private let stop: () -> Void
+    private var retries = 0
+    init(_ address: URL, stop: @escaping () -> Void) {
+        self.address = address
+        self.stop = stop
+        super.init(nibName:nil,bundle:nil)
+    }
+    @available(*,unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override func loadView() {
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        let web = WKWebView(frame:.zero,configuration:config)
+        web.navigationDelegate = self
+        view = web
+        title = "家庭远程访问"
+        web.load(URLRequest(url:address))
+    }
+
+    @objc func finish() {
+        stop()
+        dismiss(animated:true)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        let target = action.request.url
+        decisionHandler(target?.scheme == address.scheme && target?.host == address.host &&
+            target?.port == address.port ? .allow : .cancel)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard retries < 8 else { return }
+        retries += 1
+        Task { @MainActor [weak self, weak webView] in
+            try? await Task.sleep(for:.milliseconds(1100))
+            guard let self, self.viewIfLoaded?.window != nil else { return }
+            webView?.load(URLRequest(url:self.address))
+        }
+    }
+}
+
 @main
 struct ButlerMeshApp: App {
     var body: some Scene {
@@ -131,6 +214,7 @@ private struct HouseholdWeb: UIViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate {
+        private let internetClient = IOSInternetClient()
         let node: MeshNode
         private var entry: URL
         private let builtin: URL
@@ -162,15 +246,8 @@ private struct HouseholdWeb: UIViewRepresentable {
                 let result: Fields
                 do {
                     let data = try object(Data(body.utf8))
-                    if op == "internet.access.open" {
-                        guard let raw = data["url"] as? String,
-                              let parts = URLComponents(string: raw), let scheme = parts.scheme,
-                              ["http", "https"].contains(scheme), parts.host != nil, parts.user == nil,
-                              parts.password == nil, parts.path == "/", parts.query == nil,
-                              parts.fragment?.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil || parts.fragment == nil,
-                              let url = parts.url else { throw MeshError("接入链接格式无效") }
-                        UIApplication.shared.open(url)
-                        result = ["opened":true]
+                    if op.hasPrefix("internet.client.") {
+                        result = try self.internetClient.request(String(op.dropFirst("internet.client.".count)), data, view: message.webView)
                     } else if op == "presentation.development.pending" {
                         result = ["preview":pendingPreview?.payload as Any? ?? NSNull()]
                     } else if op == "presentation.development.decide" {

@@ -7,6 +7,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {bundledEasyTier,writeEasyTierConfig} from './easytier-runtime.mjs';
 
 const cookie = 'butler_internet';
+const appForwardHost = '127.0.0.1:18968';
 const headers = {'Cache-Control':'no-store', 'Referrer-Policy':'no-referrer',
   'X-Content-Type-Options':'nosniff',
   'Content-Security-Policy':"default-src 'self'; img-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"};
@@ -75,8 +76,10 @@ export async function startInternetAccess({port, publicUrl, currentNode, readBod
   const server = http.createServer(async (req,res)=>{
     try {
       const node = currentNode();
-      const url = new URL(req.url,external.origin);
-      if (req.headers.host!==external.host || url.origin!==external.origin) return reply(res,403,{error:'互联网入口地址不符'});
+      const host=req.headers.host;
+      if (host!==external.host && host!==appForwardHost) return reply(res,403,{error:'互联网入口地址不符'});
+      const origin='http://'+host, url=new URL(req.url,origin);
+      if (url.origin!==origin) return reply(res,403,{error:'互联网入口地址不符'});
       const asset = files.get(url.pathname);
       if (asset && req.method==='GET') {
         const [contents,type]=asset;
@@ -84,7 +87,7 @@ export async function startInternetAccess({port, publicUrl, currentNode, readBod
         return res.end(contents);
       }
       if (!enabled(node)) return reply(res,503,{error:'家庭服务暂不可用'});
-      if (req.method==='POST' && req.headers.origin!==external.origin) return reply(res,403,{error:'请求来源无效'});
+      if (req.method==='POST' && req.headers.origin!==origin) return reply(res,403,{error:'请求来源无效'});
       const session = req.headers.cookie?.split(';').map(value=>value.trim())
         .find(value=>value.startsWith(cookie+'='))?.slice(cookie.length+1)||'';
       if (url.pathname==='/connect' && req.method==='POST') {
