@@ -149,7 +149,7 @@ function memberPhotoCapture(memberId,device,onSaved=()=>{}){const d=modal('拍�
   if(image.naturalWidth>0){previewDevice=target;status.textContent='调整角度，确认画面后再拍摄';confirm.disabled=false}
   return;
  }
- const r=await api('camera.preview',{device:target});if(d.isConnected&&select.value===target){image.src='data:image/jpeg;base64,'+r.jpeg;previewDevice=target;status.textContent='调整角度，确认画面后再拍摄';confirm.disabled=false}}catch(e){if(select.value===target){previewDevice='';confirm.disabled=true;status.textContent=e.message}}finally{busy=false}}tick();const timer=setInterval(()=>{if(!d.isConnected||stopped){clearInterval(timer);return}tick()},250);return d}
+ throw Error('机位暂未提供实时流，请检查来源终端');}catch(e){if(select.value===target){previewDevice='';confirm.disabled=true;status.textContent=e.message}}finally{busy=false}}tick();const timer=setInterval(()=>{if(!d.isConnected||stopped){clearInterval(timer);return}tick()},250);return d}
 async function memberVoiceCapture(memberId,device,onSaved=()=>{}){
  const d=modal('录制声纹',{stack:true});d.classList.add('member-capture-dialog','member-voice-dialog');const info=await api('member.assets.list',{memberId});if(!d.isConnected)return;
  const storageKey='xiaoyun.voice-passage.'+memberId,turn=Math.max(info.voices.length,Number(localStorage.getItem(storageKey))||0),passage=turn%memberVoicePassages.length;localStorage.setItem(storageKey,String(turn+1));

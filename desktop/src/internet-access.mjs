@@ -1,5 +1,6 @@
 import http from 'node:http';
 import {MeshCrypto, digest} from './crypto.mjs';
+import {clientViewerPath,pipePreview,previewSource} from './preview-stream.mjs';
 import {randomBytes, randomUUID} from 'node:crypto';
 import {readFileSync, renameSync, writeFileSync} from 'node:fs';
 import {spawn} from 'node:child_process';
@@ -129,6 +130,25 @@ export async function householdCameraUpload(node,req,res){
     if(!res.destroyed)return reply(res,401,{error:'终端画面流已断开'});
   }
 }
+export async function householdPreviewDownload(node,req,res,readBody){
+  const config=node.private.internetAccess;
+  const available=()=>node.running&&!node.private.setupRequired&&!node.networkEnvironment?.blocked&&
+    !node.membership.status().removed&&internetAccessCandidate(config)&&node.private.internetAccess===config;
+  if(req.method!=='POST')return reply(res,405,{error:'仅允许 POST'});
+  if(!available())return reply(res,503,{error:'家庭服务暂不可用'});
+  const box=clientBox(node,config);
+  let selection;
+  try{
+    selection=box.open(JSON.parse(await readBody(req,4096)),clientViewerPath,true);
+    if(!approvedProof.test(selection.proof||'')||!Number.isSafeInteger(selection.at)||Math.abs(Date.now()-selection.at)>15000||
+       node.enrollment.internetStatus(selection.proof).status!=='joined')throw Error();
+  }catch{return reply(res,401,{error:'终端画面未授权'});}
+  try{
+    const stream=previewSource(node,selection.source);
+    await pipePreview(res,stream,{format:'sealed',encode:frame=>box.seal(frame,clientViewerPath+':frame'),
+      available:()=>available()&&node.enrollment.internetStatus(selection.proof).status==='joined'});
+  }catch(error){if(!res.headersSent)return reply(res,404,{error:error.message});}
+}
 export async function householdClient(node,req,res,readBody,transport='lan') {
   const config=node.private.internetAccess;
   if(req.method!=='POST')return reply(res,405,{error:'仅允许 POST'});
@@ -215,6 +235,7 @@ export async function startInternetAccess({port, publicUrl, currentNode, readBod
     node.running && !node.private.setupRequired && !node.networkEnvironment?.blocked && !node.membership.status().removed;
   const server = http.createServer(async (req,res)=>{
     if(req.url===householdCameraPath)return householdCameraUpload(currentNode(),req,res);
+    if(req.url===clientViewerPath)return householdPreviewDownload(currentNode(),req,res,readBody);
     if(req.url===householdClientPath)return householdClient(currentNode(),req,res,readBody,'internet');
     try {
       const node = currentNode();

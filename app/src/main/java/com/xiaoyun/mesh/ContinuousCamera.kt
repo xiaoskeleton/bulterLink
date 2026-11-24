@@ -39,35 +39,7 @@ class ContinuousCamera(val node:MeshNode):VideoFeed{
   previewUntil=now+1500
   return (lastPreview?:lastFrame)?.takeIf{it.time>after&&now-it.time<5000}
  }
- fun previewStream():InputStream=object:InputStream(){
-  @Volatile private var closed=false
-  private var packet=ByteArray(0)
-  private var offset=0
-  private var delivered=0L
-  private val one=ByteArray(1)
-  override fun read():Int=if(read(one,0,1)<0)-1 else one[0].toInt() and 255
-  override fun read(buffer:ByteArray,start:Int,length:Int):Int{
-   if(length==0)return 0
-   while(!closed&&offset>=packet.size){
-    if(!running)return -1
-    previewUntil=System.currentTimeMillis()+1500
-    val frame=lastPreview?:lastFrame
-    if(frame==null||frame.time<=delivered||System.currentTimeMillis()-frame.time>5000){
-     try{Thread.sleep(20)}catch(_:InterruptedException){return -1}
-     continue
-    }
-    delivered=frame.time
-    packet=ByteBuffer.allocate(4+frame.jpeg.size).putInt(frame.jpeg.size).put(frame.jpeg).array()
-    offset=0
-   }
-   if(closed)return -1
-   val count=minOf(length,packet.size-offset)
-   packet.copyInto(buffer,start,offset,offset+count)
-   offset+=count
-   return count
-  }
-  override fun close(){closed=true}
- }
+ fun previewStream():InputStream=lengthPrefixedPreview(::latestPreview){running}
  @Synchronized override fun window(start:Long,end:Long):List<Frame> = frames.filter{it.time in start..end}.toList()
  private fun canRecordAudio()=node.nightSignals.audioAllowed() && node.app.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==android.content.pm.PackageManager.PERMISSION_GRANTED
  fun reconcile(){if(node.app.checkSelfPermission(android.Manifest.permission.CAMERA)!=android.content.pm.PackageManager.PERMISSION_GRANTED){if(running)close();stage="未授权";return};if(running&&recordAudio!=canRecordAudio())close();changeThreshold=recordings.config().optDouble("changeThreshold",.005);if(enabled()&&running&&System.currentTimeMillis()-startedAt>12000){if(lastFrame==null||System.currentTimeMillis()-(lastFrame?.time?:0)>10000){close()}else if(recordAudio&&!node.microphone.running){runCatching{node.microphone.startForRecording()}}else if(recordAudio&&System.currentTimeMillis()-lastPcmAt>10000){node.microphone.stop()}};if(enabled()&&!running){try{start()}catch(e:Exception){fail(e)}}else if(!enabled()&&running&&clipUsers==0)close()}
@@ -124,3 +96,35 @@ class ContinuousCamera(val node:MeshNode):VideoFeed{
  @Synchronized private fun finishSegment(){val m=muxer?:return;muxer=null;val f=activeFile;activeFile=null;try{m.stop()}finally{m.release()};if(f!=null){val done=File(f.path.removeSuffix(".part"));require(f.renameTo(done));File(done.path+".json").writeText(JSONObject().put("device",node.id).put("started_ms",firstAt).put("ended_ms",System.currentTimeMillis()).put("audio",recordAudio).put("rotation",segmentRotation).toString());node.recordingTransfer.enqueue(done);node.record("recording_segment",JSONObject().put("camera",node.id).put("owner_node_id",node.id).put("file",done.name).put("started_ms",firstAt).put("ended_ms",System.currentTimeMillis()))}}
  @Synchronized fun close(){epoch++;running=false;try{session?.close()}catch(_:Exception){};session=null;camera?.close();camera=null;reader?.close();reader=null;runCatching{finishSegment()};for(c in listOf(video,audio))try{c?.stop();c?.release()}catch(_:Exception){};video=null;audio=null;surface?.release();surface=null;thread?.quitSafely();thread=null;pcm.clear();videoClock.clear();encodedWindow.clear();frames.clear();lastFrame=null;lastPreview=null;stage="已停止"}
 }
+
+internal fun lengthPrefixedPreview(next:(Long)->ContinuousCamera.Frame?,active:()->Boolean):InputStream=object:InputStream(){
+  @Volatile private var closed=false
+  private var packet=ByteArray(0)
+  private var offset=0
+  private var delivered=0L
+  private var activity=System.currentTimeMillis()
+  private val one=ByteArray(1)
+  override fun read():Int=if(read(one,0,1)<0)-1 else one[0].toInt() and 255
+  override fun read(buffer:ByteArray,start:Int,length:Int):Int{
+   if(length==0)return 0
+   while(!closed&&offset>=packet.size){
+    if(!active())return -1
+    val frame=next(delivered)
+    if(frame==null){
+     if(System.currentTimeMillis()-activity>8500)return -1
+     try{Thread.sleep(20)}catch(_:InterruptedException){return -1}
+     continue
+    }
+    delivered=frame.time
+    activity=System.currentTimeMillis()
+    packet=ByteBuffer.allocate(4+frame.jpeg.size).putInt(frame.jpeg.size).put(frame.jpeg).array()
+    offset=0
+   }
+   if(closed)return -1
+   val count=minOf(length,packet.size-offset)
+   packet.copyInto(buffer,start,offset,offset+count)
+   offset+=count
+   return count
+  }
+  override fun close(){closed=true}
+ }

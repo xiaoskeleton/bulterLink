@@ -7,6 +7,7 @@ import{renameSync}from'node:fs';
 import http from 'node:http';
 import {attachUiChannel} from './ui-channel.mjs';
 import {localPreviewUrl,streamLocalPreview} from './live-preview.mjs';
+import {meshPreviewPath,clientViewerPath,pipePreview,previewSource,serveMeshPreview} from './preview-stream.mjs';
 import {once} from 'node:events';
 import path from 'node:path';
 import os from 'node:os';
@@ -20,7 +21,7 @@ import {HomeNode} from './node.mjs';
 import {PresentationBundle} from './presentation-bundle.mjs';
 import {WebDevelopment} from './web-development.mjs';
 import {safePath} from './store.mjs';
-import {manageInternetAccess,householdClientPath,householdClient,householdCameraPath,householdCameraUpload} from './internet-access.mjs';
+import {manageInternetAccess,householdClientPath,householdClient,householdCameraPath,householdCameraUpload,householdPreviewDownload} from './internet-access.mjs';
 export async function readBody(req,limit=4000000){const chunks=[];let bytes=0;for await(const chunk of req){bytes+=chunk.length;if(bytes>limit)throw Error('请求内容过大');chunks.push(chunk)}return Buffer.concat(chunks)}
 const json=(res,value,status=200)=>{const data=JSON.stringify(value);res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(data)};
 export async function createServers(node,{uiPort=18900,meshPort=node.meshPort,uiHost='127.0.0.1',meshHost='0.0.0.0',watchNetwork=false,readNetwork}={}){
@@ -34,7 +35,7 @@ export async function createServers(node,{uiPort=18900,meshPort=node.meshPort,ui
  const uiAssets=()=>presentation.active()?.dir||assets;
  const uiVersion=()=>Math.max(...[uiAssets(),web].flatMap(dir=>readdirSync(dir).filter(f=>/\.(js|css|html)$/.test(f)).map(f=>statSync(path.join(dir,f)).mtimeMs)));
  const internet=manageInternetAccess(()=>node,readBody);
- const mesh=http.createServer(async(req,res)=>{const url=new URL(req.url,'http://mesh');if(req.url===householdClientPath)return householdClient(node,req,res,readBody);if(req.url===householdCameraPath)return householdCameraUpload(node,req,res);if(node.networkEnvironment?.blocked){json(res,{error:networkPauseMessage},503);return}if(node.membership.status().removed){json(res,{error:'终端已从家庭组网中移出'},403);return}if(isEnrollmentPath(url.pathname)){
+ const mesh=http.createServer(async(req,res)=>{const url=new URL(req.url,'http://mesh');if(req.url===householdClientPath)return householdClient(node,req,res,readBody);if(req.url===householdCameraPath)return householdCameraUpload(node,req,res);if(req.url===clientViewerPath)return householdPreviewDownload(node,req,res,readBody);if(node.networkEnvironment?.blocked){json(res,{error:networkPauseMessage},503);return}if(node.membership.status().removed){json(res,{error:'终端已从家庭组网中移出'},403);return}if(req.url===meshPreviewPath)return serveMeshPreview(node,req,res,readBody);if(isEnrollmentPath(url.pathname)){
   try{
    if(req.method!=='POST'){json(res,{error:'仅允许 POST'},405);return}
    json(res,await node.enrollment.acceptHttp(url.pathname,req.socket.remoteAddress,JSON.parse((await readBody(req,8192)).toString())));
@@ -106,23 +107,10 @@ export async function createServers(node,{uiPort=18900,meshPort=node.meshPort,ui
   return;
  }
  if(url.pathname==='/ui/terminal-preview'&&req.method==='GET'){
-  const device=url.searchParams.get('device'),active=node;
-  active.enrollment.requestClientPreview(device);
-  res.writeHead(200,{'Content-Type':'multipart/x-mixed-replace; boundary=frame','Cache-Control':'no-store'});
-  res.flushHeaders();
-  let last=0;
-  const timer=setInterval(()=>{
-   try{
-    if(active!==node||active.networkEnvironment?.blocked||!active.running){res.end();return}
-    const frame=active.enrollment.requestClientPreview(device);
-    if(!frame||frame.stamp<=last||res.writableLength>700000)return;
-    last=frame.stamp;
-    const jpeg=Buffer.from(frame.jpeg,'base64');
-    res.write('--frame\r\nContent-Type: image/jpeg\r\nContent-Length: '+jpeg.length+'\r\n\r\n');
-    res.write(jpeg);res.write('\r\n');
-   }catch{res.end()}
-  },160);
-  res.once('close',()=>clearInterval(timer));
+  const active=node,device=url.searchParams.get('device');
+  const stream=previewSource(active,device);
+  await pipePreview(res,stream,{format:url.searchParams.get('format')==='length'?'length':'mjpeg',
+   available:()=>active===node&&active.running&&!active.networkEnvironment?.blocked});
   return;
  }
  if(url.pathname==='/ui/live-video'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'multipart/x-mixed-replace; boundary=frame','Cache-Control':'no-store','Connection':'keep-alive'});res.flushHeaders();const send=jpeg=>{if(res.destroyed||res.writableLength>1500000)return;res.write('--frame\r\nContent-Type: image/jpeg\r\nContent-Length: '+jpeg.length+'\r\n\r\n');res.write(jpeg);res.write('\r\n')};try{send(Buffer.from(node.media.preview().jpeg,'base64'))}catch{}node.events.on('video-frame',send);res.once('close',()=>node.events.off('video-frame',send));return}

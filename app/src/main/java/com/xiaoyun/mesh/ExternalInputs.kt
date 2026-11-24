@@ -26,6 +26,7 @@ class ExternalFeed(val node:MeshNode,val config:JSONObject):VideoFeed{
  }
  @Synchronized override fun window(start:Long,end:Long)=frames.filter{it.time in start..end}.toList()
  @Synchronized override fun frame(persist:Boolean):JSONObject{val image=(if(persist)last else preview)?:throw Exception(error.ifBlank{"外部摄像头正在连接"});require(System.currentTimeMillis()-image.time<5000){"外部画面已中断"};val result=JSONObject().put("camera",sourceId).put("owner_node_id",node.id).put("captured_at",Instant.ofEpochMilli(image.time).toString()).put("clock_basis","received_at_processor").put("jpeg",android.util.Base64.encodeToString(image.jpeg,android.util.Base64.NO_WRAP));if(persist)result.put("file",node.frameStore.save(image.time,image.jpeg,sourceId).name);return result}
+ fun latestPreview(after:Long)=preview?.takeIf{running&&it.time>after}
  fun status()=JSONObject().put("id",sourceId).put("name",config.optString("name",sourceId)).put("room",config.optString("room")).put("owner_node_id",node.id).put("online",running||audio?.running==true).put("camera",config.optString("videoUrl").isNotBlank()).put("audio_input",audio!=null).put("microphone_active",audio?.let{it.running&&it.transcribing}==true).put("capture",(recorder?.status()?:JSONObject()).put("state",if(error.isNotBlank())"异常"else if(running)"正常"else"连接中").put("error",error)).put("clock_basis","received_at_processor")
  fun close(){active=false;connection?.close();audio?.stop();audio?.dialogue?.pause();recorder?.close();recorder=null;synchronized(this){frames.clear();preview=null;last=null}}
 }

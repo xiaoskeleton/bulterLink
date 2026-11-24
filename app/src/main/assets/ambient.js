@@ -93,7 +93,7 @@ function standbyPlaylistEditor(panel,select,selection,rerender){
  panel.append(list);
 }
 const faceActions=['calm','look-left','happy','curious','look-right','wink','squint','laugh','surprised','nod','sleepy','double-blink','scan','calm'];
-let faceAction=0,faceNext=0,standbyMode='',standbyFrameBusy=false,standbyFrameAt=0;
+let faceAction=0,faceNext=0,standbyMode='';
 standby=function(){
  const mode=standbyEffectiveMode();if(mode==='none')return;
  const panel=$('#standby');if(!panel.hidden&&standbyMode===mode)return;
@@ -108,14 +108,13 @@ standby=function(){
    const visibility=new MutationObserver(()=>{if(panel.hidden||!picture.isConnected){clearTerminalPreview(picture);visibility.disconnect()}});
    visibility.observe(panel,{attributes:true,attributeFilter:['hidden'],childList:true});
   }
-  panel.append(picture);appendLiveCaptions(panel,state?.id);standbyFrameAt=0;
+  panel.append(picture);appendLiveCaptions(panel,state?.id);
  }
  panel.hidden=false;if(standbyPlaylistModes.includes(mode))startStandbyPlaylist(panel,mode,undefined,mode==='scenery'?(standbyPlaylistSettings().scenerySeconds||12):undefined);panel.onclick=()=>{panel.hidden=true;lastTouch=Date.now()};
 };
 setInterval(async()=>{
  const panel=$('#standby');if(panel.hidden)return;
  if(standbyMode==='eyes'&&!['thinking','speaking','listening'].includes(document.body?.dataset?.voice)&&Date.now()>=faceNext){panel.dataset.mood=faceActions[faceAction++%faceActions.length];faceNext=Date.now()+4000+(faceAction%3)*1200}
- if(standbyMode==='camera'&&!document.querySelector('#standby-camera[data-stream]')&&!standbyFrameBusy&&Date.now()-standbyFrameAt>2000){standbyFrameBusy=true;standbyFrameAt=Date.now();try{const r=await api('camera.preview');const img=$('#standby-camera');if(img&&!panel.hidden)img.src='data:image/jpeg;base64,'+r.jpeg}catch{}finally{standbyFrameBusy=false}}
 },700);
 const previousHomeEvent=window.homeEvent;
 window.homeEvent=event=>{previousHomeEvent(event);if(event.type==='voice_stage'){document.body.dataset.voice=event.stage;$('#standby').dataset.mood=event.stage==='thinking'?'focused':event.stage==='speaking'?'laugh':'calm'}if(event.type==='listening'){document.body.dataset.voice=Number(event.until)>Date.now()?'listening':'idle';$('#standby').dataset.mood='curious'}};

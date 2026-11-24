@@ -244,7 +244,10 @@ final class MeshNode {
 
     private func startMesh() throws {
         guard !running, !removed(id) else { return }
-        try network.start(name: "Xiaoyun-" + id.prefix(8), port: port) { [weak self] path, auth, data in
+        try network.start(name: "Xiaoyun-" + id.prefix(8), port: port, preview: { [weak self] authorization, data in
+            guard let self else { throw MeshError("终端已关闭") }
+            return try self.servePreview(authorization, data)
+        }) { [weak self] path, auth, data in
             guard let self else { return (400, Data()) }
             return await self.serve(path, authorization: auth, data: data)
         }
@@ -417,6 +420,52 @@ final class MeshNode {
         return page.merging(["id": id, "ack": sent, "resources": resources(), "members": members.sorted()]) { _, new in new }
     }
 
+    func localPreviewFrame() throws -> Fields {
+        try media.preview(source:id)
+    }
+
+    func viewCamera(_ source: String, selfCamera: Bool, frame: (Fields) async -> Void) async throws {
+        if selfCamera || source == id {
+            var stamp = ""
+            while !Task.isCancelled {
+                if let item = try? localPreviewFrame(), let next = item["captured_at"] as? String, next != stamp {
+                    stamp = next
+                    await frame(item)
+                }
+                try await Task.sleep(for:.milliseconds(66))
+            }
+            return
+        }
+        let config = try store.value("config/inputs")
+        let sources = config?["sources"] as? [Fields] ?? []
+        let owner = sources.first(where:{ $0["id"] as? String == source })?["processorNode"] as? String ?? source
+        guard let family, let peer = live.first(where: {
+            $0.1.id == owner || ($0.1.resources["external_inputs"] as? [Fields])?.contains(where: {
+                $0["id"] as? String == source && $0["online"] as? Bool == true
+            }) == true
+        }), peer.1.resources["preview_stream"] as? Int == 1 else { throw MeshError("来源终端需要更新后才能查看实时流") }
+        try await MeshTransport.preview(peer.0,path:"/preview/stream",crypto:MeshCrypto(family),
+            selection:["_sender":id,"source":source],familyAuthorization:true,frame:frame)
+    }
+
+    private func servePreview(_ authorization: String?, _ data: Data) throws -> MeshPreviewPackets {
+        guard running, !networkBlocked, let family else { throw MeshError("家庭网络暂未就绪") }
+        let path = "/preview/stream", crypto = MeshCrypto(family)
+        guard authorization == "Bearer " + crypto.token else { throw MeshError("来源未授权") }
+        let (query, nonce) = try crypto.open(data, at:path)
+        guard let sender = query["_sender"] as? String, members.contains(sender), !removed(sender),
+              query["source"] as? String == id, incomingNonces.insert(nonce).inserted else { throw MeshError("来源未授权") }
+        nonceQueue.append(nonce)
+        if nonceQueue.count > 4096 { incomingNonces.remove(nonceQueue.removeFirst()) }
+        var stamp = ""
+        return { [weak self] in
+            guard let self, running, !networkBlocked, self.family == family, !removed(sender)
+            else { throw MeshError("家庭连接已结束") }
+            guard let frame = try? localPreviewFrame(), let current = frame["captured_at"] as? String, current != stamp else { return nil }
+            stamp = current
+            return try crypto.seal(frame, at:path + ":frame")
+        }
+    }
     private func serve(_ path: String, authorization: String?, data: Data) async -> (Int, Data) {
         guard running, let family, !removed(id) else { return (401, Data()) }
         let crypto = MeshCrypto(family)
@@ -617,7 +666,7 @@ final class MeshNode {
     }
 
     private func resources() -> Fields {
-        let own: Fields = ["night_screen": true, "night_inputs": nightInputs(), "node_id": id, "platform": "ios", "name": name, "service_running": running,
+        let own: Fields = ["night_screen": true, "night_inputs": nightInputs(), "node_id": id, "platform": "ios", "preview_stream":1, "name": name, "service_running": running,
                            "capacity": ["score": 0], "agent": false, "room_id": roomID(), "voice_claim_vote": false,
                            "video_enabled": videoConfig()["enabled"] ?? false]
         return own.merging(media.resources) { _, new in new }

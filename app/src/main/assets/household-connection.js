@@ -164,16 +164,12 @@
    const previous=captureAck;
    const report=await readCapture();
    if(!report)return;
-   let frame;
-   if(native&&previewRequested){
+   if(previewRequested){
     await request({operation:'device.capture.uplink',address:route.address,configuration:route.configuration,
      data:{enabled:report.capture?.running===true}});
-   }else if(previewRequested&&report.capture?.running){
-    const next=await request({operation:'device.capture.preview'});
-    if(next.jpeg)frame={jpeg:next.jpeg,captured_at:next.captured_at};
    }
    const result=await exchange(route.address,'device.capture.poll',
-    {capture_status:report,ack:previous,frame},route.configuration);
+    {capture_status:report,ack:previous},route.configuration);
    if(currentRoute!==route)return;
    previewRequested=result.preview===true;
    if(result.action&&result.action.id!==captureAck?.id){
@@ -185,7 +181,7 @@
     refreshRoute();
    }
   }catch{}finally{
-   setTimeout(pollCapture,previewRequested&&!native?180:interval);
+   setTimeout(pollCapture,interval);
   }
  }
  setTimeout(pollCapture,750);

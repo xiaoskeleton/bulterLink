@@ -14,6 +14,9 @@ private final class IOSInternetClient {
     private let path = "/household-client/v1"
     private var running = false
     private var captureRestored = false
+    private var viewerGateway: URL?
+    private var previewPublisher: Task<Void, Never>?
+    private var publishUntil = Date.distantPast
 
     func request(_ operation: String, _ data: Fields, view: WKWebView?, addresses: [String]) async throws -> Fields {
         var saved = UserDefaults.standard.dictionary(forKey: profileKey) ?? [:]
@@ -87,9 +90,39 @@ private final class IOSInternetClient {
         let reply = try await MeshTransport.call(base,path,packet,timeout:["connect.status", "device.capture.poll"].contains(operation) ? 3 : 110)
         var response = try crypto.open(encoded(reply),at:path+":reply").0
         guard response.removeValue(forKey:"nonce") as? String == nonce else { throw MeshError("家庭连接响应无效") }
+        if operation == "state", response["error"] == nil { viewerGateway = base }
         return response
     }
 
+    private func cameraConnection() throws -> (URL, MeshCrypto, String) {
+        let saved = UserDefaults.standard.dictionary(forKey:profileKey) ?? [:]
+        guard let viewerGateway, let name = saved["networkName"] as? String, let secret = saved["networkSecret"] as? String,
+              let proof = UserDefaults.standard.string(forKey:proofKey),
+              UserDefaults.standard.bool(forKey:approvedKey) else { throw MeshError("家庭画面接入尚未就绪") }
+        return (viewerGateway,MeshCrypto(digest(["butlermesh-household-client-v1",name,secret].joined(separator:"\n"))),proof)
+    }
+
+    func viewCamera(_ source: String, frame: (Fields) async -> Void) async throws {
+        let (gateway,crypto,proof) = try cameraConnection()
+        try await MeshTransport.preview(gateway,path:path+"/preview",crypto:crypto,
+            selection:["source":source,"proof":proof,"at":now()],familyAuthorization:false,frame:frame)
+    }
+
+    func publishCamera(_ enabled: Bool, node: MeshNode) throws -> Fields {
+        if !enabled { publishUntil = .distantPast; return ["stream":true] }
+        let (gateway,crypto,proof) = try cameraConnection()
+        publishUntil = Date().addingTimeInterval(1.7)
+        if previewPublisher == nil {
+            previewPublisher = Task { [weak self, weak node] in
+                guard let self, let node else { return }
+                defer { previewPublisher = nil }
+                try? await MeshTransport.uploadPreview(gateway,path:path+"/camera",crypto:crypto,
+                    first:["proof":proof,"at":now()],next:{ try? node.localPreviewFrame() },
+                    active:{ Date() < self.publishUntil })
+            }
+        }
+        return ["stream":true]
+    }
     private func open(_ configuration: String) throws {
         if running { return }
         #if EASYTIER_EMBEDDED
@@ -244,6 +277,7 @@ private struct HouseholdWeb: UIViewRepresentable {
         private let builtin: URL
         private let presentation: IOSPresentationBundle
         private var pendingPreview: (sender: String, payload: Fields)?
+        private var streamingPreviews: [String: Task<Void,Never>] = [:]
 
         init(node: MeshNode, assets: URL) {
             self.node = node
@@ -258,6 +292,28 @@ private struct HouseholdWeb: UIViewRepresentable {
             webView.loadFileURL(entry, allowingReadAccessTo: root)
         }
 
+        private func beginCameraPreview(_ data: Fields, web: WKWebView?) throws -> Fields {
+            guard let web, let session = data["session"] as? String, session.count <= 100,
+                  let source = data["device"] as? String, source.count <= 100 else { throw MeshError("机位参数无效") }
+            if let active = streamingPreviews.removeValue(forKey:session) { active.cancel() }
+            guard streamingPreviews.count < 8 else { throw MeshError("同时打开的预览过多") }
+            streamingPreviews[session] = Task { [weak self, weak web] in
+                guard let self else { return }
+                defer { streamingPreviews.removeValue(forKey:session) }
+                let emit: (Fields) async -> Void = { packet in
+                    guard let web, !Task.isCancelled,
+                          let payload = try? encoded(packet) else { return }
+                    _ = try? await web.callAsyncJavaScript("window.nativeCameraFrame?.(id,JSON.parse(frame))",
+                        arguments:["id":session,"frame":String(decoding:payload,as:UTF8.self)],in:nil,in:.page)
+                }
+                do {
+                    if data["gateway"] as? Bool == true { try await internetClient.viewCamera(source,frame:emit) }
+                    else { try await node.viewCamera(source,selfCamera:data["self"] as? Bool == true,frame:emit) }
+                    if !Task.isCancelled { await emit(["ended":true]) }
+                } catch { if !Task.isCancelled { await emit(["error":error.localizedDescription]) } }
+            }
+            return ["opened":true]
+        }
         func userContentController(_ userContentController: WKUserContentController,
                                    didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
             guard message.frameInfo.isMainFrame, allowed(message.frameInfo.request.url),
@@ -270,7 +326,15 @@ private struct HouseholdWeb: UIViewRepresentable {
                 let result: Fields
                 do {
                     let data = try object(Data(body.utf8))
-                    if op == "internet.client.exchange",
+                    if op == "preview.open" {
+                        result = try beginCameraPreview(data,web:message.webView)
+                    } else if op == "preview.close" {
+                        if let session = data["session"] as? String { streamingPreviews.removeValue(forKey:session)?.cancel() }
+                        result = ["closed":true]
+                    } else if op == "internet.client.exchange", data["operation"] as? String == "device.capture.uplink" {
+                        let enabled = (data["data"] as? Fields)?["enabled"] as? Bool == true
+                        result = try internetClient.publishCamera(enabled,node:node)
+                    } else if op == "internet.client.exchange",
                        let capture = data["operation"] as? String,
                        ["device.capture.status", "device.capture.set", "device.capture.preview"].contains(capture) {
                         result = try await self.internetClient.camera(capture, data["data"] as? Fields ?? [:], node:node)

@@ -24,6 +24,7 @@ internal class InternetClient(activity: Activity, private val node: MeshNode) {
     @Volatile private var uploading=false
     private var running = false
     private var captureRestored = false
+    @Volatile private var viewerGateway: String? = null
 
     private fun saved() = JSONObject(profile.getString("profile", "{}") ?: "{}")
 
@@ -184,6 +185,11 @@ internal class InternetClient(activity: Activity, private val node: MeshNode) {
         return JSONObject().put("stream",true)
     }
 
+    fun openCameraViewer(source:String):java.io.InputStream {
+        val gateway=viewerGateway?:error("家庭接入正在连接")
+        return sealedCameraStream(gateway,clientViewerPath,box(),
+            JSONObject().put("source",source).put("proof",proof()).put("at",System.currentTimeMillis()),false)
+    }
     private fun exchange(input: JSONObject): JSONObject {
         val operation = input.getString("operation")
         if(operation=="device.capture.uplink")return publish(input)
@@ -209,6 +215,7 @@ internal class InternetClient(activity: Activity, private val node: MeshNode) {
             check(connection.responseCode == 200) { "家庭连接暂不可用" }
             val response = box.open(JSONObject(connection.inputStream.bufferedReader().use { it.readText() }), "$path:reply")
             require(response.remove("nonce") == nonce) { "家庭连接响应无效" }
+            if(operation=="state"&&!response.has("error"))viewerGateway=base
             return response
         } finally {
             connection.disconnect()

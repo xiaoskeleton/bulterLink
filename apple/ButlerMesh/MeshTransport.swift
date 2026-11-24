@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Network
 import Security
 
 struct MeshError: LocalizedError {
@@ -79,6 +80,58 @@ struct MeshTransport {
         return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
     }()
 
+    @MainActor
+    static func uploadPreview(_ origin: URL, path: String, crypto: MeshCrypto, first: Fields,
+                              next: () throws -> Fields?, active: () -> Bool) async throws {
+        guard let host = origin.host, let port = origin.port, let endpoint = NWEndpoint.Port(rawValue:UInt16(port))
+        else { throw MeshError("视频网关地址无效") }
+        let connection = NWConnection(host:NWEndpoint.Host(host),port:endpoint,using:.tcp)
+        connection.start(queue:.global(qos:.utility))
+        defer { connection.cancel() }
+        func write(_ data: Data) async throws {
+            try await withCheckedThrowingContinuation { (resume: CheckedContinuation<Void, Error>) in
+                connection.send(content:data,completion:.contentProcessed { error in
+                    if let error { resume.resume(throwing:error) } else { resume.resume() }
+                })
+            }
+        }
+        func send(_ value: Fields) async throws {
+            let body = try crypto.seal(value,at:path) + Data([10])
+            let prefix = Data((String(body.count,radix:16)+"\r\n").utf8)
+            try await write(prefix + body + Data([13,10]))
+        }
+        let header = "POST \(path) HTTP/1.1\r\nHost: \(host):\(port)\r\n" +
+            "Transfer-Encoding: chunked\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n"
+        try await write(Data(header.utf8))
+        try await send(first)
+        let until = Date().addingTimeInterval(10)
+        var stamp = ""
+        while active() && !Task.isCancelled && Date() < until {
+            if let item = try next(), let date = item["captured_at"] as? String, date != stamp {
+                stamp = date
+                try await send(item)
+            }
+            try await Task.sleep(for:.milliseconds(132))
+        }
+        try await write(Data("0\r\n\r\n".utf8))
+    }
+    @MainActor
+    static func preview(_ origin: URL, path: String, crypto: MeshCrypto, selection: Fields,
+                        familyAuthorization: Bool, frame: (Fields) async -> Void) async throws {
+        var request = URLRequest(url: origin.appendingPathComponent(String(path.dropFirst())), timeoutInterval: 12)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if familyAuthorization { request.setValue("Bearer " + crypto.token, forHTTPHeaderField: "Authorization") }
+        request.httpBody = try crypto.seal(selection, at: path)
+        let (bytes, answer) = try await session.bytes(for: request)
+        guard (answer as? HTTPURLResponse)?.statusCode == 200 else { throw MeshError("来源终端的视频流暂未就绪") }
+        for try await line in bytes.lines {
+            try Task.checkCancellation()
+            guard !line.isEmpty, line.utf8.count <= 750_000 else { continue }
+            let (packet, _) = try crypto.open(Data(line.utf8), at: path + ":frame")
+            await frame(packet)
+        }
+    }
     static func call(_ peer: URL, _ path: String, _ fields: Fields, family: String? = nil,
                      sender: String = "", timeout: TimeInterval = 7) async throws -> Fields {
         let url = peer.appendingPathComponent(String(path.dropFirst()))

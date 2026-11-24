@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Network
+typealias MeshPreviewPackets = @MainActor () throws -> Data?
 
 @MainActor
 final class MeshNetwork: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
@@ -45,6 +46,7 @@ final class MeshNetwork: NSObject, NetServiceBrowserDelegate, NetServiceDelegate
     var onFailure: ((String) -> Void)?
 
     func start(name: String, port: UInt16,
+               preview: @escaping (String?, Data) throws -> MeshPreviewPackets,
                handler: @escaping (String, String?, Data) async -> (Int, Data)) throws {
         guard listener == nil else { return }
         guard let networkPort = NWEndpoint.Port(rawValue: port) else { throw MeshError("组网端口无效") }
@@ -62,7 +64,7 @@ final class MeshNetwork: NSObject, NetServiceBrowserDelegate, NetServiceDelegate
                     return
                 }
                 let key = ObjectIdentifier(connection)
-                let peer = HTTPPeer(connection: connection, handler: handler) { [weak self] in
+                let peer = HTTPPeer(connection: connection, preview: preview, handler: handler) { [weak self] in
                     self?.clients.removeValue(forKey: key)
                 }
                 self.clients[key] = peer
@@ -147,16 +149,20 @@ final class MeshNetwork: NSObject, NetServiceBrowserDelegate, NetServiceDelegate
 @MainActor
 private final class HTTPPeer {
     private let connection: NWConnection
+    private let preview: (String?, Data) throws -> MeshPreviewPackets
+    private var streaming: Task<Void, Never>?
     private let handler: (String, String?, Data) async -> (Int, Data)
     private let onClose: () -> Void
     private var buffer = Data()
     private var timer: Task<Void, Never>?
     private var closed = false
 
-    init(connection: NWConnection, handler: @escaping (String, String?, Data) async -> (Int, Data),
+    init(connection: NWConnection, preview: @escaping (String?, Data) throws -> MeshPreviewPackets,
+         handler: @escaping (String, String?, Data) async -> (Int, Data),
          onClose: @escaping () -> Void) {
         self.connection = connection
         self.handler = handler
+        self.preview = preview
         self.onClose = onClose
     }
 
@@ -173,6 +179,7 @@ private final class HTTPPeer {
         guard !closed else { return }
         closed = true
         timer?.cancel()
+        streaming?.cancel()
         connection.cancel()
         onClose()
     }
@@ -219,6 +226,11 @@ private final class HTTPPeer {
         let body = Data(buffer[separator.upperBound..<end])
         let path = String(request[1])
         let authorization = headers["authorization"]
+        if path == "/preview/stream" {
+            do { startPreview(try preview(authorization, body)) }
+            catch { send(401, Data()) }
+            return true
+        }
         Task { [weak self] in
             guard let self else { return }
             let result = await handler(path, authorization, body)
@@ -227,6 +239,31 @@ private final class HTTPPeer {
         return true
     }
 
+    private func startPreview(_ packets: @escaping MeshPreviewPackets) {
+        streaming = Task { [weak self] in
+            guard let self else { return }
+            defer { cancel() }
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+            guard await write(Data(head.utf8)) else { return }
+            var sent = Date()
+            while !Task.isCancelled && Date().timeIntervalSince(sent) < 7 {
+                do {
+                    if let packet = try packets() {
+                        guard await write(packet + Data([10])) else { return }
+                        sent = Date()
+                    }
+                    try await Task.sleep(for:.milliseconds(66))
+                } catch { return }
+            }
+        }
+    }
+
+    private func write(_ data: Data) async -> Bool {
+        if closed { return false }
+        return await withCheckedContinuation { result in
+            connection.send(content:data,completion:.contentProcessed { error in result.resume(returning:error == nil) })
+        }
+    }
     private func send(_ status: Int, _ body: Data) {
         guard !closed else { return }
         let reason = status == 200 ? "OK" : status == 401 ? "Unauthorized" : "Bad Request"
