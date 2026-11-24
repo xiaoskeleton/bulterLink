@@ -124,7 +124,15 @@
     }
     const route=await lanRoute();
     if(route&&route.address!==currentRoute?.address){setRoute(route);refreshRoute()}
-    else if(!route&&currentRoute?.kind==='lan'){
+    else if(!route&&currentRoute){
+     const active=currentRoute;
+     if(active.kind==='internet'){
+      try{
+       const status=await exchange('','connect.status',{},active.configuration);
+       if(status.status==='joined'||status.status==='removed')return;
+      }catch{}
+     }
+     if(currentRoute!==active)return;
      setRoute(null);
      await fallback(local);
      refreshRoute();
