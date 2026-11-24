@@ -96,7 +96,7 @@ internal class LanEnrollment(private val node:MeshNode){
    .map{
     val id=it.getString("id")
     JSONObject().put("id",id).put("name",node.terminals.name(id,it.optString("name")))
-     .put("room_id",node.rooms.roomId(id)).put("room",node.rooms.location(id))
+     .put("room_id",node.rooms.roomId(id)).put("room",node.rooms.location(id,""))
    }.toList())
  }
  fun discover():JSONObject{
