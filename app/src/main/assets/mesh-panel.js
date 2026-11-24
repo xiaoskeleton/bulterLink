@@ -43,6 +43,66 @@ function terminalPreviewSource(s,t){
  if(s.desktop&&t.self&&t.resources?.capture?.background)return '/ui/live-video';
  return '';
 }
+const previewReaders=new WeakMap();
+function clearTerminalPreview(image){
+ const active=previewReaders.get(image);
+ if(active){
+  active.controller.abort();
+  if(active.url)URL.revokeObjectURL(active.url);
+  previewReaders.delete(image);
+ }
+ image.removeAttribute('src');
+}
+function attachTerminalPreview(image,source){
+ clearTerminalPreview(image);
+ if(source!=='/local-camera-stream'){
+  image.src=source;
+  return;
+ }
+ const active={controller:new AbortController(),url:''};
+ previewReaders.set(image,active);
+ let connected=false;
+ async function read(){
+  const keep=()=>image.isConnected&&previewReaders.get(image)===active;
+  for(let attempt=0;keep()&&attempt<6;attempt++){
+   try{
+    const response=await fetch(source,{cache:'no-store',signal:active.controller.signal});
+    if(!response.ok||!response.body)throw Error('本机摄像头正在启动');
+    const receiver=response.body.getReader();
+    let bytes=new Uint8Array();
+    try{
+     while(keep()){
+      const {done,value}=await receiver.read();
+      if(done)break;
+      const joined=new Uint8Array(bytes.length+value.length);
+      joined.set(bytes);joined.set(value,bytes.length);
+      let offset=0,jpeg;
+      while(joined.length-offset>=4){
+       const size=new DataView(joined.buffer,offset,4).getUint32(0);
+       if(!size||size>400000)throw Error('本机画面块无效');
+       if(joined.length-offset<4+size)break;
+       jpeg=joined.subarray(offset+4,offset+4+size);
+       offset+=4+size;
+      }
+      bytes=joined.slice(offset);
+      if(jpeg){
+       const previous=active.url;
+       active.url=URL.createObjectURL(new Blob([jpeg],{type:'image/jpeg'}));
+       image.src=active.url;
+       if(previous)URL.revokeObjectURL(previous);
+       connected=true;
+      }
+     }
+    }finally{await receiver.cancel().catch(()=>{})}
+   }catch{if(active.controller.signal.aborted)return}
+   if(connected)break;
+   await sleep(350);
+  }
+ }
+ requestAnimationFrame(()=>{if(image.isConnected)void read().finally(()=>{
+  if(!image.isConnected&&previewReaders.get(image)===active)clearTerminalPreview(image);
+ })});
+}
 function dashboardPreviewImage(s,t,large=false,allowStream=true){
  const alt=terminalDisplayName(s,t)+'实时监控画面';
  if(allowStream&&s.desktop&&t.external&&t.resources?.live_video&&window.desktopExternalPreview)
@@ -54,9 +114,9 @@ function dashboardPreviewImage(s,t,large=false,allowStream=true){
  const source=allowStream&&terminalPreviewSource(s,t);
  if(source){
   image.dataset.background='true';
-  image.src=source;
+  attachTerminalPreview(image,source);
   let retries=0;
-  image.onerror=()=>{if(retries++<4)setTimeout(()=>{if(image.isConnected)image.src=source+(source.includes('?')?'&':'?')+'retry='+retries},650)};
+  image.onerror=()=>{if(source!=='/local-camera-stream'&&retries++<4)setTimeout(()=>{if(image.isConnected)image.src=source+(source.includes('?')?'&':'?')+'retry='+retries},650)};
   image.onload=()=>{const stamp=image.parentElement?.querySelector('.frame-stamp');if(stamp)stamp.textContent='实时画面'};
  }else if(s.desktop&&t.self&&t.resources?.capture?.background){
   image.dataset.background='true';

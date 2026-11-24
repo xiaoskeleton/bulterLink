@@ -1,7 +1,7 @@
 (function(){
  const native=window.InternetClientHost,apple=window.webkit?.messageHandlers?.butler;
  if(!native&&!apple)return;
- let localDeviceId=null, captureStatus=null;
+ let localDeviceId=null, captureStatus=null, startupConnection=null;
  let currentRoute=null, connecting=false, retryAt=0, attempt=0, blockedRevision=null, preference=null;
  const gateway=(op,data={})=>native?Promise.resolve(JSON.parse(native.request(op,JSON.stringify(data)))):localHouseholdApi('internet.client.'+op,data);
  const request=async(input)=>{
@@ -39,7 +39,9 @@
     const globe=document.createElementNS('http://www.w3.org/2000/svg','g');
     globe.classList.add('assistant-internet-globe');
     globe.setAttribute('aria-hidden','true');
-    globe.innerHTML='<circle cx="12.5" cy="11.4" r="3.9"/><ellipse cx="12.5" cy="11.4" rx="1.65" ry="3.9"/><path d="M8.7 11.4h7.6"/>';
+    const outline=svg.querySelector('path').getBBox();
+    globe.setAttribute('transform','translate('+(outline.x+outline.width/2)+' '+(outline.y+outline.height/2)+')');
+    globe.innerHTML='<circle r="3.7"/><ellipse rx="1.65" ry="3.7"/><path d="M-3.7 0h7.4"/>';
     svg.append(globe);
    }
   }else{
@@ -92,7 +94,7 @@
   return null;
  }
  function refreshRoute(){if(typeof render==='function')void render({force:true})}
- async function fallback(snapshot){
+ async function fallback(snapshot,startup=false){
   if(connecting||Date.now()<retryAt)return;
   const revision=snapshot.network_environment?.revision??'onboarding';
   if(blockedRevision===revision)return;
@@ -102,10 +104,12 @@
   if(!configuration||connecting||blockedRevision===revision)return;
   connecting=true;
   const ticket=++attempt;
-  prompt(()=>{
+  const cancel=()=>{
    ++attempt;blockedRevision=revision;connecting=false;
-   closePrompt();void gateway('stop');refreshRoute();
-  });
+   closePrompt();void gateway('stop');
+   if(!startup)refreshRoute();
+  };
+  const notice=startup?setTimeout(()=>{if(ticket===attempt)prompt(cancel)},700):(prompt(cancel),null);
   try{
    const next=await select(configuration,ticket);
    if(ticket!==attempt)return;
@@ -114,9 +118,9 @@
     void gateway('stop');
     return;
    }
-   setRoute(next);await gateway('approved');refreshRoute();
+   setRoute(next);await gateway('approved');if(!startup)refreshRoute();
   }catch{retryAt=Date.now()+15000}
-  finally{if(ticket===attempt){connecting=false;closePrompt()}}
+  finally{clearTimeout(notice);if(ticket===attempt){connecting=false;closePrompt()}}
  }
  async function pollLan(){
   if(document.hidden||!currentRoute||connecting)return;
@@ -189,6 +193,7 @@
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)void pollLan()});
  window.householdConnection={
   gateway,
+  retry(){blockedRevision=null;retryAt=0;refreshRoute()},
   async connect(profile,name,onStatus){
    const configuration=MeshRules.mobileInternetConfiguration(profile);
    const saved=await gateway('save',{profile});
@@ -260,6 +265,13 @@
     }
    }
    const snapshot=await localHouseholdApi(operation,data);
+   if(operation==='state'&&snapshot.onboarding?.required&&!snapshot.membership?.removed&&
+      (await gateway('remembered')).approved){
+    if(!startupConnection)startupConnection=fallback(snapshot,true).finally(()=>{startupConnection=null});
+    await startupConnection;
+    if(currentRoute)return this.call(operation,data);
+    if(!snapshot.network_environment)return {...snapshot,onboarding:undefined,network_environment:{phase:'saved_connection',revision:'saved_connection'}};
+   }
    if(operation==='state'&&(snapshot.network_environment||snapshot.onboarding?.required||
       (snapshot.running!==false&&!snapshot.membership?.removed&&(snapshot.peers||[]).length>0&&
        !(snapshot.peers||[]).some(peer=>peer.trusted&&peer.online!==false))))

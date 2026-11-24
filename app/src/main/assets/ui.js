@@ -23,6 +23,18 @@ function householdNetworkDialog(network){
  dialog.dataset.revision=String(network.revision);
  dialog.setAttribute('aria-labelledby','household-network-title');
  dialog.addEventListener('cancel',event=>event.preventDefault());
+ if(network.phase==='saved_connection'){
+  const title=el('h2','家庭连接暂未恢复');title.id='household-network-title';
+  const actions=el('div',undefined,'household-network-actions');
+  actions.append(btn('重新连接',()=>window.householdConnection.retry(),'primary'),btn('互联网接入',()=>{
+   const panel=el('section');
+   dialog.replaceChildren(panel);
+   showInternetAccess(panel,()=>{dialog.remove();render({force:true})});
+  }));
+  dialog.append(title,el('p','已保存家庭连接。检查当前网络后，可以重新连接。'),actions);
+  document.body.append(dialog);dialog.showModal();
+  return true;
+ }
  const checking=network.phase==='checking',repair=network.phase==='repair';
  const title=el('h2',checking?'正在检查家庭网络':repair?'等待原网络恢复':'家庭网络发生变化');
  title.id='household-network-title';

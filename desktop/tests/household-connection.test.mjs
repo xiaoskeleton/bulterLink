@@ -37,7 +37,7 @@ function fixture() {
     el:element,btn:(label,click)=>{if(label==='取消')native.cancel=click;return element()},
     localHouseholdApi:async()=>local,
     MeshRules:{mobileInternetConfiguration:()=>'fixture'},
-    setInterval:callback=>{poll=callback},setTimeout(){},
+    setInterval:callback=>{poll=callback},setTimeout(){},clearTimeout(){},
     sleep:ms=>new Promise(resolve=>setTimeout(resolve,Math.min(ms,5))),
     render(){},console
   });
@@ -87,4 +87,16 @@ test('the current phone opens and reads its camera locally over an internet conn
   assert.equal(f.calls.some(call=>call.operation==='terminal.capture'),false);
   await f.client.call('camera.preview',{device:'another-camera'});
   assert.equal(f.calls.at(-1).operation,'camera.preview');
+});
+test('an approved installation awaits its saved family before returning startup state',async()=>{
+  const f=fixture();
+  const connected=await f.client.call('state',{});
+  assert.equal(connected.connection_transport,'internet');
+  assert.equal(connected.onboarding,undefined);
+
+  const offline=fixture();
+  offline.available(false);
+  const failed=await offline.client.call('state',{});
+  assert.equal(failed.onboarding,undefined);
+  assert.equal(failed.network_environment.phase,'saved_connection');
 });

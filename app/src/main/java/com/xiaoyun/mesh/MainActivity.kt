@@ -83,7 +83,7 @@ class MainActivity:Activity(){
     if(name=="local-camera-stream"&&request.method=="GET"){
      val active=MeshService.node?:node
      if(!active.running||!active.capture.running)return missingAsset()
-     return WebResourceResponse("multipart/x-mixed-replace; boundary=butler-frame",null,200,"OK",
+     return WebResourceResponse("application/octet-stream",null,200,"OK",
       mapOf("Cache-Control" to "no-store"),active.capture.previewStream())
     }
     val range=request.requestHeaders.entries.firstOrNull{it.key.equals("Range",ignoreCase=true)}?.value

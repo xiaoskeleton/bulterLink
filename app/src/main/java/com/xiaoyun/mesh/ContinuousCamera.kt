@@ -57,8 +57,7 @@ class ContinuousCamera(val node:MeshNode):VideoFeed{
      continue
     }
     delivered=frame.time
-    packet=("--butler-frame\r\nContent-Type: image/jpeg\r\nContent-Length: "+frame.jpeg.size+"\r\n\r\n").toByteArray()+
-     frame.jpeg+"\r\n".toByteArray()
+    packet=ByteBuffer.allocate(4+frame.jpeg.size).putInt(frame.jpeg.size).put(frame.jpeg).array()
     offset=0
    }
    if(closed)return -1

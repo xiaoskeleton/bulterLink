@@ -104,8 +104,8 @@ standby=function(){
   const current=state&&(state.terminals||[]).find(t=>t.id===state.id);
   const source=current&&terminalPreviewSource(state,current);
   if(source){
-   picture.dataset.stream='true';picture.src=source;
-   const visibility=new MutationObserver(()=>{if(panel.hidden||!picture.isConnected){picture.removeAttribute('src');visibility.disconnect()}});
+   picture.dataset.stream='true';attachTerminalPreview(picture,source);
+   const visibility=new MutationObserver(()=>{if(panel.hidden||!picture.isConnected){clearTerminalPreview(picture);visibility.disconnect()}});
    visibility.observe(panel,{attributes:true,attributeFilter:['hidden'],childList:true});
   }
   panel.append(picture);appendLiveCaptions(panel,state?.id);standbyFrameAt=0;
