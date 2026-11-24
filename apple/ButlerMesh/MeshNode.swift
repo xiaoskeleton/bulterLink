@@ -703,7 +703,9 @@ final class MeshNode {
             guard let row = entry as? Fields, row["access"] as? String == "internet",
                   row["status"] as? String == "active", let device = row["id"] as? String,
                   let name = row["name"] as? String else { return nil }
-            return ["id":device,"name":name]
+            let room = try store.value("room-assignments/" + device)?["room_id"] as? String ?? ""
+            let label = try store.value("terminal-labels/" + device)?["name"] as? String ?? name
+            return ["id":device,"name":label,"room_id":room]
         }
     }
 
@@ -762,6 +764,21 @@ final class MeshNode {
                 UIScreen.main.brightness = CGFloat(max(0.01, value))
             }
             return ["applied": true]
+        case "household.region.initialize":
+            if let existing = try store.value("config/household")?["weather_location"] as? Fields,
+               let name = existing["name"] as? String, !name.isEmpty { return ["location":existing] }
+            guard let url = rules.publicIPRegionEndpoint() else { return [:] }
+            let request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:5)
+            let (body,response) = try await URLSession.shared.data(for:request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  let location = rules.publicIPRegion(try object(body)) else { return [:] }
+            var household = try store.value("config/household") ?? [:]
+            if let existing = household["weather_location"] as? Fields,
+               let name = existing["name"] as? String, !name.isEmpty { return ["location":existing] }
+            household["weather_location"] = location
+            try store.put("config/household",household,node:id)
+            changed?()
+            return ["location":location]
         case "configure" where data["key"] as? String == "household":
             guard let value = data["value"] as? Fields, let weather = value["weather_location"] as? Fields,
                   let name = weather["name"] as? String, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

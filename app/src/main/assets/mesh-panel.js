@@ -27,7 +27,7 @@ async function renderMeshPanel(main,s){
   section.append(grid);list.append(section);
   return {room,section};
  });
- if(sections.length){main.append(tools);householdRoomNavigation(quick,list,sections)}
+ if(sections.length){main.append(tools);householdRoomNavigation(quick,list,sections,s.id+':terminals')}
  else list.append(el('p','暂无家庭终端','muted'));
  main.append(list);
 }

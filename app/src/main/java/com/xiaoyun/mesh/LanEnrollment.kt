@@ -93,7 +93,11 @@ internal class LanEnrollment(private val node:MeshNode){
   val members=node.store.prefix("mesh/members/",500)
   return JSONArray(members.keys().asSequence().mapNotNull{members.optJSONObject(it)}
    .filter{it.optString("access")=="internet"&&it.optString("status")=="active"}
-   .map{JSONObject().put("id",it.getString("id")).put("name",it.optString("name"))}.toList())
+   .map{
+    val id=it.getString("id")
+    JSONObject().put("id",id).put("name",node.terminals.name(id,it.optString("name")))
+     .put("room_id",node.rooms.roomId(id)).put("room",node.rooms.location(id))
+   }.toList())
  }
  fun discover():JSONObject{
   require(node.onboarding.required()){"此终端已加入家庭"}

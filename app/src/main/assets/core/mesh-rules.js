@@ -8,6 +8,15 @@
   }
 
   const rules = {
+    publicIPRegionEndpoint(){return 'https://ipwho.is/?lang=zh-CN&fields=success,city,region,latitude,longitude'},
+    publicIPRegion(reply){
+      if(reply?.success!==true||typeof reply.city!=='string'||!reply.city.trim()||reply.city.length>60||
+        !Number.isFinite(reply.latitude)||Math.abs(reply.latitude)>90||
+        !Number.isFinite(reply.longitude)||Math.abs(reply.longitude)>180)return null;
+      const city=reply.city.trim(),region=typeof reply.region==='string'?reply.region.trim():'';
+      return {name:region&&region!==city&&region.length+city.length<77?region+' '+city:city,
+        latitude:reply.latitude,longitude:reply.longitude,source:'public_ip'};
+    },
     mobileInternetConfiguration(profile){
      const privateIP=value=>{
       const ip=value.split('.').map(Number);

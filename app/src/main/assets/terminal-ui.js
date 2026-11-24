@@ -61,7 +61,9 @@ function terminalKind(name){return /打印|printer/i.test(name)?'printer':/秤|s
 function terminalArtByKind(kind){if(kind==='printer'||kind==='scale'){const shape=kind==='printer'?'<path d="M29 62V17h82v45" fill="#d9dfdf" stroke="#8e9a9e"/><path d="M16 49h108q5 0 5 6v52H11V55q0-6 5-6Z" fill="url(#product-metal)" stroke="#7e8e93"/><path d="M31 85h78v43H31z" fill="#ecf0ec" stroke="#bbc5c5"/><path d="M43 100h54m-54 8h54" stroke="#bec7c6"/><circle cx="113" cy="62" r="3" fill="#b9d98a"/>':'<rect x="19" y="20" width="102" height="106" rx="19" fill="url(#product-metal)" stroke="#a8b5b7"/><rect x="49" y="35" width="42" height="21" rx="3" fill="#485a61"/><path d="M31 72h20v32H31zM89 72h20v32H89z" fill="#adb9bb" opacity=".7"/>';return '<svg viewBox="0 0 140 140" class="product-vector" aria-hidden="true"><defs><linearGradient id="product-metal" x2="1" y2="1"><stop stop-color="#f1f4ee"/><stop offset=".5" stop-color="#d8dfde"/><stop offset="1" stop-color="#8d9d9e"/></linearGradient></defs>'+shape+'</svg>'}return '<span class="product-render product-'+kind+'" role="img" aria-label="设备类型示意"></span>'}
 function isHandheldTerminal(s){return !s.desktop&&['android','ios'].includes(s.resources?.platform)}
 async function terminalHome(main,s,knownDevices){
- main.classList.add('terminal-page');const [r,catalog]=await Promise.all([knownDevices||api('devices'),api('rooms.list')]),devices=r.devices||[];
+ main.classList.add('terminal-page');
+ const [r,catalog]=await Promise.all([knownDevices||api('devices'),api('rooms.list')]);
+ const devices=homeDashboardInventory(r,s);
  main.dataset.devicesSignature=homeDashboardDevicesSignature(r);
  const rooms=catalog.rooms||[],view=rooms.find(r=>r.id===s.room_id)||{id:s.room_id||'',name:s.room&&s.room!=='未知位置'?s.room:''},room=view.name;
  const inRoom=device=>view.id&&householdRoomId(device,rooms)===view.id;
@@ -80,7 +82,7 @@ async function terminalHome(main,s,knownDevices){
  const mobile=isHandheldTerminal(s);
  if(mobile){layout.classList.add('home-mobile-layout');grid.classList.add('home-device-lane');}
  layout.dataset.scrollKey='home-layout:'+view.id;grid.dataset.scrollKey='home-devices:'+view.id;
- const {ordered,hidden}=homeDashboardArrangement(shown,arrangement);
+ const {ordered,hidden}=homeDashboardArrangement(shown,arrangement,s.id,view.id);
  const candidates=devices.filter(device=>!inRoom(device)&&householdRoomId(device,rooms));
  const arrange=view.id&&(shown.length||candidates.length)?homeDashboardLayoutButton(view,ordered,hidden,extras,candidates,rooms,inRoom):null;
  const visible=ordered.filter(device=>!hidden.has(homeDashboardDeviceId(device)));
@@ -142,15 +144,25 @@ function homeDashboardThumbnails(grid,devices,roomId){
  resize.observe(grid);
  queue();return strip;
 }
+function homeDashboardInventory(inventory,s){
+ const devices=[...(inventory.devices||[])], ids=new Set(devices.map(homeDashboardDeviceId));
+ for(const terminal of s.internet_terminals||[]){
+  if(ids.has(terminal.id))continue;
+  devices.push({id:terminal.id,name:terminal.name,room:terminal.room,room_id:terminal.room_id,
+   source:'mesh-terminal',state:terminal.online?'在线':'unavailable',connectivity:terminal.online?'online':'offline',
+   terminal:{...terminal,resources:{capture_supported:false}}});
+ }
+ return devices;
+}
 function homeDashboardDeviceId(device){return device.did||device.id}
 function homeDashboardTerminalState(t){
  const r=t.resources||{},capture=r.capture||{};
- return [t.id,t.name,t.room,t.room_id,t.self,t.online,t.external,r.api_version,r.camera,r.preview,r.audio_input,r.enabled,
+ return [t.id,t.name,t.room,t.room_id,t.self,t.online,t.external,t.connection_transport,r.api_version,r.camera,r.preview,r.audio_input,r.enabled,
   r.recording,r.microphone_active,r.capture_desired,capture.running,capture.camera,capture.background];
 }
 function homeDashboardSnapshotSignature(s){
  return JSON.stringify([s.id,s.name,s.running,s.room,s.room_id,s.microphone,!!s.syncing,s.dashboard_layout,
-  (s.terminals||[]).map(homeDashboardTerminalState),
+  (s.terminals||[]).map(homeDashboardTerminalState),(s.internet_terminals||[]).map(homeDashboardTerminalState),
   ...['terminal_capture','device_cards','appearance','voice','household'].map(key=>s.data?.['config/'+key])]);
 }
 function homeDashboardDevicesSignature(result){
@@ -160,11 +172,20 @@ function homeDashboardDevicesSignature(result){
    (d.common_fields||[]).map(f=>[f.siid,f.piid,f.key,f.label,f.format,f.code,f.value,f.unit,f.range,f.access,f.value_list]),d.spec_actions
   ]]));
 }
-function homeDashboardArrangement(devices,settings){
- const ranks=new Map((settings.order||[]).map((id,index)=>[id,index]));
- const terminal=d=>householdDeviceGroup(d)===2;
- return {ordered:sortHouseholdDevices(devices).sort((a,b)=>(ranks.get(homeDashboardDeviceId(a))??Infinity)-(ranks.get(homeDashboardDeviceId(b))??Infinity)||Number(terminal(a))-Number(terminal(b))),
-  hidden:new Set(settings.hidden||[])};
+function homeDashboardArrangement(devices,settings,terminalId,roomId){
+ const key=terminalId&&roomId?'home-dashboard-device-order:'+terminalId+':'+roomId:'';
+ let remembered=[];
+ if(key)try{const value=JSON.parse(localStorage.getItem(key)||'[]');if(Array.isArray(value))remembered=value}catch{}
+ const ranks=new Map([...new Set([...(settings.order||[]),...remembered])].map((id,index)=>[id,index]));
+ const initial=sortHouseholdDevices(devices).sort((a,b)=>
+  Number(householdDeviceGroup(a)===2)-Number(householdDeviceGroup(b)===2));
+ const rank=device=>ranks.get(homeDashboardDeviceId(device))??Infinity;
+ const ordered=initial.sort((a,b)=>rank(a)-rank(b));
+ if(key){
+  const next=JSON.stringify(ordered.map(homeDashboardDeviceId));
+  if(next!==JSON.stringify(remembered))try{localStorage.setItem(key,next)}catch{}
+ }
+ return {ordered,hidden:new Set(settings.hidden||[])};
 }
 async function saveHomeDashboardLayout(view,order,hidden,extras){
  const result=await api('dashboard.layout.save',{room_id:view.id,order:order.map(homeDashboardDeviceId),hidden:[...hidden],extras:[...extras]});

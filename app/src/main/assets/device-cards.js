@@ -16,6 +16,7 @@ function homeDeviceCard(device){
  const tile=el('section',undefined,'card home-device');tile.dataset.kind=deviceLegacyKinds[kind]||kind;tile.dataset.deviceGroup=String(householdDeviceGroup(device));tile.dataset.online=String(!offline);tile.dataset.powered=String(powered);tile.title=device.name||device.id;
  const heading=el('div',undefined,'device-heading');heading.append(el('h3',device.name||device.id));
  const statusLine=el('p',status,'device-state');
+ if(terminal?.connection_transport==='internet')statusLine.append(el('span','互联网','terminal-internet-tag'));
  async function perform(control,action){if(tile.dataset.busy==='true')return;tile.dataset.busy='true';tile.setAttribute('aria-busy','true');control.disabled=true;const previous=statusLine.textContent;statusLine.textContent='正在执行…';try{await action();statusLine.textContent='正在确认状态…';scheduleRefresh()}catch(e){statusLine.textContent=previous;notify(e.message);throw e}finally{control.disabled=false;delete tile.dataset.busy;tile.removeAttribute('aria-busy')}}
  if(!deviceIsOffline(device)&&power)heading.append(devicePowerButton(device,power,perform));
  else{const dot=el('span',undefined,'device-state-dot');dot.title=offline?'设备离线':'已接入';heading.append(dot)}

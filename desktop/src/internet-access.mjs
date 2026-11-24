@@ -81,6 +81,7 @@ const householdCommands=new Set(`
  events.read events.query events.activities events.lifecycle household.recent household.data
  monitor.records monitor.frame monitor.tasks attention attention.stop rules.list rules.save rules.delete
  scene.map scene.baseline scene.baseline.frame scene.baseline.recalibrate camera.preview camera.snapshot
+ household.region.initialize
  recordings.list recordings.open recordings.protect inputs.list
  schedule.list schedule.history schedule.save schedule.finish schedule.cancel
  models.list model.limits.status usage.stats speech.status agent terminal.capture xiaomi.status xiaomi.check
@@ -116,6 +117,7 @@ export async function householdClient(node,req,res,readBody,transport='lan') {
     if(enrollment.status!=='joined')return send({error:'需要终端入网审批',enrollment:enrollment.status});
     const op=query.operation, data=query.data||{};
     const client=node.enrollment.clientIdentity(proof);
+    if(op==='onboarding.complete')return send({saved:true});
     if(op==='recordings.read.chunk'){
       if(!/^[A-Za-z0-9_.-]+\.(mp4|webm|mov)$/.test(data.file||'')||
          !/^[A-Za-z0-9_-]{1,100}$/.test(data.owner||'')||!node.store.value('recordings/index/'+data.owner+'/'+data.file))
@@ -132,7 +134,8 @@ export async function householdClient(node,req,res,readBody,transport='lan') {
       node.emit({type:'changed',key:'terminal-labels/'+client.id});
       return send({saved:true,device:client.id,name});
     }
-    if(op==='configure'&&!['assistant','voice','video','monitor','archive','pipeline','model_routes','tts','appearance'].includes(data.key))
+    if(op==='configure'&&!['assistant','voice','video','monitor','archive','pipeline','model_routes','tts','appearance','standby'].includes(data.key)&&
+        !(data.key==='household'&&data.patch===true&&Object.keys(data.value||{}).join()==='weather_location'))
       throw Error('此设置需要在对应终端上修改');
     if((typeof data!=='object'||Array.isArray(data))||!householdCommands.has(op)&&!['ha','miio'].includes(op))throw Error('此操作需要在对应终端上执行');
     if(op==='ha'&&!/^(states(?:\/[a-z0-9_]+\.[a-z0-9_]+)?|services\/(?:light|switch|fan|humidifier|media_player|climate|cover|lock|vacuum|water_heater|valve|button|number|select|input_boolean|input_number|input_select)\/[a-z0-9_]+)$/.test(data.path||''))
@@ -145,10 +148,11 @@ export async function householdClient(node,req,res,readBody,transport='lan') {
       const {data:values,...state}=result;
       const householdData=Object.fromEntries(Object.entries(values||{}).filter(([key])=>
         !/^config\/(?:agent_gateway|models_private|cloud_credentials|internet_access|xiaomi_private)/.test(key)));
-      return send({...state,id,name,desktop:undefined,voice:undefined,network_environment:undefined,onboarding:undefined,
+      return send({...state,id,name,desktop:undefined,voice:undefined,network_environment:undefined,
+        onboarding:node.store.value('room-assignments/'+id)?undefined:{required:false,step:'room'},
         pairing_requests:[],internet_terminals:node.enrollment.internetTerminals().map(row=>({...row,self:row.id===id})),
         room:node.domain.room?.(id)||'',room_id:node.domain.roomId?.(id)||'',microphone:false,
-        resources:{platform:query.platform==='ios'?'ios':'android'},
+        resources:{platform:query.platform==='ios'?'ios':'android',capture_supported:false},
         data:householdData});
     }
     if(op==='recordings.open'&&result.url){

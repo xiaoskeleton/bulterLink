@@ -178,34 +178,44 @@ function householdRoomSection(room){
  section.append(title);
  return {section,title};
 }
-function householdRoomNavigation(quick,list,groups){
+const householdRoomActive=new Map();
+function householdRoomNavigation(quick,list,groups,key){
  quick.setAttribute('role','navigation');
  quick.setAttribute('aria-label','房间快捷导航');
- let target=null;
- const activate=id=>{for(const jump of quick.children)jump.setAttribute('aria-current',String(jump.dataset.roomId===id))};
+ let target=householdRoomActive.get(key);
+ const activate=id=>{
+  householdRoomActive.set(key,id);
+  for(const jump of quick.children){
+   const selected=String(jump.dataset.roomId===id);
+   if(jump.getAttribute('aria-current')!==selected)jump.setAttribute('aria-current',selected);
+  }
+ };
+ const top=section=>section.getBoundingClientRect().top-list.getBoundingClientRect().top+list.scrollTop;
  for(const {room,section} of groups){
   const jump=btn('',()=>{
    target=room.id;activate(room.id);
-   list.scrollTo({top:Math.max(0,section.offsetTop-12),behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+   list.scrollTo({top:Math.max(0,top(section)-12),behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
   },'room-jump');
   jump.dataset.roomId=room.id;jump.title=room.name;
   const glyph=el('i');glyph.innerHTML=terminalIcon(/书/.test(room.name)?'book':/卧/.test(room.name)?'bed':'room');
   jump.append(glyph,el('span',room.name));quick.append(jump);
  }
+ if(!groups.some(({room})=>room.id===target))target=undefined;
+ if(groups.length)activate(target??groups[0].room.id);
  function update(){
-  if(target!==null)return;
+  if(target!==undefined)return;
   const atEnd=list.scrollTop>0&&list.scrollHeight-list.clientHeight-list.scrollTop<=2;
-  const group=(atEnd?groups.at(-1):groups.filter(({section})=>section.offsetTop<=list.scrollTop+15).at(-1))||groups[0];
+  const group=(atEnd?groups.at(-1):groups.filter(({section})=>top(section)<=list.scrollTop+15).at(-1))||groups[0];
   if(group)activate(group.room.id);
  }
- for(const type of ['pointerdown','wheel','keydown'])list.addEventListener(type,()=>{target=null},{passive:true});
+ for(const type of ['pointerdown','wheel','keydown'])list.addEventListener(type,()=>{target=undefined},{passive:true});
  list.addEventListener('scroll',update,{passive:true});
- requestAnimationFrame(()=>{if(list.isConnected)update()});
 }
 async function devicesPage(main,s,known){
  const [inventory,catalog]=await Promise.all([known||api('devices'),api('rooms.list')]);
  const devices=(inventory.devices||[]).filter(d=>d.source!=='mesh-terminal'&&!d.terminal);
  const quick=el('div',undefined,'room-quick-nav'),list=el('div',undefined,'device-room-list'),bar=el('div',undefined,'devices-toolbar');
+ list.dataset.scrollKey='devices-rooms';
  const account=btn('',deviceAccessPanel,'device-account-button');
  account.innerHTML=terminalIcon('connect');account.append(el('span','设备接入'));account.setAttribute('aria-label','设备接入');bar.append(quick,account);
  const sections=householdRoomGroups(devices,catalog.rooms||[],{includeEmpty:true}).map(room=>{
@@ -219,7 +229,7 @@ async function devicesPage(main,s,known){
  });
  const workspace=el('section',undefined,'devices-workspace');workspace.append(bar,list);main.append(workspace);
  requestAnimationFrame(()=>{if(list.isConnected)list.scrollTop=devicePageScroll});
- householdRoomNavigation(quick,list,sections);
+ householdRoomNavigation(quick,list,sections,s.id+':devices');
  list.addEventListener('scroll',()=>{devicePageScroll=list.scrollTop},{passive:true});
  if(!devices.length)main.append(card('连接家中的设备','登录米家或连接 Home Assistant 后，可以在房间中分配设备。'));
  if(inventory.ha_status&&inventory.ha_status!=='ok'&&available('home'))main.append(el('p','Home Assistant：'+inventory.ha_status,'muted'));
@@ -444,7 +454,7 @@ function settingsPage(main,s){
   ['终端名称',terminalDisplayName(s,{id:s.id,name:s.name}),'identity',()=>terminalNameEditor()],
   ['所在房间',s.room||'未设置','pin',terminalRoomPicker],
   ['助手名称',assistantName(),'cloud',assistantNameSettings],
-  ['天气地区',cfg('household').weather_location?.name||'未设置','pin',weatherLocationSettings],
+  ['所在地区',cfg('household').weather_location?.name||'未设置','pin',weatherLocationSettings],
   ['音色与语速','播报声音','audio',()=>nodeSettings('tts')],
   ['主题配色','控制界面','palette',()=>appearancePanel(modal('主题配色'))],
   ['待机与唤醒','待机画面、闲置时间','moon',standbySettings],
@@ -543,8 +553,19 @@ function internetKeyField(parent,{saved=false,read}={}){
 }
 function privateSettings(title,fields){const d=modal(title),inputs={};d.append(el('p','留空保留现有配置；凭据仅加密保存在本机。','muted'));for(const[k,label,value]of fields)inputs[k]=field(d,label,value,/Key|Token/.test(k)?'password':'text');d.append(btn('保存连接',async()=>{const values=Object.fromEntries(Object.entries(inputs).filter(([,v])=>v.value.trim()).map(([k,v])=>[k,v.value.trim()]));if(!Object.keys(values).length)throw Error('请填写要更新的配置');await api('private',values);d.remove();notify('连接配置已保存')},'primary'))}
 function modelConnectionSettings(){const d=modal('模型与连接'),entries=[['文字模型',[['modelUrl','API 地址 /v1',''],['modelKey','API Key',''],['model','模型名称','']]],['视觉模型',[['visionUrl','视觉 API 地址 /v1',''],['visionKey','API Key',''],['visionModel','模型名称','']]],['公开搜索',[['searchUrl','HTTPS JSON 搜索接口','']]],['家庭认证',[['familyKey','已有家庭密钥（至少32字符）','']]]];for(const[name,fields]of entries)d.append(btn(name,()=>privateSettings(name,fields),'settings-row'));d.append(btn('登记米家 LAN 设备',()=>{const p=modal('米家局域网连接'),inputs={};for(const[k,label]of[['did','稳定设备 ID'],['name','名称'],['ip','局域网 IP'],['token','32位设备 Token'],['urn','MIoT 规格 URN'],['room','房间']])inputs[k]=field(p,label,'',k==='token'?'password':'text');p.append(btn('保存私有授权',async()=>{await api('miio.add',Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value])));p.remove();notify('设备已保存')},'primary'))}))}
+let regionLookupAfter=0;
+function initializeHouseholdRegion(snapshot){
+ if(Date.now()<regionLookupAfter||snapshot.running===false||snapshot.onboarding?.required||
+    snapshot.onboarding?.step==='room'||snapshot.network_environment||
+    snapshot.data?.['config/household']?.weather_location?.name||
+    !snapshot.connection_transport&&snapshot.cluster?.leader&&snapshot.cluster.leader!==snapshot.id)return;
+ regionLookupAfter=Date.now()+15*60*1000;
+ api('household.region.initialize').then(result=>{
+  if(result.location&&typeof current!=='undefined'&&current==='设置')render({preserve:true});
+ }).catch(()=>{});
+}
 function weatherLocationSettings(){
- const config=cfg('household').weather_location||{},d=modal('天气地区');
+ const config=cfg('household').weather_location||{},d=modal('所在地区');
  const name=field(d,'地区',config.name||''),latitude=field(d,'纬度',config.latitude??'','number'),longitude=field(d,'经度',config.longitude??'','number');
  name.maxLength=80;latitude.step=longitude.step='any';
  d.append(btn('保存',async()=>{

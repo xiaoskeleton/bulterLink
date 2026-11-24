@@ -29,9 +29,22 @@
  function badge(){
   const mark=document.querySelector('.assistant-mark');
   if(!mark)return;
-  mark.classList.toggle('via-internet',currentRoute?.kind==='internet');
-  if(currentRoute?.kind==='internet')mark.setAttribute('title','通过互联网连接家庭');
-  else mark.removeAttribute('title');
+  const connected=currentRoute?.kind==='internet';
+  mark.classList.toggle('via-internet',connected);
+  const svg=mark.querySelector('svg'), existing=svg?.querySelector('.assistant-internet-globe');
+  if(connected){
+   mark.setAttribute('title','通过互联网连接家庭');
+   if(svg&&!existing){
+    const globe=document.createElementNS('http://www.w3.org/2000/svg','g');
+    globe.classList.add('assistant-internet-globe');
+    globe.setAttribute('aria-hidden','true');
+    globe.innerHTML='<circle cx="12.5" cy="11.4" r="3.9"/><ellipse cx="12.5" cy="11.4" rx="1.65" ry="3.9"/><path d="M8.7 11.4h7.6"/>';
+    svg.append(globe);
+   }
+  }else{
+   mark.removeAttribute('title');
+   existing?.remove();
+  }
  }
  function closePrompt(){document.querySelector('#household-connecting')?.remove()}
  function prompt(cancel){

@@ -18,15 +18,22 @@ body:has(.household-setup) main {
   color: var(--ink);
   background: radial-gradient(ellipse at 25% 0, color-mix(in srgb, var(--accent) 9%, transparent), transparent 60%), var(--page);
 }
+body:has(.household-setup) main > div {
+  min-block-size: 100%;
+  display: flex;
+  flex-direction: column;
+}
 body:has(.household-setup) main::-webkit-scrollbar { width: 5px; }
 body:has(.household-setup) main::-webkit-scrollbar-thumb { background-color: var(--scroll-thumb, var(--muted)); border-width: 1px; }
 .household-setup {
   display: grid;
   grid-template-columns: minmax(155px, .65fr) minmax(0, 1.7fr);
   align-items: stretch;
-  max-width: 780px;
+  flex: none;
+  width: min(100%, 780px);
+  box-sizing: border-box;
   min-height: 400px;
-  margin: clamp(0px, 5vh, 48px) auto;
+  margin: auto;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 24px;
@@ -112,7 +119,7 @@ label.setup-switch { cursor: pointer; }
 
 @media (orientation: landscape) and (max-height: 520px) {
   body:has(.household-setup) main { padding: 8px 14px; }
-  .household-setup { grid-template-columns: minmax(92px, .23fr) minmax(0, 1fr); min-height: 0; margin: 0 auto; border-radius: 16px; }
+  .household-setup { grid-template-columns: minmax(92px, .23fr) minmax(0, 1fr); min-height: 0; margin: auto; border-radius: 16px; }
   .setup-rail { gap: 20px; padding: 12px; border-block-end: 0; border-inline-end: 1px solid var(--border); }
   .setup-brand { font-size: 15px; gap: 6px; }
   .setup-brand .setup-icon, .household-setup .setup-icon { width: 27px; height: 27px; }
@@ -170,11 +177,8 @@ body.household-network-paused #standby,body.household-network-paused #subtitle{d
 .household-connecting h2 { margin:0 0 .5rem;font-size:1.15rem }
 .household-connecting p { color:#b8cfdb }
 .household-connecting::backdrop { background:#06151c66 }
-.assistant-mark.via-internet { position:relative;color:#a4d9ff }
-.assistant-mark.via-internet::after {
- content:"";position:absolute;right:0;bottom:1px;width:.38rem;height:.38rem;background:#7ccaff;
- border:1px solid #163446;border-radius:50%;box-shadow:0 0 .38rem #7ccaff;
-}
+nav strong .assistant-mark.via-internet { color: color-mix(in srgb,var(--accent) 62%,#a4d9ff); }
+.assistant-mark .assistant-internet-globe { stroke-width: 1.02; }
 .terminal-internet-tag {
  display:inline-block;margin-inline-start:.35rem;padding:.08rem .35rem;border-radius:.35rem;
  background:#69bde521;color:inherit;font-size:.68rem;white-space:nowrap;

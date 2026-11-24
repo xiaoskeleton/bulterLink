@@ -77,6 +77,15 @@ final class SharedMeshRules {
         return context.exception == nil && value?.toBool() == true
     }
 
+    func publicIPRegionEndpoint() -> URL? {
+        guard let endpoint = rules.invokeMethod("publicIPRegionEndpoint", withArguments: [])?.toString() else { return nil }
+        return URL(string: endpoint)
+    }
+
+    func publicIPRegion(_ response: Fields) -> Fields? {
+        rules.invokeMethod("publicIPRegion", withArguments: [response])?.toDictionary() as? Fields
+    }
+
     func dashboardLayout(_ current: Fields, _ change: Fields) throws -> Fields {
         context.exception = nil
         guard let result = rules.invokeMethod("dashboardLayout", withArguments: [current, change]),
