@@ -43,6 +43,7 @@ final class MeshNode {
     private var networkPath: NWPath?
     private var networkStatus: Fields = ["phase": "checking", "revision": 0]
     private var requested = false
+    private var householdWorkersStarted = false
     private var nightCaptureBusy = false
     private var originalBrightness: CGFloat?
     private var originalIdleTimer: Bool?
@@ -245,15 +246,7 @@ final class MeshNode {
             return await self.serve(path, authorization: auth, data: data)
         }
         running = true
-        media.models.activateInstalled()
-        mediaRestore?.cancel()
-        mediaRestore = Task { [weak self] in
-            guard let self, self.running, !Task.isCancelled else { return }
-            if let saved = try? self.store.metadata("capture"),
-               saved["audio"] as? Bool == true || saved["video"] as? Bool == true {
-                try? await self.media.apply(video: saved["video"] as? Bool == true, audio: saved["audio"] as? Bool == true)
-            } else { await self.media.restore() }
-        }
+        startHouseholdWorkers()
         if let value = ProcessInfo.processInfo.environment["BUTLERMESH_PEER"], let url = MeshNetwork.lanURL(value) {
             addPeer(url)
         }
@@ -264,6 +257,24 @@ final class MeshNode {
             }
         }
         changed?()
+    }
+
+    private var setupInProgress: Bool {
+        family == nil || joining || (try? store.metadata("setup"))?["step"] as? String == "room"
+    }
+
+    private func startHouseholdWorkers() {
+        guard running, !setupInProgress, !householdWorkersStarted else { return }
+        householdWorkersStarted = true
+        media.models.activateInstalled()
+        mediaRestore?.cancel()
+        mediaRestore = Task { [weak self] in
+            guard let self, self.running, !Task.isCancelled else { return }
+            if let saved = try? self.store.metadata("capture"),
+               saved["audio"] as? Bool == true || saved["video"] as? Bool == true {
+                try? await self.media.apply(video: saved["video"] as? Bool == true, audio: saved["audio"] as? Bool == true)
+            } else { await self.media.restore() }
+        }
     }
 
     func stop() {
@@ -287,6 +298,7 @@ final class MeshNode {
     private func stopMesh() {
         restoreNightScreen()
         guard running else { return }
+        householdWorkersStarted = false
         generation += 1
         mediaRestore?.cancel()
         mediaRestore = nil
@@ -329,7 +341,8 @@ final class MeshNode {
     }
 
     private func tick() {
-        nightTick()
+        startHouseholdWorkers()
+        if !setupInProgress { nightTick() }
         guard let family else { return }
         let current = generation
         for url in peers.keys where busy.count < 12 && !busy.contains(url) {
@@ -785,6 +798,7 @@ final class MeshNode {
         case "onboarding.finish": return try await finish(data)
         case "onboarding.complete":
             try store.save("setup", ["step": "complete"])
+            startHouseholdWorkers()
             changed?()
             return ["saved": true]
         case "config.read":
@@ -819,6 +833,10 @@ final class MeshNode {
             let previous = try store.metadata("capture") ?? media.desired
             let audio = data["audio"] as? Bool ?? previous["audio"] as? Bool ?? false
             let video = data["video"] as? Bool ?? previous["video"] as? Bool ?? false
+            if setupInProgress {
+                try store.save("capture", ["audio": audio, "video": video])
+                return ["requested": true, "device": id, "desired": ["audio": audio, "video": video]]
+            }
             let config = try nightConfig()
             let night = try rules.night("step", [config, try nightSignals(), now(), 0, nightMinute()])
             let effective = try rules.night("capture", [config, night["night"] ?? false, ["audio": audio, "video": video], nightMinute()])

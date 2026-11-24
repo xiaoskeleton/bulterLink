@@ -12,7 +12,7 @@ function showInternetAccess(container,back){
   };
   Promise.resolve().then(()=>mobileCall('status')).then(saved=>{
    if(!container.isConnected)return;
-   const form=el('div',undefined,'setup-form');
+   const form=el('div',undefined,'setup-form setup-internet-form');
    const address=field(form,'家庭接入地址',saved.address,'url');
    const peers=field(form,'共享节点',(saved.peers||[]).join(' '));
    peers.placeholder='tcp://主机名:端口';
@@ -25,7 +25,7 @@ function showInternetAccess(container,back){
     if(!profile.networkSecret&&saved.hasSecret)profile.networkSecret=(await mobileCall('secret')).networkSecret;
     const configuration=MeshRules.mobileInternetConfiguration(profile);
     await mobileCall('open',{profile,configuration});
-   },'primary'));
+   },'primary setup-submit'));
    container.append(form);
   }).catch(error=>notify(error.message));
   return;
@@ -48,6 +48,7 @@ function showInternetAccess(container,back){
 
 function internetAccessDialog(){
  const d=drawer('互联网接入');
+ d.classList.add('internet-setup-dialog');
  const content=el('div');
  d.append(content);
  showInternetAccess(content);
@@ -150,6 +151,7 @@ function householdWelcome(main,s){
  async function join(waiting){
   const ticket=++revision;
   const form=formScreen('加入家庭','让这台终端与家中已有的设备连接。');
+  form.classList.add('setup-join-form');
   const name=nameInput(form);
   const nearby=el('section',undefined,'setup-panel');
   const families=el('div',undefined,'setup-nearby-list');
@@ -228,6 +230,7 @@ function householdWelcome(main,s){
  function create(){
   ++revision;
   const form=formScreen('新建家庭','给家庭和这台终端起个名字。');
+  form.classList.add('setup-create-form');
   const family=field(form,'家庭名称',familyName);
   family.addEventListener('input',()=>familyName=family.value);
   const name=nameInput(form);
@@ -263,7 +266,7 @@ async function householdSetupGuide(main,s){
  const {shell,content}=setupScreen(main,'welcome-room-step',1);
  setupHeading(content,'设置终端','为这台终端选择房间。');
  const reply=await api('rooms.list');
- const rooms=reply.rooms||[],form=el('div',undefined,'setup-form');
+ const rooms=reply.rooms||[],form=el('div',undefined,'setup-form setup-room-form');
  content.append(form);
  if(!rooms.length)shell.dataset.waiting='true';
  const roomLabel=el('label','所在房间','setup-room-label'),select=roomSelect(rooms,s.room_id,true);

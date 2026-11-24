@@ -1,9 +1,15 @@
 package com.xiaoyun.mesh
 import org.json.*
 class HouseholdOnboarding(val node:MeshNode){
+ @Volatile private var finishing=false
  fun required():Boolean=!node.prefs.getBoolean("familySetupComplete",false)&&node.prefs.getStringSet("members",setOf(node.id))!!.size<=1&&node.prefs.getString("modelKey","").isNullOrBlank()
+ fun inProgress():Boolean=finishing||required()||node.prefs.getString("familySetupStep","")=="room"
  fun status()=JSONObject().put("required",required()).put("step",node.prefs.getString("familySetupStep","choice")).put("preferredMode",node.prefs.getString("setupPreferredMode",""))
- fun finish(b:JSONObject,issuerUrl:String?=null):JSONObject{require(required()){"这台终端已经加入家庭，请在设置中管理"};val mode=b.getString("mode");require(mode in listOf("create","join"));val name=b.getString("name").trim();require(name.isNotBlank()&&name.length<=40)
+ @Synchronized fun finish(b:JSONObject,issuerUrl:String?=null):JSONObject{
+  finishing=true
+  try{return finishSetup(b,issuerUrl)}finally{finishing=false}
+ }
+ private fun finishSetup(b:JSONObject,issuerUrl:String?):JSONObject{require(required()){"这台终端已经加入家庭，请在设置中管理"};val mode=b.getString("mode");require(mode in listOf("create","join"));val name=b.getString("name").trim();require(name.isNotBlank()&&name.length<=40)
  if(mode=="join"){
   val raw=b.getString("invitation").trim();val invitation=runCatching{JSONObject(raw)}.getOrNull();val key=invitation?.optString("familyKey")?.ifBlank{raw}?:raw;require(key.length in 32..4000){"请粘贴已有终端提供的家庭邀请"};val previous=node.key();node.prefs.edit().putBoolean("joiningFamily",true).commit()
   try{node.route("private",JSONObject().put("familyKey",key));val token=invitation?.optString("token").orEmpty();var granted=token.isBlank();val until=System.currentTimeMillis()+12000

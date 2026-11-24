@@ -46,7 +46,7 @@ class MeshService:Service(){
   val open=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE)
   val paused=::network.isInitialized&&network.paused
   val notification=Notification.Builder(this,"mesh").setContentTitle("小云星群管家")
-   .setContentText(if(paused)"家庭服务已暂停，请打开管家检查网络" else "家庭节点运行中")
+   .setContentText(when{paused->"家庭服务已暂停，请打开管家检查网络";node?.onboarding?.inProgress()==true->"等待完成家庭设置";else->"家庭节点运行中"})
    .setSmallIcon(android.R.drawable.ic_menu_myplaces).setContentIntent(open).build()
   startForeground(18880,notification,types)
  }
@@ -95,6 +95,7 @@ class MeshService:Service(){
   }else if(changed){
    announce(previous)
   }
+  node?.startHouseholdWorkers()
  }
 
  private fun announce(target:MeshNode){
