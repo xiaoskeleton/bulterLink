@@ -3,7 +3,7 @@ function terminalConsoleArt(){return '<svg viewBox="0 0 140 140" class="product-
 function terminalCaptureState(s,t){
  const r=t.resources||{};
  if(t.external)return {audio:r.enabled!==false&&!!r.audio_input,video:r.enabled!==false&&!!(r.preview||r.camera)};
- return {audio:r.microphone_active===true||(t.self&&s.microphone===true),video:!!r.capture?.running||!!r.capture?.camera||!!r.recording,...r.capture_desired,...s.data?.['config/terminal_capture']?.nodes?.[t.id]};
+ return {audio:r.microphone_active===true||(t.self&&s.microphone===true),video:!!r.capture?.running||!!r.capture?.camera||!!r.recording,...s.data?.['config/terminal_capture']?.nodes?.[t.id],...r.capture_desired};
 }
 function terminalGo(page){current=page;lastSnapshotSignature='';lastTouch=Date.now();document.querySelector('.drawer')?.remove();document.querySelector('main').scrollTop=0;return render(state?{snapshot:state}:{}).finally(scheduleRefresh)}
 function terminalIcon(kind){const paths={person:'M5 23v-3a8 8 0 0 1 16 0v3 M13 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10',pet:'M8 17c-2 2-2 5 1 6l4-1 4 1c3-1 3-4 1-6l-5-5z M4 7a2 3 0 1 0 0 6 2 3 0 0 0 0-6 M9 2a2 3 0 1 0 0 6 2 3 0 0 0 0-6 M17 2a2 3 0 1 0 0 6 2 3 0 0 0 0-6 M22 7a2 3 0 1 0 0 6 2 3 0 0 0 0-6',terminal:'M3 4h20v14H3z M9 23h8 M13 18v5',cloud:'M5 17h14a4 4 0 0 0 0-8 7 7 0 0 0-13-2 5 5 0 0 0-1 10Z',power:'M12 3v9 M6 5a9 9 0 1 0 12 0',home:'M3 11l9-8 9 8v10H3z M9 21v-8h6v8',room:'M3 13V9h4v4h10V9h4v12H3z M6 9V5h12v4 M3 17h18',book:'M12 5v16 M12 5C8 2 4 3 2 4v15c4-2 7-1 10 2 3-3 6-4 10-2V4c-4-2-7-1-10 1',bed:'M2 19V9h20v10 M5 9V5h14v4 M2 14h20',pin:'M12 22S4 13 4 8a8 8 0 1 1 16 0c0 5-8 14-8 14 M12 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6',camera:'M3 6h5l2-3h4l2 3h5v15H3z M12 9a4 4 0 1 0 0 8 4 4 0 0 0 0-8',temperature:'M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0 M12 8v10',humidity:'M12 2S4 11 4 15a8 8 0 0 0 16 0c0-4-8-13-8-13',mic:'M8 4a4 4 0 0 1 8 0v8a4 4 0 0 1-8 0V4 M5 10v2a7 7 0 0 0 14 0v-2 M12 19v4 M8 23h8',wifi:'M2 8a16 16 0 0 1 20 0 M5 12a11 11 0 0 1 14 0 M8 16a6 6 0 0 1 8 0 M12 21v-1',levels:'M3 18v-4 M8 21V6 M13 23V2 M18 19V8 M23 16v-4',expand:'M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6',play:'M9 5l12 8-12 8z',pause:'M9 5v16m8-16v16',connect:'M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-6 6 6 6 0 0 1-6-6zm6 9v6m0 0h6',settings:'M4 8h16 M8 4v8 M4 17h16 M16 13v8',
@@ -71,13 +71,23 @@ async function terminalHome(main,s,knownDevices){
  const extras=new Set(arrangement.extras||[]);
  const localDevices=devices.filter(inRoom);
  const shown=devices.filter(device=>inRoom(device)||extras.has(homeDashboardDeviceId(device)));
- const cameras=(s.terminals||[]).filter(t=>inRoom(t)&&terminalPreviewAvailable(s,t));
+ 
  const top=el('div',undefined,'terminal-statusbar'),place=btn('',terminalRoomPicker,'terminal-location');place.innerHTML=terminalIcon('pin');place.append(el('span',room||'选择房间','terminal-room-name'));const chevron=el('i',undefined,'room-chevron');chevron.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>';place.append(chevron);place.setAttribute('aria-haspopup','dialog');place.setAttribute('aria-label','设置本机所在房间：'+(room||'选择房间'));place.title='设置本机所在房间';top.append(place);
  const metrics=el('div',undefined,'terminal-top-metrics');
  for(const[key,label,unit,kind]of [['pm2.5-density','PM2.5',' μg/m³','levels'],['temperature','温度','°C','temperature'],['relative-humidity','湿度','%','humidity']]){
   const candidates=[...localDevices,...devices.filter(d=>!inRoom(d))].filter(d=>d.connectivity!=='offline'&&d.state!=='unavailable'),source=candidates.find(d=>(d.common_fields||[]).some(f=>f.key===key&&f.code===0&&f.value!=null)),value=source?.common_fields.find(f=>f.key===key&&f.code===0&&f.value!=null),item=el('span',undefined,'terminal-top-metric');item.dataset.metric=key;item.dataset.sourceRoom=source?.room||'';item.dataset.sourceDevice=source?.id||'';item.innerHTML=terminalIcon(kind);item.append(el('span',(key==='pm2.5-density'?'PM2.5 ':'')+(value?String(value.value)+unit:'—')));if(value&&source.room!==room)item.append(el('small',source.room||'其他房间','metric-source-room'));item.title=(source?((source.room||'未分配房间')+' · '+source.name+' · '):'')+label+(value?'':'暂无读数');item.setAttribute('aria-label',label+'：'+(value?String(value.value)+unit+'，来源'+(source.room||'未分配房间'):'暂无读数'));metrics.append(item);
  }
- const local=(s.terminals||[]).find(t=>t.id===s.id)||{id:s.id,self:true,online:s.running!==false,resources:s.resources||{}};const captureIcons=el('div',undefined,'home-capture-icons');for(const key of ['audio','video'])captureIcons.append(terminalCaptureIcon(s,local,key));metrics.append(captureIcons);if(cameras.length)metrics.append(homeRoomPreview(s,cameras));top.append(metrics,el('span',new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false}),'terminal-clock'));main.append(top);
+ const local=(s.terminals||[]).find(t=>t.id===s.id)||{id:s.id,self:true,online:s.running!==false,resources:s.resources||{}};const captureIcons=el('div',undefined,'home-capture-icons');for(const key of ['audio','video'])captureIcons.append(terminalCaptureIcon(s,local,key));metrics.append(captureIcons);
+ const previewSlot=el('span',undefined,'home-room-preview-slot');
+ let previewIds='';
+ const updateRoomPreview=snapshot=>{
+  const cameras=(snapshot.terminals||[]).filter(terminal=>inRoom(terminal)&&terminalPreviewAvailable(snapshot,terminal));
+  const next=cameras.map(terminal=>terminal.id).join('|');
+  if(next===previewIds)return;
+  previewIds=next;previewSlot.replaceChildren();
+  if(cameras.length)previewSlot.append(homeRoomPreview(snapshot,cameras));
+ };
+ updateRoomPreview(s);bindTerminalCaptureView(previewSlot,'*',updateRoomPreview);metrics.append(previewSlot);top.append(metrics,el('span',new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false}),'terminal-clock'));main.append(top);
  const layout=el('div',undefined,'control-layout'),primary=el('section',undefined,'control-primary'),grid=el('div',undefined,'control-devices');
  const mobile=isHandheldTerminal(s);
  if(mobile){layout.classList.add('home-mobile-layout');grid.classList.add('home-device-lane');}
@@ -156,14 +166,13 @@ function homeDashboardInventory(inventory,s){
 }
 function homeDashboardDeviceId(device){return device.did||device.id}
 function homeDashboardTerminalState(t){
- const r=t.resources||{},capture=r.capture||{};
- return [t.id,t.name,t.room,t.room_id,t.self,t.online,t.external,t.connection_transport,r.api_version,r.camera,r.preview,r.audio_input,r.enabled,
-  r.recording,r.microphone_active,r.capture_desired,capture.running,capture.camera,capture.background];
+ const r=t.resources||{};
+ return [t.id,t.name,t.room,t.room_id,t.self,t.online,t.external,t.connection_transport,r.api_version,r.audio_input,r.enabled];
 }
 function homeDashboardSnapshotSignature(s){
- return JSON.stringify([s.id,s.name,s.running,s.room,s.room_id,s.microphone,!!s.syncing,s.dashboard_layout,
+ return JSON.stringify([s.id,s.name,s.running,s.room,s.room_id,s.dashboard_layout,
   (s.terminals||[]).map(homeDashboardTerminalState),(s.internet_terminals||[]).map(homeDashboardTerminalState),
-  ...['terminal_capture','device_cards','appearance','voice','household'].map(key=>s.data?.['config/'+key])]);
+  ...['device_cards','appearance','voice','household'].map(key=>s.data?.['config/'+key])]);
 }
 function homeDashboardDevicesSignature(result){
  return JSON.stringify((result.devices||[]).map(d=>[d.id,d.did,d.name,d.model,d.room,d.room_id,d.source,d.state,d.connectivity,
@@ -373,8 +382,66 @@ function homeDashboardAddDevices(candidates,rooms,onAdd){
  dialog.append(list,actions);
 }
 
+const terminalCaptureBindings=new WeakMap();
+function bindTerminalCaptureView(element,id,paint){
+ element.dataset.captureView=id;
+ terminalCaptureBindings.set(element,paint);
+}
+function terminalForCapture(snapshot,fallback){
+ const known=snapshot?.terminals?.find(item=>item.id===fallback.id);
+ return known?{...fallback,...known,resources:{...fallback.resources,...known.resources}}:fallback;
+}
+function refreshTerminalCaptureViews(snapshot,id){
+ for(const element of document.querySelectorAll('[data-capture-view]')){
+  if(id&&element.dataset.captureView!==id&&element.dataset.captureView!=='*')continue;
+  terminalCaptureBindings.get(element)?.(snapshot);
+ }
+}
+function updateTerminalCapture(id,desired,resources={}){
+ if(typeof state==='undefined'||!state||!id)return;
+ const target=state.terminals?.find(item=>item.id===id);
+ if(target){
+  const previous=target.resources||{};
+  target.resources={...previous,...resources,
+   capture_desired:{...previous.capture_desired,...resources.capture_desired,...desired}};
+ }
+ if(id===state.id){
+  state.resources={...state.resources,...resources,
+   capture_desired:{...state.resources?.capture_desired,...resources.capture_desired,...desired}};
+ }
+ refreshTerminalCaptureViews(state,id);
+}
+
 function terminalCaptureIcon(s,t,key){
- const r=t.resources||{},active=!!terminalCaptureState(s,t)[key],label=key==='audio'?'语音监听':'视频监控';
- const control=btn('',async()=>{control.disabled=true;try{await api('terminal.capture',{device:t.id,[key]:!active});await render()}finally{if(control.isConnected)control.disabled=false}});control.className='capture-icon';control.dataset.kind=key;control.dataset.active=String(active);control.setAttribute('role','switch');control.setAttribute('aria-checked',String(active));control.setAttribute('aria-label',label+' · '+(active?'已开启，点击关闭':'已关闭，点击开启')+' · '+terminalDisplayName(s,t));control.title=control.getAttribute('aria-label');control.innerHTML=terminalIcon(key==='audio'?'mic':'camera');if(!active)control.append(el('i',undefined,'capture-off-slash'));
- if(!t.self&&(!t.online||!(r.api_version>=3||r.gateway_capture===true))){control.disabled=true;control.title=t.online?(r.capture_supported?'请在该终端操作':'更新该终端后可控制'):'终端离线'}return control
+ const label=key==='audio'?'语音监听':'视频监控';
+ const control=btn('',async()=>{
+  control.disabled=true;control.setAttribute('aria-busy','true');
+  try{
+   const desired={[key]:control.getAttribute('aria-checked')!=='true'};
+   const result=await api('terminal.capture',{device:t.id,...desired});
+   updateTerminalCapture(t.id,result.desired||desired,result.resources);
+  }finally{control.removeAttribute('aria-busy');paint(state||s)}
+ });
+ control.className='capture-icon';
+ control.dataset.kind=key;
+ control.setAttribute('role','switch');
+ const icon=terminalIcon(key==='audio'?'mic':'camera');
+ control.innerHTML=icon;
+ const slash=el('i',undefined,'capture-off-slash');
+ control.append(slash);
+ function paint(snapshot){
+  const terminal=terminalForCapture(snapshot,t),r=terminal.resources||{};
+  const active=!!terminalCaptureState(snapshot,terminal)[key];
+  control.dataset.active=String(active);
+  control.setAttribute('aria-checked',String(active));
+  const title=label+' · '+(active?'已开启，点击关闭':'已关闭，点击开启')+' · '+terminalDisplayName(snapshot,terminal);
+  control.setAttribute('aria-label',title);
+  control.title=title;
+  slash.hidden=active;
+  control.disabled=control.hasAttribute('aria-busy')||!terminal.self&&(!terminal.online||!(r.api_version>=3||r.gateway_capture===true));
+  if(control.disabled&&!control.hasAttribute('aria-busy'))control.title=terminal.online?(r.capture_supported?'请在该终端操作':'更新该终端后可控制'):'终端离线';
+ }
+ paint(s);
+ bindTerminalCaptureView(control,t.id,paint);
+ return control;
 }

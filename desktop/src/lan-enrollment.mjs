@@ -199,7 +199,7 @@ export class LanEnrollment {
    delete row.captureAction;
    if(query.ack.ok===true)pending.resolve({requested:true,device:id,desired:row.resources.capture_desired});
    else pending.reject(Error(String(query.ack.error||'终端未能切换采集状态').slice(0,180)));
-   this.n.emit({type:'device_state_changed',device:id});
+   this.n.emit({type:'terminal_capture_changed',device:id,desired:row.resources.capture_desired,resources:{...row.resources,preview:true,gateway_capture:true,gateway_preview:true}});
   }
   const preview=row.previewUntil>now&&row.resources.capture_desired.video;
   if(query.frame)this.acceptClientFrame(proof,query.frame);

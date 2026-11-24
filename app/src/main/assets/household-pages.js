@@ -68,18 +68,26 @@ function terminalDeviceDetails(device){
  addTab('info','基本信息',panel=>{
   const overview=el('div',undefined,'terminal-detail-overview'),facts=el('div',undefined,'terminal-detail-facts');
   panel.append(overview);overview.append(facts);
-  if(terminalPreviewAvailable(state,{...t,id:device.id})){
+  if(hasVideo){
    const live=el('section',undefined,'terminal-detail-live');
    live.setAttribute('aria-label','当前监控画面');
-   live.append(terminalLivePicture(state,{...t,id:device.id},true));overview.prepend(live);
-  }else if(hasVideo){
-   facts.append(el('p',t.online?'开启视频后可查看当前监控画面。':'终端离线，暂时无法查看当前画面。','muted'));
+   overview.prepend(live);
+   bindTerminalVideo(live,state,{...t,id:device.id},(target,snapshot,terminal,available)=>{
+    if(available)target.append(terminalLivePicture(snapshot,terminal,true));
+    else target.append(el('p',terminal.online?'开启视频后可查看当前监控画面。':'终端离线，暂时无法查看当前画面。','muted'));
+   });
   }
   for(const [label,value] of [
    ['所在房间',device.room||'未分配'],['连接',t.online?'在线':'离线'],
    ['收音',r.microphone_active?'持续转写':'已暂停'],['录像',r.recording?'持续录像 · 含声音':'未在录像'],
    ['文字模型',r.agent_model||'未配置'],['视觉分析',r.vision_status||'未配置']
-  ])facts.append(metricLine(label,value));
+    ]){
+   const item=metricLine(label,value);
+   if(['收音','录像'].includes(label))bindTerminalCaptureView(item,device.id,snapshot=>{
+    item.querySelector('strong').textContent=terminalCaptureMetric(label,snapshot,terminalForCapture(snapshot,{...t,id:device.id}));
+   });
+   facts.append(item);
+  }
   const actions=toolbar(btn('房间归属',()=>{d.remove();return roomAssignments(device.room_id||'')}));
   if(hasVideo)actions.append(btn('查看该机位的监控',()=>openMonitorWorkspace(device.id)));
   panel.append(actions);

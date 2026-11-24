@@ -178,7 +178,8 @@
     if(receipt.capture_supported)captureStatus=receipt;
     captureAck={id,ok:!receipt.error,error:receipt.error};
     interval=30;
-    refreshRoute();
+    if(receipt.capture_supported&&typeof updateTerminalCapture==='function')
+     updateTerminalCapture(localDeviceId,receipt.capture_desired,receipt);
    }
   }catch{}finally{
    setTimeout(pollCapture,interval);
@@ -230,7 +231,7 @@
       const result=await request({operation:'device.capture.set',data:change});
       if(result.error)throw Error(result.error);
       captureStatus=result;
-      return {requested:true,device:localDeviceId,desired:result.capture_desired};
+      return {requested:true,device:localDeviceId,desired:result.capture_desired,resources:result};
      }
      if(ownDevice&&['camera.preview','camera.snapshot'].includes(operation)){
       const frame=await request({operation:'device.capture.preview'});

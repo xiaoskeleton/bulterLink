@@ -251,3 +251,6 @@ main[data-page="对话"]>.section-tabs{flex:none}
 .error-detail-meta{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px 16px;margin:0 0 12px}
 .error-detail-meta dt{color:var(--muted)}.error-detail-meta dd{margin:0;overflow-wrap:anywhere}
 .error-detail-message{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;border-radius:8px;background:var(--page);font:inherit}
+
+.home-room-preview-slot:empty{display:none}
+.terminal-video-dialog>[data-terminal-video-content]>img{max-height:72vh;object-fit:contain}
