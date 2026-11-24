@@ -18,10 +18,9 @@ function showInternetAccess(container,back){
    peers.placeholder='tcp://主机名:端口';
    const name=field(form,'虚拟网络名称',saved.networkName);
    const key=internetKeyField(form,{saved:saved.hasSecret,read:()=>mobileCall('secret')});
-   const client=field(form,'本机虚拟 IPv4',saved.virtualIP);
    form.append(btn('连接家庭',async()=>{
     const profile={address:address.value.trim(),peers:peers.value.trim().split(/[\s,，]+/).filter(Boolean),
-     networkName:name.value.trim(),networkSecret:key.value,virtualIP:client.value.trim()};
+     networkName:name.value.trim(),networkSecret:key.value};
     if(!profile.networkSecret&&saved.hasSecret)profile.networkSecret=(await mobileCall('secret')).networkSecret;
     const configuration=MeshRules.mobileInternetConfiguration(profile);
     await mobileCall('open',{profile,configuration});

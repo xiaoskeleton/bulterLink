@@ -18,7 +18,6 @@
      try{address=new URL(profile.address)}catch{throw Error('请填写家庭接入地址')}
      if(address.protocol!=='http:'||!privateIP(address.hostname)||!address.port||address.username||address.password||
       address.pathname!=='/'||address.search||address.hash)throw Error('请填写带服务端口的家庭接入地址');
-     if(!privateIP(profile.virtualIP)||profile.virtualIP===address.hostname)throw Error('请填写与家庭接入终端不同的虚拟 IPv4');
      if(!profile.networkName||profile.networkName.length>80||profile.networkSecret.length<8||profile.networkSecret.length>256||
        /[\x00-\x1f\x7f]/.test(profile.networkName+profile.networkSecret))throw Error('请填写网络名称和至少 8 字符的网络密钥');
      if(!profile.peers.length||profile.peers.length>8||profile.peers.some(peer=>{
@@ -30,7 +29,7 @@
      }))throw Error('请填写共享节点地址');
      const quote=value=>JSON.stringify(value);
      return ['instance_name = "butlermesh-app"','hostname = "butlermesh-mobile"',
-      'ipv4 = '+quote(profile.virtualIP+'/24'),'listeners = ["tcp://0.0.0.0:0", "udp://0.0.0.0:0"]',
+      'dhcp = true','listeners = ["tcp://0.0.0.0:0", "udp://0.0.0.0:0"]',
       ...profile.peers.flatMap(peer=>['','[[peer]]','uri = '+quote(peer)]),
       '','[[port_forward]]','bind_addr = "127.0.0.1:18968"','dst_addr = '+quote(address.host),'proto = "tcp"',
       '','[network_identity]','network_name = '+quote(profile.networkName),'network_secret = '+quote(profile.networkSecret),

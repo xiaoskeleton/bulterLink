@@ -90,13 +90,14 @@ test('Internet access uses terminal admission and removal without joining the co
 test('mobile profile forwards only the household connection to the app loopback port',()=>{
   const rules=meshRules.mobileInternetConfiguration;
   const profile={address:'http://10.99.0.1:18947',peers:['tcp://relay.fixture:11010'],
-    networkName:'test-net',networkSecret:'fixture-secret',virtualIP:'10.99.0.2'};
+    networkName:'test-net',networkSecret:'fixture-secret'};
   const config=rules(profile);
   assert.match(config,/bind_addr = "127\.0\.0\.1:18968"/);
   assert.match(config,/dst_addr = "10\.99\.0\.1:18947"/);
   assert.match(config,/^no_tun = true$/m);
+  assert.match(config,/^dhcp = true$/m);
+  assert.doesNotMatch(rules({...profile,virtualIP:'10.99.0.1'}),/^ipv4\s*=/m);
   assert.equal((config.match(/\[\[port_forward\]\]/g)||[]).length,1);
-  assert.throws(()=>rules({...profile,virtualIP:'10.99.0.1'}),/不同/);
   assert.throws(()=>rules({...profile,address:'http://example.com:18947'}),/家庭接入地址/);
 });
 
