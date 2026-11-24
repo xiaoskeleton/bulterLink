@@ -8,6 +8,6 @@ internal object EasyTierJNI {
             true
         } catch (_: UnsatisfiedLinkError) { false }
     }
-    @JvmStatic external fun runNetworkInstance(config: String): Int
-    @JvmStatic external fun retainNetworkInstance(names: Array<String>): Int
+    @JvmStatic external fun runNetworkInstance(config: ByteArray): Int
+    @JvmStatic external fun stopNetworkInstance(): Int
 }

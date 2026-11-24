@@ -34,7 +34,7 @@ internal class InternetClient(private val activity: Activity) {
                 check(EasyTierJNI.available) { "本安装包缺少内置 EasyTier 内核" }
                 val data = JSONObject(payload)
                 endTunnel()
-                check(EasyTierJNI.runNetworkInstance(data.getString("configuration")) == 0) {
+                check(EasyTierJNI.runNetworkInstance(data.getString("configuration").toByteArray(Charsets.UTF_8)) == 0) {
                     "家庭连接未能启动，请检查网络配置"
                 }
                 running = true
@@ -88,7 +88,7 @@ internal class InternetClient(private val activity: Activity) {
     @Synchronized
     private fun endTunnel() {
         if (!running) return
-        EasyTierJNI.retainNetworkInstance(emptyArray())
+        EasyTierJNI.stopNetworkInstance()
         running = false
     }
 

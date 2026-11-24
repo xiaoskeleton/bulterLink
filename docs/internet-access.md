@@ -20,4 +20,4 @@ Android 和 iPhone 的家庭终端页可以处理同步来的互联网终端申�
 
 移动端的内置接入范围仅限管家 App。由 App 内的 EasyTier 用户态转发连接家庭接口和播放器，只监听应用使用的本机入口，不配置系统 VPN、默认路由或其他应用的流量。
 
-移动端使用 EasyTier v2.6.4 官方的 FFI 和 JNI。Android 先通过上游的 `easytier-contrib/easytier-android-jni/build.sh` 编译，再用 `node tools/stage-easytier-mobile.mjs android <源码目录> <Cargo target 目录> <ABI>` 打包原生库。iPhone 用支持 iOS 目标的 Rust 和 Xcode 编译 `cargo rustc --locked -p easytier-ffi --target aarch64-apple-ios --release --lib -- --crate-type staticlib`，运行同一脚本的 `ios` 模式后，在真机版构建中带上 `-xcconfig vendor/easytier/EmbeddedEasyTier.xcconfig`。未编入原生库的开发包会显示内核缺失状态。
+移动端使用 EasyTier v2.6.4 官方 FFI。Android 用 NDK 和 Rust 编译 `easytier-ffi`，例如 `cargo ndk -t arm64-v8a build --locked -p easytier-ffi --release`。设置 `ANDROID_NDK_HOME` 后运行 `node tools/stage-easytier-mobile.mjs android <源码目录> <Cargo target 目录> <ABI>`，脚本会编译 JNI 适配层，并把两个库放到 APK 构建目录。iPhone 用支持 iOS 目标的 Rust 和 Xcode 编译 `cargo rustc --locked -p easytier-ffi --target aarch64-apple-ios --release --lib --crate-type staticlib`，运行同一脚本的 `ios` 模式后，在真机版构建中带上 `-xcconfig vendor/easytier/EmbeddedEasyTier.xcconfig`。未编入原生库的开发包会显示内核缺失状态。
