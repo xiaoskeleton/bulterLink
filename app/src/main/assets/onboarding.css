@@ -231,8 +231,11 @@ nav strong .assistant-mark.via-internet { color: color-mix(in srgb,var(--accent)
 .setup-form > label.setup-local-audio, .setup-capture-options label { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--ink); font-size: 13px; }
 .setup-form > label.setup-local-audio[hidden] { display: none; }
 .setup-local-audio input, .setup-capture-options input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
-.setup-room-controls { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; gap: 10px; }
-.setup-capture-options, .setup-custom-list { display: flex; gap: 12px; flex-wrap: wrap; }
+.setup-room-controls { --setup-room-height: 44px; display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; gap: 10px; }
+.household-setup .setup-room-controls :is(select,button.setup-secondary) { box-sizing: border-box; height: var(--setup-room-height); min-height: var(--setup-room-height); margin: 0; }
+.setup-capture-options, .setup-custom-list { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.setup-form .setup-capture-options > label { margin: 0; }
+.setup-form .setup-capture-options input { flex: none; min-height: 0; padding: 0; }
 .setup-custom-list:not(:empty) { margin-top: 10px; }
 .setup-custom-list span { border: 1px solid var(--border); padding: 4px 8px; border-radius: 8px; overflow-wrap: anywhere; }
 @media (max-width: 650px) and (orientation: portrait) {
@@ -246,6 +249,7 @@ nav strong .assistant-mark.via-internet { color: color-mix(in srgb,var(--accent)
 }
 @media (orientation: landscape) and (max-height: 520px) {
  .household-setup :is(.setup-actions,.setup-device-actions,.setup-room-controls,.setup-segments) > button { min-height: 36px; }
+ .setup-room-controls { --setup-room-height: 36px; }
  .setup-provider { padding: 8px; gap: 3px; }
  .setup-model-step .setup-status { margin: 0; }
 }

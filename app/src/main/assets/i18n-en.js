@@ -40,6 +40,7 @@ window.interfaceEnglish = {
   "语音与视频": "Voice and video",
   "快速接入": "Quick setup",
   "高级接入": "Advanced setup",
+  "OpenAI 兼容接口": "OpenAI-compatible API",
   "自动准备本地持续转写（首次约 230 MiB）": "Prepare local transcription (about 230 MiB on first download)",
   "已配置模型：": "Configured models: ",
   "尚未添加云端或自定义模型。": "No cloud or custom models have been added.",
