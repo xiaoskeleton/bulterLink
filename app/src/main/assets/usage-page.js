@@ -6,8 +6,8 @@ const usageStages={
 const usageDimensions=[['day','日期'],['model','模型'],['stage','处理环节'],['provider','终端']];
 const usageFilters={from:'',to:'',model:'',stage:'',provider:''};
 const usageStatsKeys=['calls','input','output','cached','total','measured'];
-const usageNumber=n=>Number(n||0).toLocaleString('zh-CN');
-const usageCompact=n=>Intl.NumberFormat('zh-CN',{notation:'compact',maximumFractionDigits:1}).format(n||0);
+const usageNumber=n=>Number(n||0).toLocaleString(window.interfaceLanguage.language());
+const usageCompact=n=>Intl.NumberFormat(window.interfaceLanguage.language(),{notation:'compact',maximumFractionDigits:1}).format(n||0);
 let usageMetric='tokens',usageDimension='day';
 
 function usageDay(delta=0){return new Date(Date.now()+8*3600000+delta*86400000).toISOString().slice(0,10)}

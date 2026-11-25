@@ -1,0 +1,5 @@
+"CFBundleDisplayName" = "小云";
+"NSCameraUsageDescription" = "开启监控时，将这台设备用作家庭摄像头。";
+"NSBluetoothAlwaysUsageDescription" = "发现并连接家里的蓝牙设备。";
+"NSMicrophoneUsageDescription" = "识别家庭语音、录入声纹，并为录像提供可选音轨。";
+"NSLocalNetworkUsageDescription" = "发现家庭终端、同步家庭资料并使用家庭设备。";

@@ -1,0 +1,5 @@
+"CFBundleDisplayName" = "ButlerLink";
+"NSCameraUsageDescription" = "Use this device as a household camera when monitoring is enabled.";
+"NSBluetoothAlwaysUsageDescription" = "Find and connect to Bluetooth devices at home.";
+"NSMicrophoneUsageDescription" = "Recognize voice commands, enroll voice samples, and optionally add audio to recordings.";
+"NSLocalNetworkUsageDescription" = "Discover household terminals, sync household data, and use smart home devices.";

@@ -45,8 +45,8 @@ class MeshService:Service(){
   types=types or extra
   val open=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE)
   val paused=::network.isInitialized&&network.paused
-  val notification=Notification.Builder(this,"mesh").setContentTitle("小云星群管家")
-   .setContentText(when{paused->"家庭服务已暂停，请打开管家检查网络";node?.onboarding?.inProgress()==true->"等待完成家庭设置";else->"家庭节点运行中"})
+  val notification=Notification.Builder(this,"mesh").setContentTitle("ButlerLink")
+   .setContentText(when{paused->InterfaceLanguage.text(this,"家庭服务已暂停，请打开管家检查网络","Home services are paused. Open ButlerLink to check the network.");node?.onboarding?.inProgress()==true->InterfaceLanguage.text(this,"等待完成家庭设置","Waiting for household setup");else->InterfaceLanguage.text(this,"家庭节点运行中","Household terminal is running")})
    .setSmallIcon(android.R.drawable.ic_menu_myplaces).setContentIntent(open).build()
   startForeground(18880,notification,types)
  }
@@ -56,7 +56,7 @@ class MeshService:Service(){
   network=HouseholdNetwork(this,::scheduleCheck)
   service=this
   val manager=getSystemService(NotificationManager::class.java)
-  manager.createNotificationChannel(NotificationChannel("mesh","家庭节点服务",NotificationManager.IMPORTANCE_LOW))
+  manager.createNotificationChannel(NotificationChannel("mesh",InterfaceLanguage.text(this,"家庭节点服务","Household terminal service"),NotificationManager.IMPORTANCE_LOW))
   promote(0)
   runCatching{network.start()}.onFailure{Log.w("HouseholdNetwork","Network callback registration failed",it)}
   lifecycle.scheduleWithFixedDelay({refreshSafely()},0,1,TimeUnit.SECONDS)

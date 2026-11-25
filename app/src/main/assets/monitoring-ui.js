@@ -2,7 +2,7 @@ function monitorLegacyText(text){return typeof text==='string'&&!/^\s*(?:[\[{]|`
 function monitorCameras(s){const map=new Map();for(const t of s.terminals||[])if(t.resources?.camera||t.resources?.video_input||t.camera)map.set(t.id,{id:t.id,name:terminalSourceLabel(s,t.id)});if(s.resources?.camera&&!map.has(s.id))map.set(s.id,{id:s.id,name:terminalSourceLabel(s,s.id)});for(const t of s.resources?.external_inputs||[])if(t.camera)map.set(t.id,{id:t.id,name:t.room?t.room+' · '+t.name:t.name||t.id});return [...map.values()]}
 function monitorCameraName(s,id){return id?terminalSourceLabel(s,id):'所有摄像头'}
 function monitorSelect(parent,label,items,value){const box=el('label',label),select=el('select');for(const[v,text]of items){const option=el('option',text);option.value=v;select.append(option)}if(value!==''&&!items.some(([v])=>String(v)===String(value))){const old=el('option','已保存：'+value);old.value=value;select.append(old)}select.value=value;box.append(select);parent.append(box);return select}
-function monitorDate(value){const d=new Date(value);return Number.isFinite(+d)?d.toLocaleString('zh-CN',{hour12:false}):'时间未知'}
+function monitorDate(value){const d=new Date(value);return Number.isFinite(+d)?d.toLocaleString(window.interfaceLanguage.language(),{hour12:false}):'时间未知'}
 function monitorObservationSummary(row){
  const a=row.analysis;
  if(!a)return row.error||monitorLegacyText(row.observation)||row.evidence||'查看记录';

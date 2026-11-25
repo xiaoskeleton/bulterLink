@@ -6,7 +6,7 @@ function conversationTurn(name,at,question,answer){
  const badge=el('i');badge.innerHTML=terminalIcon('person');meta.append(badge,el('strong',name||'未知用户'),el('time',recordTimestamp(at)));
  const reply=el('p',answer,'assistant-bubble');article.append(meta,el('p',question,'user-bubble'),reply);return {article,reply};
 }
-function recordTimestamp(at){const date=new Date(at);return Number.isFinite(+date)?date.toLocaleString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'}):'时间未知'}
+function recordTimestamp(at){const date=new Date(at);return Number.isFinite(+date)?date.toLocaleString(window.interfaceLanguage.language(),{hour12:false,timeZone:'Asia/Shanghai'}):'时间未知'}
 const textConversationTurns=new Map();
 let textConversationMember='',textConversationDraft='';
 

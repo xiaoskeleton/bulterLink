@@ -136,9 +136,9 @@ function renderTerminalTranscriptHistory(dialog,device){
    for(const row of result.records||[]){
     const line=el('div',undefined,'transcript-history-row'),caption=row.caption||{};
     const start=caption.start_ms||Date.parse(row.at);
-    const time=el('time',new Date(start).toLocaleString('zh-CN',{hour12:false}));
+    const time=el('time',new Date(start).toLocaleString(window.interfaceLanguage.language(),{hour12:false}));
     time.dateTime=new Date(start).toISOString();
-    if(caption.end_ms>start)time.append(el('small',new Date(caption.end_ms).toLocaleTimeString('zh-CN',{hour12:false})+' 结束'));
+    if(caption.end_ms>start)time.append(el('small',new Date(caption.end_ms).toLocaleTimeString(window.interfaceLanguage.language(),{hour12:false})+' 结束'));
     line.append(time,el('strong',caption.speaker||row.person||'未知用户'),el('span',caption.text||row.text));
     list.append(line);
    }

@@ -17,8 +17,8 @@ class MainActivity:Activity(){
  private lateinit var startupText:android.widget.TextView
  private lateinit var retry:android.widget.Button
  val events:(JSONObject)->Unit={event->runOnUiThread{if(::web.isInitialized&&!isDestroyed)web.evaluateJavascript("window.homeEvent?.("+event.toString()+");",null)}}
- override fun onCreate(b:Bundle?){super.onCreate(b);window.addFlags(128);window.decorView.systemUiVisibility=5894;val surface=android.widget.LinearLayout(this).apply{orientation=android.widget.LinearLayout.VERTICAL;gravity=android.view.Gravity.CENTER;setPadding(32,24,32,24);setBackgroundColor(android.graphics.Color.rgb(11,25,39))};val mark=android.widget.TextView(this).apply{text="小云";textSize=30f;setTextColor(android.graphics.Color.rgb(184,208,221));gravity=android.view.Gravity.CENTER};startupText=android.widget.TextView(this).apply{text="正在准备家庭终端…";textSize=15f;setPadding(0,18,0,18);setTextColor(android.graphics.Color.rgb(153,173,186));gravity=android.view.Gravity.CENTER};val progress=android.widget.ProgressBar(this);retry=android.widget.Button(this).apply{text="重新启动";visibility=android.view.View.GONE;setOnClickListener{initialize()}};surface.addView(mark);surface.addView(startupText);surface.addView(progress,android.widget.LinearLayout.LayoutParams(36,36));surface.addView(retry);setContentView(surface);initialize()}
- private fun initialize(){retry.visibility=android.view.View.GONE;startupText.text="正在准备家庭资料与服务…";startForegroundService(android.content.Intent(this,MeshService::class.java));bootstrap.submit{try{val n=MeshService.obtain(applicationContext);runOnUiThread{if(isDestroyed)return@runOnUiThread;node=n;attachWeb()}}catch(e:Throwable){android.util.Log.e("XiaoyunStartup","Initialization failed",e);runOnUiThread{if(!isDestroyed){startupText.text="启动未完成，请重试。原有资料已保留。";retry.visibility=android.view.View.VISIBLE}}}}}
+ override fun onCreate(b:Bundle?){super.onCreate(b);window.addFlags(128);window.decorView.systemUiVisibility=5894;val surface=android.widget.LinearLayout(this).apply{orientation=android.widget.LinearLayout.VERTICAL;gravity=android.view.Gravity.CENTER;setPadding(32,24,32,24);setBackgroundColor(android.graphics.Color.rgb(11,25,39))};val mark=android.widget.TextView(this).apply{text="ButlerLink";textSize=30f;setTextColor(android.graphics.Color.rgb(184,208,221));gravity=android.view.Gravity.CENTER};startupText=android.widget.TextView(this).apply{text=InterfaceLanguage.text(this@MainActivity,"正在准备家庭终端…","Preparing your terminal…");textSize=15f;setPadding(0,18,0,18);setTextColor(android.graphics.Color.rgb(153,173,186));gravity=android.view.Gravity.CENTER};val progress=android.widget.ProgressBar(this);retry=android.widget.Button(this).apply{text=InterfaceLanguage.text(this@MainActivity,"重新启动","Try again");visibility=android.view.View.GONE;setOnClickListener{initialize()}};surface.addView(mark);surface.addView(startupText);surface.addView(progress,android.widget.LinearLayout.LayoutParams(36,36));surface.addView(retry);setContentView(surface);initialize()}
+ private fun initialize(){retry.visibility=android.view.View.GONE;startupText.text=InterfaceLanguage.text(this@MainActivity,"正在准备家庭资料与服务…","Preparing household data and services…");startForegroundService(android.content.Intent(this,MeshService::class.java));bootstrap.submit{try{val n=MeshService.obtain(applicationContext);runOnUiThread{if(isDestroyed)return@runOnUiThread;node=n;attachWeb()}}catch(e:Throwable){android.util.Log.e("XiaoyunStartup","Initialization failed",e);runOnUiThread{if(!isDestroyed){startupText.text=InterfaceLanguage.text(this@MainActivity,"启动未完成，请重试。原有资料已保留。","Could not start. Try again. Your existing data is safe.");retry.visibility=android.view.View.VISIBLE}}}}}
  private val assetHost = "appassets.androidplatform.net"
  private val entryUrl = "https://$assetHost/index.html"
  private var pageGeneration = 0
@@ -34,6 +34,14 @@ class MainActivity:Activity(){
   web.settings.allowFileAccess = false
   web.settings.allowContentAccess = false
   web.addJavascriptInterface(node, "Native")
+  web.addJavascriptInterface(object {
+   @JavascriptInterface fun locale(): String = InterfaceLanguage.locale(this@MainActivity).toLanguageTag()
+   @JavascriptInterface fun get(): String = InterfaceLanguage.get(this@MainActivity)
+   @JavascriptInterface fun set(value: String) {
+    InterfaceLanguage.set(this@MainActivity, value)
+    runOnUiThread { MeshService.service?.promote(0) }
+   }
+  }, "InterfaceLanguageHost")
   web.addJavascriptInterface(internetClient, "InternetClientHost")
   web.addJavascriptInterface(object {
    @JavascriptInterface fun apply(value: Double) { runOnUiThread {
@@ -57,7 +65,7 @@ class MainActivity:Activity(){
      type = "*/*"
     }
     try { startActivityForResult(picker, 604) }
-    catch (_: android.content.ActivityNotFoundException) { presentationMessage("系统文件选择器不可用") }
+    catch (_: android.content.ActivityNotFoundException) { presentationMessage(InterfaceLanguage.text(this@MainActivity,"系统文件选择器不可用","The system file picker is unavailable.")) }
    }
   }, "PresentationHost")
   web.addJavascriptInterface(object {
@@ -71,7 +79,7 @@ class MainActivity:Activity(){
      putExtra(android.content.Intent.EXTRA_ALLOW_MULTIPLE,true)
     }
     try{startActivityForResult(intent,if(kind=="photo")605 else 606)}
-    catch(_:android.content.ActivityNotFoundException){presentationMessage("系统文件选择器不可用")}
+    catch(_:android.content.ActivityNotFoundException){presentationMessage(InterfaceLanguage.text(this@MainActivity,"系统文件选择器不可用","The system file picker is unavailable."))}
    }
   }, "StandbyMediaHost")
   web.webViewClient = object : WebViewClient() {
@@ -160,7 +168,8 @@ class MainActivity:Activity(){
     val added=runCatching{standbyMedia.add(data,if(code==605)"photo" else "video")}.getOrDefault(0)
     runOnUiThread{if(!isDestroyed){
      web.evaluateJavascript("window.standbyMediaChanged?.();",null)
-     presentationMessage(if(added>0)"已添加 $added 项待机媒体" else "没有加入文件。请检查文件格式或待机媒体剩余空间。")
+     presentationMessage(if (added > 0) InterfaceLanguage.text(this@MainActivity,"已添加 $added 项待机媒体","Added $added standby media files.") else
+      InterfaceLanguage.text(this@MainActivity,"没有加入文件。请检查文件格式或待机媒体剩余空间。","No files were added. Check their format and the available standby storage."))
     }}
    }
    return
@@ -168,10 +177,10 @@ class MainActivity:Activity(){
   if (code != 604 || result != RESULT_OK) return
   val uri = data?.data ?: return
   android.app.AlertDialog.Builder(this)
-   .setTitle("应用网页包")
-   .setMessage("网页包可以改变管家界面和操作逻辑。请确认文件来自你信任的发布者。")
-   .setNegativeButton("取消", null)
-   .setPositiveButton("导入并应用") { _, _ ->
+   .setTitle(InterfaceLanguage.text(this@MainActivity,"应用网页包","Apply interface bundle"))
+   .setMessage(InterfaceLanguage.text(this@MainActivity,"网页包可以改变管家界面和操作逻辑。请确认文件来自你信任的发布者。","An interface bundle can change how the app looks and behaves. Only apply bundles from publishers you trust."))
+   .setNegativeButton(android.R.string.cancel, null)
+   .setPositiveButton(InterfaceLanguage.text(this@MainActivity,"导入并应用","Import and apply")) { _, _ ->
     bootstrap.submit {
      try {
       val raw = contentResolver.openInputStream(uri)?.use { input ->
@@ -180,14 +189,14 @@ class MainActivity:Activity(){
        while (true) {
         val read = input.read(chunk)
         if (read == -1) break
-        require(bytes.size() + read <= 6_000_000) { "网页包过大" }
+        require(bytes.size() + read <= 6_000_000) { InterfaceLanguage.text(this@MainActivity,"网页包过大","The interface bundle is too large.") }
         bytes.write(chunk, 0, read)
        }
        bytes.toString("UTF-8")
-      } ?: error("无法打开网页包")
+      } ?: error(InterfaceLanguage.text(this@MainActivity,"无法打开网页包","Could not open the interface bundle."))
       node.presentation.run("presentation.install", raw)
       runOnUiThread { if (!isDestroyed) web.loadUrl(entryUrl) }
-     } catch (e: Exception) { runOnUiThread { if (!isDestroyed) presentationMessage(e.message ?: "网页包导入失败") } }
+     } catch (e: Exception) { runOnUiThread { if (!isDestroyed) presentationMessage(e.message ?: InterfaceLanguage.text(this@MainActivity,"网页包导入失败","Could not import the interface bundle.")) } }
     }
    }.show()
  }

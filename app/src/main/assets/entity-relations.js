@@ -376,7 +376,7 @@ async function entityRelationPanel(parent,anchor){
      if(portrait)cover(portrait,async()=>({src:primary?await memberPhoto(primary,'member.assets.get'):portrait}));
     }
     const previews=media.filter(item=>item.type!=='video/mp4'&&(!portrait||item.id!==primary)).map(item=>
-     addPhoto(item.captured_at?new Date(item.captured_at).toLocaleString('zh-CN'):'形象照片',
+     addPhoto(item.captured_at?new Date(item.captured_at).toLocaleString(window.interfaceLanguage.language()):'形象照片',
       ()=>memberPhoto(item.id,'member.assets.thumbnail'),async()=>({src:await memberPhoto(item.id,'member.assets.get')}))); 
     for(let i=0;i<previews.length&&ticket===selection;i+=3)await Promise.all(previews.slice(i,i+3).map(load=>load()));
    }else if(entity.kind==='object'){

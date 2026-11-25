@@ -149,6 +149,38 @@ private final class IOSInternetClient {
     }
 }
 
+private enum InterfaceLanguage {
+    static let key = "butlerlink.interface-language"
+
+    static var saved: String {
+        UserDefaults.standard.string(forKey: key) ?? ""
+    }
+
+    static func text(_ chinese: String, _ english: String) -> String {
+        let useChinese = saved == "zh-CN" || (saved.isEmpty && Locale.current.region?.identifier == "CN")
+        return useChinese ? chinese : english
+    }
+
+    static func script() -> String {
+        let region = Locale.current.region?.identifier
+        let values = [region.map { "und-\($0)" } ?? "", saved]
+        guard let encoded = try? JSONEncoder().encode(values) else { return "" }
+        let payload = String(decoding: encoded, as: UTF8.self)
+        return """
+        (() => {
+          const [locale, saved] = \(payload);
+          window.InterfaceLanguageHost = {
+            locale: () => locale,
+            get: () => saved,
+            set: value => window.webkit.messageHandlers.butler.postMessage({
+              operation: 'interface.language', data: JSON.stringify({value})
+            }).catch(() => {})
+          };
+        })();
+        """
+    }
+}
+
 @main
 struct ButlerMeshApp: App {
     var body: some Scene {
@@ -168,10 +200,10 @@ private struct HouseholdView: View {
             if let assets, let node {
                 HouseholdWeb(node: node, assets: assets)
             } else if let startupError {
-                ContentUnavailableView("小云启动失败", systemImage: "wifi.exclamationmark",
+                ContentUnavailableView(InterfaceLanguage.text("小云启动失败", "ButlerLink could not start"), systemImage: "wifi.exclamationmark",
                                        description: Text(startupError))
             } else {
-                ProgressView("正在准备家庭终端")
+                ProgressView(InterfaceLanguage.text("正在准备家庭终端", "Preparing your terminal…"))
             }
         }
         .task {
@@ -211,6 +243,8 @@ private struct HouseholdWeb: UIViewRepresentable {
         let controller = WKUserContentController()
         controller.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: "butler")
         controller.addUserScript(WKUserScript(source: Self.bridge, injectionTime: .atDocumentStart,
+                                              forMainFrameOnly: true))
+        controller.addUserScript(WKUserScript(source: InterfaceLanguage.script(), injectionTime: .atDocumentStart,
                                               forMainFrameOnly: true))
         let config = WKWebViewConfiguration()
         config.userContentController = controller
@@ -330,7 +364,11 @@ private struct HouseholdWeb: UIViewRepresentable {
                 let result: Fields
                 do {
                     let data = try object(Data(body.utf8))
-                    if op == "preview.open" {
+                    if op == "interface.language",
+                       let value = data["value"] as? String, ["zh-CN", "en"].contains(value) {
+                        UserDefaults.standard.set(value, forKey: InterfaceLanguage.key)
+                        result = ["ok":true]
+                    } else if op == "preview.open" {
                         result = try beginCameraPreview(data,web:message.webView)
                     } else if op == "preview.close" {
                         if let session = data["session"] as? String { streamingPreviews.removeValue(forKey:session)?.cancel() }

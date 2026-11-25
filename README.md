@@ -1,13 +1,17 @@
-# ButlerMesh AI
+# ButlerLink
 
 An AI home butler that automatically links your devices so they can work together.
 
-ButlerMesh connects Android terminals and a Windows desktop node. It combines smart-home controls, voice interaction, video understanding, and household memory across devices.
+ButlerLink connects household terminals across Android, iPhone, Windows, and macOS. It combines smart-home controls, voice interaction, video understanding, and household memory across devices.
 
 - Trusted household devices discover each other on the local network and synchronize configuration, events, and household profiles.
 - The shared control interface can manage devices connected through Xiaomi Home and Home Assistant.
 - Model routing supports local, peer-hosted, and cloud models. The [Agent gateway](docs/agent-gateway-v1.md) documents how to connect an external agent.
 - Video processing uses local change detection before model analysis. Original recordings stay on the recorder and can be read on demand.
+
+## Interface language
+
+Open **System → Settings → Interface language** to switch between English and Simplified Chinese on this terminal. On first use, a reported mainland China region selects Chinese. Other reported regions select English. If the region is unavailable, setup starts in English and offers **English** and **中文** before household setup.
 
 ## Source layout
 

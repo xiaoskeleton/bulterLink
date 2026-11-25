@@ -87,7 +87,7 @@ async function terminalHome(main,s,knownDevices){
   previewIds=next;previewSlot.replaceChildren();
   if(cameras.length)previewSlot.append(homeRoomPreview(snapshot,cameras));
  };
- updateRoomPreview(s);bindTerminalCaptureView(previewSlot,'*',updateRoomPreview);metrics.append(previewSlot);top.append(metrics,el('span',new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false}),'terminal-clock'));main.append(top);
+ updateRoomPreview(s);bindTerminalCaptureView(previewSlot,'*',updateRoomPreview);metrics.append(previewSlot);top.append(metrics,el('span',new Date().toLocaleTimeString(window.interfaceLanguage.language(),{hour:'2-digit',minute:'2-digit',hour12:false}),'terminal-clock'));main.append(top);
  const layout=el('div',undefined,'control-layout'),primary=el('section',undefined,'control-primary'),grid=el('div',undefined,'control-devices');
  const mobile=isHandheldTerminal(s);
  if(mobile){layout.classList.add('home-mobile-layout');grid.classList.add('home-device-lane');}

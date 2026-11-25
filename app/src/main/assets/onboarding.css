@@ -183,3 +183,23 @@ nav strong .assistant-mark.via-internet { color: color-mix(in srgb,var(--accent)
  display:inline-block;margin-inline-start:.35rem;padding:.08rem .35rem;border-radius:.35rem;
  background:#69bde521;color:inherit;font-size:.68rem;white-space:nowrap;
 }
+.setup-language-step {
+ display: grid;
+ grid-template-columns: minmax(0, 1fr);
+ width: min(100%, 36rem);
+ margin-inline: auto;
+}
+.setup-language-step .setup-content {
+ text-align: center;
+}
+.interface-language-choices {
+ display: grid;
+ grid-template-columns: repeat(2, minmax(0, 1fr));
+ gap: .75rem;
+ margin-top: 1rem;
+}
+.interface-language-choices button {
+ min-width: 0;
+ min-height: 2.75rem;
+ margin: 0;
+}

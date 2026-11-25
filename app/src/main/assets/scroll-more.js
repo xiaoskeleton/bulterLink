@@ -23,7 +23,7 @@ class ScrollMoreHint extends HTMLElement {
   try{await this.load()}catch(error){if(this.isConnected)notify(error.message,false,'global','error')}
   finally{
    this.loading=false;
-   if(this.textContent==='正在加载…')this.textContent=SCROLL_MORE_LABEL;
+   if(this.textContent===window.interfaceLanguage.translate('正在加载…')||this.textContent==='正在加载…')this.textContent=SCROLL_MORE_LABEL;
    this.nextLoadAt=Date.now()+350;
    if(this.isConnected&&!this.hidden&&this.getBoundingClientRect().top>before+2){
     const observer=this.observer;
