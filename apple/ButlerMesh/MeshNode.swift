@@ -266,7 +266,7 @@ final class MeshNode {
     }
 
     private var setupInProgress: Bool {
-        family == nil || joining || (try? store.metadata("setup"))?["step"] as? String == "room"
+        family == nil || joining || ["room", "models", "home"].contains((try? store.metadata("setup"))?["step"] as? String ?? "")
     }
 
     private func startHouseholdWorkers() {
@@ -877,6 +877,13 @@ final class MeshNode {
         case "system.start": try start(); return ["running": running]
         case "system.stop": stop(); return ["running": false]
         case "onboarding.finish": return try await finish(data)
+        case "onboarding.home":
+            guard ["models", "home"].contains((try? store.metadata("setup"))?["step"] as? String ?? "") else {
+                throw MeshError("当前不在新家庭引导中")
+            }
+            try store.save("setup", ["step": "home"])
+            changed?()
+            return ["saved": true]
         case "onboarding.complete":
             try store.save("setup", ["step": "complete"])
             startHouseholdWorkers()
@@ -1466,9 +1473,19 @@ final class MeshNode {
         joining = true
         defer { joining = false }
         let secret: String
+        let guided = data["mode"] as? String == "create" && data["guided"] as? Bool == true
         if data["mode"] as? String == "create" {
             secret = randomKey()
-            try store.put("config/household", ["name": data["familyName"] as? String ?? "我的家"], node: id)
+            let familyName = (data["familyName"] as? String ?? "我的家").trimmingCharacters(in: .whitespacesAndNewlines)
+            let assistant = (data["assistantName"] as? String ?? "小云").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard (1...40).contains(familyName.count),
+                  assistant.range(of: #"^[\p{L}\p{N}]{1,12}$"#, options: .regularExpression) != nil else {
+                throw MeshError("请填写有效的家庭和助手名称")
+            }
+            try store.put("config/household", ["name": familyName], node: id)
+            if guided {
+                try store.put("config/voice", ["assistantName": assistant, "wakeKeyword": assistant], node: id)
+            }
             try store.put("mesh/members/" + id, ["id": id, "status": "active"], node: id)
         } else {
             let raw = (data["invitation"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1496,7 +1513,7 @@ final class MeshNode {
             try store.merge([accepted])
         }
         try store.put("terminal-labels/" + id, ["device_id": id, "name": name], node: id)
-        try store.save("setup", ["step": "room"])
+        try store.save("setup", ["step": guided ? "models" : "room"])
         try persistSecret(secret)
         family = secret
         tick()

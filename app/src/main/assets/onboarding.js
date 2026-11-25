@@ -96,14 +96,14 @@ function setupIcon(kind){
  return icon;
 }
 
-function setupScreen(main,bodyClass,step){
+function setupScreen(main,bodyClass,step,steps=['连接家庭','设置终端']){
  const shell=el('section',undefined,'household-setup '+bodyClass);
  const rail=el('div',undefined,'setup-rail');
  const brand=el('div',undefined,'setup-brand');
- brand.append(setupIcon('cloud'),el('strong','小云'));
+ brand.append(setupIcon('cloud'),el('strong',assistantName()));
  rail.append(brand);
  const progress=el('ol',undefined,'setup-progress');
- for(const [i,label] of ['连接家庭','设置终端'].entries()){
+ for(const [i,label] of steps.entries()){
   const item=el('li',label);
   if(i===step)item.setAttribute('aria-current','step');
   if(i<step)item.dataset.complete='true';
@@ -124,7 +124,9 @@ function setupHeading(content,title,description){
 
 function householdWelcome(main,s){
  const {shell,content}=setupScreen(main,'household-welcome',0);
- let revision=0,deviceName=s.resources?.name||s.name||'家庭终端',familyName='我的家';
+ let revision=0,deviceName=s.resources?.name||s.name||'家庭终端',familyName='我的家',assistant='小云';
+ const progress=shell.querySelector('.setup-progress');
+ const initialProgress=[...progress.childNodes];
  const active=ticket=>revision===ticket&&shell.isConnected;
  async function advance(){
   current='总览';
@@ -228,15 +230,27 @@ function householdWelcome(main,s){
  }
  function create(){
   ++revision;
-  const form=formScreen('新建家庭','给家庭和这台终端起个名字。');
+  const steps=['基本信息','模型配置','智能家居'].map((label,i)=>{const item=el('li',label);if(!i)item.setAttribute('aria-current','step');return item});
+  progress.replaceChildren(...steps);
+  shell.classList.add('setup-basic-step');
+  const form=formScreen('基本信息','为新家庭、这台终端和助手命名。');
   form.classList.add('setup-create-form');
   const family=field(form,'家庭名称',familyName);
   family.addEventListener('input',()=>familyName=family.value);
   const name=nameInput(form);
-  form.append(btn('创建家庭',()=>finish({mode:'create',name:name.value,familyName:family.value}),'primary setup-submit'));
+  family.maxLength=40;
+  const helper=field(form,'助手名称',assistant);helper.maxLength=12;
+  helper.addEventListener('input',()=>assistant=helper.value);
+  const feedback=el('p','','setup-status setup-inline-status');feedback.setAttribute('aria-live','polite');
+  form.append(feedback,btn('继续',async()=>{
+   feedback.textContent='';
+   try{await finish({mode:'create',name:name.value,familyName:family.value,assistantName:helper.value,guided:true})}catch(error){feedback.textContent=error.message}
+  },'primary setup-submit'));
  }
  function choose(){
   ++revision;
+  progress.replaceChildren(...initialProgress);
+  shell.classList.remove('setup-basic-step');
   content.replaceChildren();
   setupHeading(content,'欢迎回家','设置这台终端，开始使用小云。');
   const choices=el('div',undefined,'setup-choices');
@@ -259,6 +273,195 @@ function householdWelcome(main,s){
   const previous=await api('onboarding.lan.status').catch(()=>null);
   if(active(initial)&&(previous?.status==='pending'||s.onboarding?.preferredMode==='join'))await join(previous);
  });
+}
+
+
+const setupVendors=[
+ ['qwen','千问','推荐 · 语音与视频'],
+ ['mimo','小米 MiMo','语音与视频'],
+ ['deepseek','DeepSeek','文字理解']
+];
+const setupStages=['asr','tts','task','vision','archive','compression'];
+
+function setupRecommendedRoutes(snapshot, providers, localAudio){
+ const catalog=householdModelCatalog(snapshot).filter(m=>m.vendor==='custom'||providers.has(m.vendor));
+ const taskOrder=['qwen-fast','qwen-omni','deepseek-fast','mimo-omni','deepseek-deep','qwen-deep'];
+ const result={};
+ for(const stage of setupStages){
+  let candidates=catalog.filter(m=>modelSupportsStage(m,stage));
+  if(['archive','compression'].includes(stage)){
+   candidates=candidates.filter(m=>!['qwen-deep','deepseek-deep'].includes(m.id));
+  }
+  const rank=m=>stage==='task'
+   ? (taskOrder.includes(m.id)?taskOrder.indexOf(m.id):taskOrder.length)
+   : modelPriority(stage,m);
+  candidates.sort((a,b)=>rank(a)-rank(b));
+  const routes=candidates.map(m=>({...modelRouteValue(m),catalogId:m.id}));
+  if(stage==='asr'&&localAudio)routes.unshift({kind:'self'});
+  if(routes.length)result[stage]=modelUniqueRoutes(routes);
+ }
+ return result;
+}
+
+function setupHasModelHost(s){
+ return s.resources?.platform!=='ios'||(s.terminals||[]).some(t=>t.id!==s.id&&t.online&&['android','desktop'].includes(t.resources?.platform));
+}
+
+async function householdModelSetup(main,s){
+ const {content}=setupScreen(main,'new-household-step setup-model-step',1,['基本信息','模型配置','智能家居']);
+ setupHeading(content,'模型配置','启用语音对话和视频分析。');
+ const form=el('div',undefined,'setup-form setup-model-form');
+ content.append(form);
+ const host=setupHasModelHost(s);
+ const initialCatalog=householdModelCatalog(s);
+ const providers=new Set(setupVendors.filter(([id])=>initialCatalog.some(m=>m.vendor===id)).map(([id])=>id));
+ const tabs=el('div',undefined,'setup-segments');
+ const quick=el('div',undefined,'setup-provider-grid');
+ const custom=el('div',undefined,'setup-custom-panel');
+ const status=el('p','','setup-status setup-inline-status');
+ status.setAttribute('aria-live','polite');
+ const local=el('input');local.type='checkbox';
+ const localLine=el('label',undefined,'setup-local-audio');localLine.hidden=true;
+ localLine.append(local,el('span','自动准备本地持续转写（首次约 230 MiB）'));
+ const entries=await api('models.local.list').then(r=>r.entries||[]).catch(()=>[]);
+ const asr=entries.find(m=>m.id==='sensevoice-builtin'&&m.status!=='不可用'&&!m.reason);
+ const vad=entries.find(m=>m.id==='vad-builtin'&&m.status!=='不可用'&&!m.reason);
+ localLine.hidden=!asr||asr.active;local.checked=!!asr;
+ const localChoice=()=>!!asr&&(!!asr.active||local.checked);
+ const actions=el('div',undefined,'setup-actions');
+ const inputs=new Map();
+ const summary=el('p','','setup-status');
+ const select=mode=>{
+  quick.hidden=mode!=='quick';
+  custom.hidden=mode!=='custom';
+  tabs.firstChild.setAttribute('aria-pressed',String(mode==='quick'));
+  tabs.lastChild.setAttribute('aria-pressed',String(mode==='custom'));
+ };
+ const paint=async()=>{
+  const snapshot=await api('state');
+  for(const m of householdModelCatalog(snapshot))if(m.credential===m.vendor)providers.add(m.vendor);
+  const routes=setupRecommendedRoutes(snapshot,providers,localChoice());
+  const names=[routes.task?.length?'任务处理':'',routes.tts?.length?'语音合成':'',routes.vision?.length?'视频理解':''].filter(Boolean);
+  summary.textContent=names.length?'已配置模型：'+names.join(' · '):'尚未添加云端或自定义模型。';
+  const configured=householdModelCatalog(snapshot).filter(m=>m.vendor==='custom');
+  customList.replaceChildren(...configured.map(m=>el('span',m.label||m.model)));
+ };
+ const queueSpeech=async()=>{
+  if(!localChoice())return;
+  for(const pack of [asr,vad]){
+   if(!pack||pack.active||pack.job==='安装中')continue;
+   try{await api(pack.installed?'models.local.activate':'models.local.install',{id:pack.id,adjust:false})}
+   catch(error){notify(error.message,false,'setup-speech','error')}
+  }
+ };
+ const advance=async save=>{
+  if(save&&host){
+   const credentials={};
+   for(const [id,input] of inputs)if(input.value.trim())credentials[id]=input.value.trim();
+   if(Object.keys(credentials).length){
+    await api('private',{modelCredentials:credentials});
+    for(const [id,input] of inputs){if(credentials[id])providers.add(id);input.value=''}
+   }
+   const snapshot=await api('state');
+   const routes=setupRecommendedRoutes(snapshot,providers,localChoice());
+   const stages=Object.fromEntries(Object.entries(routes).filter(([stage])=>!snapshot.data?.['config/pipeline']?.stages?.[stage]?.length));
+   if(Object.keys(stages).length)await api('configure',{key:'pipeline',value:{stages},patch:true});
+  }
+  await queueSpeech();
+  await api('onboarding.home');
+  await render({snapshot:await api('state'),force:true});
+ };
+ const action=(next)=>{
+  const button=btn(next?'继续':'稍后设置',async()=>{
+   status.textContent='';
+   try{await advance(next)}catch(error){status.textContent=error.message}
+  },next?'primary':'setup-secondary');
+  return button;
+ };
+ const customList=el('div',undefined,'setup-custom-list');
+ if(host){
+  tabs.append(btn('快速接入',()=>select('quick')),btn('高级接入',()=>select('custom')));
+  for(const [id,label,description] of setupVendors){
+   const row=el('div',undefined,'setup-provider');
+   row.append(el('strong',label),el('small',description));
+   const input=field(row,'API Key','','password');
+   input.setAttribute('aria-label',label+' API Key');
+   input.autocomplete='new-password';input.spellcheck=false;input.maxLength=4000;
+   input.placeholder=providers.has(id)?'已保存，留空保留':'可留空';
+   quick.append(row);inputs.set(id,input);
+  }
+  custom.append(btn('添加模型接入',()=>modelGatewayEditor({},paint),'setup-secondary'),customList);
+  select('quick');
+  actions.append(action(false),action(true));
+  form.append(tabs,quick,custom,summary,localLine,status,actions);
+  await paint();
+ }else{
+  summary.textContent='此 iPhone 可采集音视频。任务处理和视频理解需要在线的 Windows、macOS 或 Android 终端，加入后可在模型资源中配置。';
+  actions.append(action(false));
+  form.append(summary,localLine,status,actions);
+ }
+}
+
+async function householdDeviceSetup(main,s){
+ const {content}=setupScreen(main,'new-household-step setup-device-step',2,['基本信息','模型配置','智能家居']);
+ setupHeading(content,'智能家居配置','可以连接家电、设置房间，也可以稍后再配。');
+ const form=el('div',undefined,'setup-form setup-home-form');
+ const roomField=el('label',undefined,'form-field');
+ const roomList=el('select');
+ roomField.append(el('span','本机所在房间','form-label'),roomList);
+ const paintRooms=async preferred=>{
+  const response=await api('rooms.list');
+  const select=roomSelect(response.rooms||[],preferred??roomList.value,true);
+  select.options[0].textContent='暂不分配';
+  const selected=select.value;
+  roomList.replaceChildren(...select.options);
+  roomList.value=selected;
+  if(roomList.selectedIndex<0)roomList.selectedIndex=0;
+ };
+ const roomButton=btn('新建房间',()=>roomEdit(null,async room=>{
+  const name=room.name.trim();
+  const response=await api('rooms.list');
+  const created=response.rooms?.find(r=>r.name===name&&r.origin==='local');
+  await paintRooms(created?.id);
+ }),'setup-secondary');
+ const rooms=el('div',undefined,'setup-room-controls');
+ rooms.append(roomField,roomButton);
+ const capture=el('div',undefined,'setup-capture-options');
+ const audio=el('input'),video=el('input');
+ for(const [input,label] of [[audio,'开启收音'],[video,'开启摄像头']]){
+  input.type='checkbox';
+  const wrapper=el('label');wrapper.append(input,el('span',label));capture.append(wrapper);
+ }
+ const canCapture=s.resources?.capture_supported!==false;
+ capture.hidden=!canCapture;
+ const devices=el('div',undefined,'setup-device-actions');
+ if(setupHasModelHost(s)){
+  devices.append(btn('设备接入',deviceAccessPanel,'setup-secondary'),btn('同步米家房间',async()=>{
+   await api('rooms.sync');await paintRooms();notify('米家房间已同步');
+  },'setup-secondary'));
+ }
+ const status=el('p','','setup-status setup-inline-status');
+ status.setAttribute('aria-live','polite');
+ async function complete(skip){
+  status.textContent='';
+  try{
+   if(!skip){
+    if(roomList.value)await api('rooms.assign',{target:s.id,room_id:roomList.value});
+    if(canCapture&&(audio.checked||video.checked))await api('terminal.capture',{device:s.id,audio:audio.checked,video:video.checked});
+   }
+   await api('onboarding.complete');
+   if(!skip&&!s.desktop){
+    const permission=audio.checked&&video.checked?'audio-video':audio.checked?'microphone':video.checked?'camera':'';
+    if(permission)window.DevicePermissions?.request(permission);
+   }
+   current='总览';
+   await render({snapshot:await api('state'),force:true});
+  }catch(error){status.textContent=error.message}
+ }
+ const actions=el('div',undefined,'setup-actions');
+ actions.append(btn('跳过',()=>complete(true),'setup-secondary'),btn('完成设置',()=>complete(false),'primary'));
+ form.append(devices,rooms,capture,status,actions);content.append(form);
+ await paintRooms(s.room_id||'');
 }
 
 async function householdSetupGuide(main,s){

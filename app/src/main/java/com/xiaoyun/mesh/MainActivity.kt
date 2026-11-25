@@ -54,6 +54,11 @@ class MainActivity:Activity(){
     when (kind) {
      "camera", "flashlight" -> requestPermissions(arrayOf(android.Manifest.permission.CAMERA), 602)
      "microphone" -> requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 601)
+     "audio-video" -> {
+      val permissions = arrayOf(android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.CAMERA)
+      val needed = permissions.filter { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
+      if (needed.isNotEmpty()) requestPermissions(needed.toTypedArray(), 606)
+     }
      "bluetooth" -> nearbyPermissions().takeIf { it.isNotEmpty() }?.let { requestPermissions(it, 603) }
     }
    } }
@@ -407,7 +412,8 @@ class MeshNode(val app:android.content.Context):TextToSpeech.OnInitListener{
  "enrollment.decide"->enrollment.decide(b)
  "enrollment.decide.forward"->enrollment.decide(b,true)
  "onboarding.finish"->onboarding.finish(b)
- "onboarding.complete"->{prefs.edit().putString("familySetupStep","done").commit();JSONObject().put("saved",true)}
+ "onboarding.home"->{require(prefs.getString("familySetupStep","") in setOf("models","home")){"当前不在新家庭引导中"};prefs.edit().putString("familySetupStep","home").commit();JSONObject().put("saved",true)}
+ "onboarding.complete"->{prefs.edit().putString("familySetupStep","done").commit();startHouseholdWorkers();JSONObject().put("saved",true)}
  "device.changed"->deviceSignals.receive(b)
  "echo.reference"->{echo.addAt(b.getString("text"),b.getLong("started_ms"),b.getLong("duration_ms"));JSONObject().put("accepted",true)}
  "recording.transfer"->recordingTransfer.receive(b)

@@ -203,3 +203,49 @@ nav strong .assistant-mark.via-internet { color: color-mix(in srgb,var(--accent)
  min-height: 2.75rem;
  margin: 0;
 }
+
+/* New-family forms share the existing setup shell and its single scroll area. */
+.setup-basic-step .setup-create-form,
+.setup-home-form { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.setup-basic-step .setup-create-form > :first-child,
+.setup-basic-step .setup-create-form > .setup-inline-status,
+.setup-home-form > * { grid-column: 1 / -1; }
+.setup-inline-status:not(:empty) { color: var(--danger, #ed7878); }
+.setup-inline-status:empty { display: none; }
+.setup-form .form-field { min-width: 0; margin: 0; align-content: start; }
+.setup-form .form-field :is(input:not([type=checkbox]),select) { box-sizing: border-box; min-width: 0; margin: 0; }
+.setup-actions, .setup-device-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.setup-actions { justify-content: flex-end; }
+.household-setup :is(.setup-actions,.setup-device-actions,.setup-room-controls) > button { margin: 0; min-height: 44px; }
+.setup-segments { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: 12px; width: fit-content; max-width: 100%; }
+.household-setup .setup-segments button { margin: 0; min-height: 36px; background: transparent; border: 1px solid transparent; color: var(--muted); }
+.household-setup .setup-segments button[aria-pressed=true] {
+ color: var(--ink); background: var(--surface2); border-color: var(--border);
+}
+.setup-provider-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
+.setup-provider-grid[hidden], .setup-custom-panel[hidden], .setup-local-audio[hidden], .setup-capture-options[hidden], .setup-device-actions:empty { display: none; }
+.setup-provider { min-width: 0; display: grid; gap: 5px; padding: 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface2); }
+.setup-provider:first-child { border-color: color-mix(in srgb,var(--accent) 60%,var(--border)); }
+.setup-provider small { font-size: 12px; color: var(--muted); }
+.setup-provider .form-label { font-size: 12px; }
+.setup-form > label.setup-local-audio, .setup-capture-options label { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--ink); font-size: 13px; }
+.setup-form > label.setup-local-audio[hidden] { display: none; }
+.setup-local-audio input, .setup-capture-options input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.setup-room-controls { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; gap: 10px; }
+.setup-capture-options, .setup-custom-list { display: flex; gap: 12px; flex-wrap: wrap; }
+.setup-custom-list:not(:empty) { margin-top: 10px; }
+.setup-custom-list span { border: 1px solid var(--border); padding: 4px 8px; border-radius: 8px; overflow-wrap: anywhere; }
+@media (max-width: 650px) and (orientation: portrait) {
+ .household-setup:is(.new-household-step,.setup-basic-step) { margin: auto; }
+ .household-setup:is(.new-household-step,.setup-basic-step) .setup-progress { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
+ .setup-basic-step .setup-create-form, .setup-provider-grid { grid-template-columns: minmax(0,1fr); }
+ .setup-provider { grid-template-columns: 1fr minmax(0,1.5fr); align-items: center; }
+ .setup-provider .form-field { grid-column: 2; grid-row: 1 / 3; }
+ .setup-home-form > * { grid-column: auto; }
+ .setup-home-form { grid-template-columns: minmax(0,1fr); }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+ .household-setup :is(.setup-actions,.setup-device-actions,.setup-room-controls,.setup-segments) > button { min-height: 36px; }
+ .setup-provider { padding: 8px; gap: 3px; }
+ .setup-model-step .setup-status { margin: 0; }
+}
