@@ -1,133 +1,154 @@
 # ButlerLink
 
-An AI home butler that automatically links your devices so they can work together.
+**ButlerLink** 可以把闲置手机、电脑和摄像头组织成一个开源 AI 家庭管家。你可以让它留意某个房间，在条件满足时主动提醒。也可以问宠物刚才去了哪里，或者让它从近日的生活事件里归纳家人的习惯。
 
-ButlerLink connects household terminals across Android, iPhone, Windows, and macOS. It combines smart-home controls, voice interaction, video understanding, and household memory across devices.
+[English](README.en.md) · [安装](#安装) · [架构与实现](docs/architecture.md) · [反馈问题](https://github.com/xiaoskeleton/bulterLink/issues)
 
-- Trusted household devices discover each other on the local network and synchronize configuration, events, and household profiles.
-- The shared control interface can manage devices connected through Xiaomi Home and Home Assistant.
-- Model routing supports local, peer-hosted, and cloud models. The [Agent gateway](docs/agent-gateway-v1.md) documents how to connect an external agent.
-- Video processing uses local change detection before model analysis. Original recordings stay on the recorder and can be read on demand.
+![家庭总控界面](docs/images/dashboard.png)
 
-## Interface language
+*家庭总控集中展示终端和设备。*
 
-Open **System → Settings → Interface language** to switch between English and Simplified Chinese on this terminal. On first use, a reported mainland China region selects Chinese. Other reported regions select English. If the region is unavailable, setup starts in English and offers **English** and **中文** before household setup.
+![找手机时展示位置标注](docs/images/locate-phone.png)
 
-## Source layout
+*找手机的标注示例。能确认当前画面时展示当前位置，只找到历史证据时显示拍摄时间。*
 
-| Path | Contents |
-| --- | --- |
-| `app/src/main/java` | Android app and native mesh node |
-| `app/src/main/assets` | Shared control interface, agent prompts, and tool schemas |
-| `desktop/src` | Windows desktop node and web server |
-| `desktop/web` | Desktop browser integration |
-| `desktop/tests` | Desktop regression tests |
+![疑似跌倒后的静止复查设置](docs/images/stillness-rule.png)
 
-## License
+*疑似跌倒的复查任务设置。先关注目标是否持续少动，再根据后续画面决定是否提醒。*
 
-Project source code is provided under the [Apache License 2.0](LICENSE). Model files are downloaded separately under their upstream terms. Third-party media and data retain the licenses in the [third-party notices](THIRD_PARTY_NOTICES.md).
+只用一台终端就可以先试视频理解和监控任务。第二台终端加入后，再试跨设备预览、事件同步和跨机位接续。
 
-## Development
+## 安装
 
-The desktop node uses Node.js 24+ and SQLite. Run `npm --prefix desktop test` from the repository root for the tracked desktop tests. Media tests generate images and audio/video clips with FFmpeg. Install FFmpeg or set `BUTLERMESH_FFMPEG` to its executable. The keyframe sheet test also uses Pillow in `desktop/.venv`. APK publication tests use synthetic bytes and exercise deployment after verification. Media and local speech features use a Python environment at `desktop/.venv` with the packages required by the worker being used, including `imageio-ffmpeg`, Pillow, NumPy, OpenCV, and sherpa-onnx.
+| 平台 | 启动方式 | 使用条件 |
+| --- | --- | --- |
+| Android | 从 Release 获取项目签名 APK。没有对应安装包时，可按下文从源码构建。 | 设备需允许安装 APK。使用对应功能时授予本应用的摄像头或麦克风权限。 |
+| Windows | 安装 Node.js 24 或更新版本，在仓库根目录运行 `desktop/start.ps1`。 | 管理台默认在本机 18900 端口。采集、媒体处理和本地模型可按需配置依赖。 |
+| macOS | 安装 Node.js 24 或更新版本，在仓库根目录运行 `./desktop/start-mac.sh`。 | 本机采集需要支持 AVFoundation 的 FFmpeg，并在系统设置里授权。 |
+| iPhone | 在 Xcode 中打开 `apple/ButlerMesh.xcodeproj`，选择 ButlerMesh Scheme，在已签名真机上运行。 | 开启采集后需保持 App 在前台。模拟器可用于调试共享界面，真实摄像头验证需要真机。 |
 
-The Android build uses JDK 17, Gradle 8.9, and Android SDK 34. Configure the SDK locally and supply the AAR and JAR dependencies named in `app/build.gradle`. Native model libraries, model weights, and release signing configuration are provisioned separately. `build.ps1` uses the original Windows development environment paths. Use your own toolchain paths or invoke Gradle directly from a configured environment.
+```sh
+git clone https://github.com/xiaoskeleton/bulterLink.git
+cd bulterLink
+```
 
-Keep household data, installation credentials, signing material, and runtime databases outside version control. Use a fresh household and separate credentials for development.
+Windows PowerShell：
 
-## Optional local speech models
+```powershell
+.\desktop\start.ps1
+```
 
-Open **Model resources → Local models** on the terminal that will run the model. Compatible entries offer one-click installation. SenseVoice, ERes2NetV2/Pyannote and Silero use the existing ONNX runtime. Paraformer INT8 is available on suitable ARM64 Android devices. MOSS Transcribe Diarize and the CUDA Graph edition of Qwen3-TTS use a Windows PC with an NVIDIA BF16-capable GPU. The resource page displays the recommended memory, GPU and storage for each entry.
-
-The shared [model catalog](app/src/main/assets/local-models.json) contains upstream download locations, revisions and ONNX checksums. Android downloads and checks the files in app-private storage. Windows uses [the installer](desktop/src/install-local-model.py) to download the selected model and, for CUDA models, set up a separate Python environment under the node data directory. The Windows installer uses the desktop Python 3.10+ environment described above. Model files are not embedded in Android builds or committed to the repository. Existing app-private installations continue to work. On a fresh installation, choose a cloud route or install the optional local packs before enabling local speech. Model and Python environments stay outside version control.
-
-A successful installation keeps the existing model order and adds compatible speech routes to the family, or moves the selected model first if requested. The information flow page can adjust the order later. Speaker identification and VAD run alongside the speech pipeline on the provider terminal.
-
-## macOS desktop node
-
-macOS runs the same desktop service and web console as Windows. With Node.js 24+
-on your PATH, start it from the repository root:
+macOS：
 
 ```sh
 ./desktop/start-mac.sh
 ```
 
-The Mac stores its runtime data in `~/Library/Application Support/ButlerMesh`.
-On first launch, choose **加入家庭** and paste a fresh invitation from your
-Windows or Android terminal on the same local network. The Mac uses the existing
-encrypted mesh protocol on port 18890. If discovery does not find the inviting
-terminal, restart using its LAN address and mesh port:
+两个桌面启动脚本默认打开本机管理台。也可以手动访问 [桌面管理台](http://127.0.0.1:18900/)。运行桌面开发环境时，可用独立数据目录启动：
 
 ```sh
-./desktop/start-mac.sh --peer http://192.168.1.10:18890
+node desktop/src/server.mjs --isolated --no-models --ui-port 18901 --mesh-port 18891
 ```
 
-The local console opens at `http://127.0.0.1:18900/`. Press Ctrl-C in the launch
-terminal to stop the node. Use `--no-browser` to suppress the browser or
-`--isolated --no-models` to start a local development instance.
-
-For local capture and playback, install an FFmpeg build with AVFoundation and
-allow camera and microphone access for the launch terminal in macOS settings.
-For local speech models and Python media processing, use a Python 3.10+
-virtual environment at `desktop/.venv`:
+Android 源码构建使用 JDK 17、Gradle 8.9、Android SDK 34。配置本机 SDK，并按 `app/build.gradle` 提供所需的 AAR 和 JAR，再运行：
 
 ```sh
-python3 -m venv desktop/.venv
-desktop/.venv/bin/python -m pip install imageio-ffmpeg Pillow NumPy opencv-python sherpa-onnx onnxruntime
+gradle :app:assembleDebug
 ```
 
-Local ASR, VAD and speaker recognition also require the applicable model packs
-from **Model resources → Local models**. The CUDA packs require Windows and a
-compatible NVIDIA GPU.
+APK 默认产出在 `app/build/outputs/apk/debug/`。正式更新需要与已安装版本匹配的签名。仓库里的 `build.ps1` 依赖开发机的本地工具链路径，复用时请先调整路径。[GitHub Releases](https://github.com/xiaoskeleton/bulterLink/releases) · [Android 构建配置](app/build.gradle)
 
-## iPhone node
+## 第一次配置
 
-Open `apple/ButlerMesh.xcodeproj` in Xcode and run the ButlerMesh scheme on an
-iPhone simulator or a signed development device. The app loads the same
-interface and tool assets packaged by Android.
+1. **建一个家庭。** 在首次引导里选择新建家庭，给当前终端命名，并设置它所在的房间。支持在 **系统 → 设置 → 界面语言** 切换中英文。
 
-The iPhone advertises `_xiaoyun._tcp` on port 18880 while in the foreground.
-Use **加入已有家庭** to find an updated Windows, Android or Mac node and send an
-enrollment request, or paste an invitation. The existing household approves a
-request from **设备 → 家庭终端**. The household key stays in the iPhone Keychain
-and replicated operations stay in a local SQLite database.
+2. **配置模型。** 在 **系统 → 模型资源** 配置可用模型。进入 **系统 → 信息流**，给「视频理解」选择支持所需输入的模型，再按需配置「任务处理」。只想看视频分析时，可以先跳过语音模型。
 
-Enable the camera and microphone in **设备 → 家庭终端** and grant iOS capture
-permissions. With capture active, keep the app in the foreground. Capture
-prevents automatic screen locking and stops when the app goes into the
-background. An iPhone camera provides previews, local recordings and keyframes
-for the same family video analysis used by updated Windows, Mac and Android
-nodes with a configured vision route. Other family terminals can access
-recordings while the iPhone is online.
+3. **打开摄像头。** 在 **设备 → 家庭终端** 打开当前终端的摄像头，授予系统权限，先确认实时画面正常。
 
-Use the local model panel to install SenseVoice, ERes2NetV2 with Pyannote, and
-Silero VAD for local transcription, speaker matching and speech detection.
-Downloads are verified against the shared model catalog. An online household
-ASR host can transcribe when the iPhone ASR model is unavailable. The simulator
-can run the shared UI and network protocols. Camera capture requires an iPhone.
+4. **验证视频理解。** 在镜头前做一个清楚的动作，例如拿起并放下一只杯子。打开 **监控 → 视频理解**，按机位找到对应的分析结果。静止画面通常会被本地筛选跳过。
 
-### Mac window video input
+5. **试一次提醒。** 打开 **监控 → 监控任务**，把范围设为这个机位。设一个容易复现的条件，例如「有人把杯子放到桌上」，动作选择播报，并确保至少有一台终端已经配置可用的语音合成。条件匹配时，确认终端确实播报并留有对应记录。
 
-A Mac can bridge a visible player window to the existing external video input
-format. The bridge matches one window by app bundle identifier and title.
-Coordinates are normalized to the whole window, measured from the top left.
+## 加入第二台终端
+
+1. 两台设备先连到能互通的局域网。第二台设备打开引导，选择加入已有家庭并发起申请。也可以使用当前家庭终端页面提供的家庭码。
+
+2. 在已入网终端打开 **设备 → 家庭终端**，核对加入申请并批准。给第二台终端设置名称和房间。
+
+3. 在第二台终端开启摄像头，确认第一台的终端列表能看到它，并能打开它的实时画面。
+
+4. 在第二台的机位前做一个清楚的动作。等事件同步后，在第一台打开 **记录 → 生活事件** 或按对应机位看 **监控 → 视频理解**，确认能查到来自第二台的数据。
+
+5. 要验证跨机位关联，可以让同一个人或宠物依次经过两个机位，在生活事件页切换为「跨房间观察」，检查时间线是否留下两个房间的证据。画面不足时，两个片段可能保留为独立观察。
+
+## 互联网接入
+
+1. 在家庭侧选一台能持续在线的终端。打开 **系统 → 设置 → 互联网接入**。如果从源码构建并提示缺少 EasyTier 内核，按远程接入文档准备桌面或移动端组件。
+2. 准备可用的 EasyTier 共享节点。可以自行部署，也可以到 EasyTier 官方文档或社区寻找适合你所在地的公开节点。填写你自己的共享节点、虚拟网络名称和密钥，再开启互联网接入并保存。公开节点的可用性和中继表现由节点和网络条件决定。
+3. 在外出的终端打开互联网接入，填家庭接入地址及相同的 EasyTier 网络配置。按提示向家里发起加入申请，由已入网终端在 **设备 → 家庭终端** 批准。
+4. 暂时断开外出终端的家庭 Wi‑Fi，验证能在移动网络下读取设备状态或打开一段预览。移动端仅转发 ButlerLink 的家庭访问流量。
+
+[ButlerLink 互联网接入手册](docs/internet-access.md) · [EasyTier 官方文档](https://easytier.cn/) · [EasyTier 社区](https://github.com/EasyTier/EasyTier/discussions)
+
+## 常用设置
+
+| 想完成的事 | 从哪里开始 |
+| --- | --- |
+| 调整模型顺序、查看异常 | **系统 → 信息流**。打开节点查看当前路由、使用状态和该节点可用的限额。 |
+| 安装可选本地模型 | **系统 → 模型资源 → 本机模型**。按终端的设备类型和硬件能力选择兼容模型。 |
+| 回顾近期在家里发生的事 | **记录 → 生活事件**。按房间和重要度查找，展开事件查看节点，按需播放原片。 |
+| 配置某个机位的观察要求 | **监控 → 观察要求**。可设全局要求，也可针对指定机位。 |
+| 检查费用和失败原因 | **系统 → 模型消耗** 查看用量，**记录 → 错误日志** 查失败详情。 |
+| 接入现有家居设备 | **设备 → 设备接入**，按需要选择米家或 Home Assistant。视频能力随摄像头与接入方式而异。 |
+
+## 模型和录像
+
+可按节点配置本机、局域网其他终端或云端模型。模型权重按上游条款单独下载。选择云模型时，请考虑会送给服务商的片段、音轨或上下文，以及相应计费。初次试用可只开一个机位，先观察调用频率，再调整画面变化灵敏度和节点限额。
+
+原始录像默认留在录制端，按存储和保留规则滚动清理。家庭事件在其他终端同步后仍可以查到。播放原片需要录制端可用且片段仍在保留范围内。[本地模型目录](app/src/main/assets/local-models.json)
+
+## 常见问题
+
+- **能看到画面，但没有分析记录。** 先确认视频理解节点有可用模型，再在机位前制造一次清楚的变化。查看错误日志，区分模型调用失败和画面被筛选跳过。
+
+- **第二台发现不了家庭。** 确认设备位于可互通的局域网，检查手机本地网络权限和路由器访客网络隔离。已有家庭可以重新查看邀请信息。
+
+- **事件查得到，录像打不开。** 先看录像所在终端是否在线，再看该时段的原片是否还在。能显示事件摘要或截图时，可先用它们核对。
+
+- **设备很多，模型调用太频繁。** 从一个机位验证开始。检查是不是电视、窗户或持续活动反复触发，在终端高级设置中调整该机位的变化灵敏度，按需设置节点限额。
+
+## 架构与开发
+
+[架构与实现](docs/architecture.md) · [组网与同步](docs/mesh-and-sync.md) · [视频理解和主动关注](docs/video-understanding.md) · [家庭事件与记忆](docs/household-memory.md) · [语音与任务处理](docs/voice-and-agents.md) · [模型路由与运维](docs/model-runtime.md)
+
+```mermaid
+flowchart TD
+  A[语音与视频终端] --> B[局域网发现与同步]
+  A --> C[视频本地筛选]
+  C --> D[视频理解与事件更新]
+  D --> B
+  D --> E[归档与实体档案]
+  E --> B
+  B --> F[任务处理按需查询]
+  A --> G[原始录像留在采集端]
+  G -->|按需读取| F
+```
+
+| 目录 | 内容 |
+| --- | --- |
+| `app/src/main/assets` | 跨端控制界面、共享规则、模型提示词和工具规范 |
+| `app/src/main/java` | Android 原生运行时、采集和组网适配 |
+| `apple` | iPhone 原生应用和平台适配 |
+| `desktop/src`、`desktop/web` | Windows 和 macOS 桌面运行时及网页控制台 |
+| `desktop/tests` | 组网、视频、归档和模型限额等回归测试 |
+
+在仓库根目录用 Node.js 24+ 运行测试。媒体有关测试需要 FFmpeg。部分 Python 媒体测试需要在 `desktop/.venv` 安装对应依赖。
 
 ```sh
-./desktop/start-mac-window-feed.sh com.xiaomi.mihome 米家 0.004,0.155,0.992,0.724
+npm --prefix desktop test
 ```
 
-Keep the live player open at the calibrated size and allow macOS screen
-recording for the launcher. The default stream is
-`http://127.0.0.1:18938/living-room.mjpg`. Set the video input's processing
-terminal to this Mac. The bridge starts capture when the local stream is
-opened and releases it when the last reader disconnects. Press Ctrl-C in the
-launcher to stop the bridge.
+反馈问题时带上平台、App 版本、模型、复现步骤，以及脱敏后的错误详情。开发和测试请用独立家庭数据和测试凭据。[Agent 网关](docs/agent-gateway-v1.md) · [远程访问](docs/internet-access.md) · [设备接入与控件](docs/device-controls.md)
 
-## 家庭 Wiki
-
-在「人员 → 家庭档案」里展开家庭 Wiki，在人员或物品的「详细档案」里展开个体 Wiki。在详细资料右侧切到 Wiki 后加载目录，点击文件才读取正文。工具栏提供新建文件和新建目录，文件和目录行可删除。可以按名称搜索和编辑正文。保存会比较文件版本，目录索引由系统随正文一起提交。
-
-- 家庭级补充放在 `家庭/`，人员和物品分别放在 `个体/人员/` 和 `个体/物品/`。一个家庭共用一套 Git 历史，由在线主设备协调写入。电脑和 Android 保存 Git 副本，iPhone 使用家庭内在线的 Wiki 节点。
-- 文件和目录用主题或季节、月份等有意义的名称。每页最多 4,000 字、60 行，每目录 24 个直接子项。每层 `index.md` 由系统维护。旧资料在家庭 Wiki 中可查，原文保留。
-- `wiki.check` 接受 `ls`、`find`、`cat`、`grep`、`stat`、`refs`。在 `wiki.maintain` 中用 `write` 和文件时钟编辑，用 `refresh-links` 加实体类型和 ID 更新显示名称。引用格式是 `[名称](entity:person/稳定ID)`，也支持 `object`、`device`、`room`。包含斜杠等字符的 ID 需要 URL 编码。个体详情页也提供更新引用名称的入口。
-- 处理 Agent 初始只看简短目录索引，按需查文件。归档 Agent 暂存有来源的短记录或小结，随 `finish_archive` 一起提交。直接观察、住户明确报告、住户明确确认未发生、未观测从而无法判断，分别记录。用证据链接指回事件，现有事件库和实体档案继续保留职责。
+项目代码采用 Apache License 2.0。模型和第三方素材分别遵循各自的条款。[许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
