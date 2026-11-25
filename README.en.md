@@ -1,6 +1,6 @@
 # ButlerLink
 
-[简体中文](README.md) · [Architecture](docs/architecture.md) · [Issues](https://github.com/xiaoskeleton/bulterLink/issues)
+[简体中文](README.md) · [Feature guide (Chinese)](docs/feature-guide/index.md) · [Architecture](docs/architecture.md) · [Issues](https://github.com/xiaoskeleton/bulterLink/issues)
 
 An AI home butler that automatically links your devices so they can work together.
 

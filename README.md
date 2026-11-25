@@ -2,7 +2,7 @@
 
 **ButlerLink** 可以把闲置手机、电脑和摄像头组织成一个开源 AI 家庭管家。你可以让它留意某个房间，在条件满足时主动提醒。也可以问宠物刚才去了哪里，或者让它从近日的生活事件里归纳家人的习惯。
 
-[English](README.en.md) · [安装](#安装) · [架构与实现](docs/architecture.md) · [反馈问题](https://github.com/xiaoskeleton/bulterLink/issues)
+[English](README.en.md) · [安装](#安装) · [功能指南](#功能指南) · [架构与实现](docs/architecture.md) · [反馈问题](https://github.com/xiaoskeleton/bulterLink/issues)
 
 ![家庭总控界面](docs/images/dashboard.png)
 
@@ -91,16 +91,19 @@ APK 默认产出在 `app/build/outputs/apk/debug/`。正式更新需要与已安
 
 [ButlerLink 互联网接入手册](docs/internet-access.md) · [EasyTier 官方文档](https://easytier.cn/) · [EasyTier 社区](https://github.com/EasyTier/EasyTier/discussions)
 
-## 常用设置
+## 功能指南
 
-| 想完成的事 | 从哪里开始 |
+[查看完整功能指南](docs/feature-guide/index.md)。按你想完成的任务选择一篇，每篇包含配置入口、测试方法和使用要点。
+
+| 指南 | 可以先试 |
 | --- | --- |
-| 调整模型顺序、查看异常 | **系统 → 信息流**。打开节点查看当前路由、使用状态和该节点可用的限额。 |
-| 安装可选本地模型 | **系统 → 模型资源 → 本机模型**。按终端的设备类型和硬件能力选择兼容模型。 |
-| 回顾近期在家里发生的事 | **记录 → 生活事件**。按房间和重要度查找，展开事件查看节点，按需播放原片。 |
-| 配置某个机位的观察要求 | **监控 → 观察要求**。可设全局要求，也可针对指定机位。 |
-| 检查费用和失败原因 | **系统 → 模型消耗** 查看用量，**记录 → 错误日志** 查失败详情。 |
-| 接入现有家居设备 | **设备 → 设备接入**，按需要选择米家或 Home Assistant。视频能力随摄像头与接入方式而异。 |
+| [家庭、终端与远程访问](docs/feature-guide/family-and-terminals.md) | 加入第二台终端，从电脑打开手机画面 |
+| [总控、房间和设备接入](docs/feature-guide/dashboard-and-devices.md) | 接入净化器，验证开关和 PM2.5 读数 |
+| [摄像头、视频理解和监控任务](docs/feature-guide/cameras-and-monitoring.md) | 给指定机位建一条只播报的监控任务 |
+| [家人、物品和家庭记忆](docs/feature-guide/household-memory.md) | 补一张清楚的成员照片，回查一次生活事件 |
+| [对话、闹钟和提醒](docs/feature-guide/conversation-and-reminders.md) | 先用文字测试，再用语音设一分钟提醒 |
+| [模型、用量和 Agent](docs/feature-guide/models-and-agents.md) | 给视频节点配一个模型并检查用量 |
+| [待机、夜间模式和更新](docs/feature-guide/standby-and-updates.md) | 设置夜间黑屏和一条音频停用规则 |
 
 ## 模型和录像
 
