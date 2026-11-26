@@ -40,10 +40,11 @@ main{padding:24px 27px}h1{font-size:27px;letter-spacing:0;font-weight:600;color:
  margin-bottom:clamp(12px,3vmin,23px);
 }
 .ambient-environment-grid {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(10rem,100%),1fr)); gap:12px 22px}
-.ambient-environment-grid.has-temperature:not([data-count="1"]) {grid-template-columns:minmax(0,1.6fr) minmax(0,1fr); align-items:center}
+.ambient-environment-grid.has-temperature[data-count="3"] {grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);grid-template-rows:repeat(2,1fr);align-items:stretch}
 .ambient-reading {min-width:0; padding:10px 0}
-.ambient-reading[data-metric="temperature"] {grid-row:span 2; padding:0 0 4px}
-.ambient-environment-grid.has-temperature:not([data-count="1"]) .ambient-reading[data-metric="temperature"] {border-right:1px solid #b9dfec2b; padding-right:clamp(14px,4vmin,38px)}
+.ambient-reading[data-metric="temperature"] {display:flex;flex-direction:column;justify-content:space-between;padding-inline-start:clamp(32px,10vmin,76px)}
+.ambient-environment-grid.has-temperature[data-count="3"] .ambient-reading[data-metric="temperature"] {grid-row:span 2;border-inline-end:1px solid #b9dfec2b;padding-inline-end:clamp(14px,4vmin,38px)}
+.ambient-environment-grid.has-temperature[data-count="3"] .ambient-reading:not([data-metric="temperature"]) {display:flex;flex-direction:column;justify-content:space-between}
 .ambient-reading:not([data-metric="temperature"])+.ambient-reading:not([data-metric="temperature"]) {border-top:1px solid #b9dfec2b}
 .ambient-reading-label {display:flex; flex-wrap:wrap; align-items:center; gap:5px 7px; color:#bfd6df; font-size:clamp(11px,3vmin,16px)}
 .ambient-reading-source {color:#b0c8d2;font-size:.78em;border-radius:5px;padding:1px 5px;background:#bedff21a;max-width:100%;overflow-wrap:anywhere}
@@ -51,10 +52,6 @@ main{padding:24px 27px}h1{font-size:27px;letter-spacing:0;font-weight:600;color:
 .ambient-reading[data-metric="relative-humidity"] svg {color:#85c8f6}
 .ambient-reading[data-metric="pm2.5-density"] svg {color:#98dbbd}
 .ambient-reading-value {display:flex; align-items:baseline; flex-wrap:wrap; gap:7px 10px; line-height:1; margin-top:6px}
-.ambient-reading[data-metric="temperature"] {--temperature-inset:clamp(32px,10vmin,76px)}
-.ambient-reading[data-metric="temperature"] :is(.ambient-reading-label,.ambient-reading-value) {padding-inline-start:var(--temperature-inset)}
-.ambient-reading[data-metric="temperature"] .ambient-reading-label {position:relative}
-.ambient-reading[data-metric="temperature"] .ambient-reading-label svg {position:absolute;inset-inline-start:calc(var(--temperature-inset) - 1.6em)}
 .ambient-reading-amount {display:inline-flex;align-items:baseline;gap:5px;white-space:nowrap}
 .ambient-reading-value strong {font-size:clamp(25px,8vmin,55px); font-weight:520; letter-spacing:-.065em; font-variant-numeric:tabular-nums;color:var(--reading-grade,inherit)}
 .ambient-reading[data-band="cold"] {--reading-grade:#97baff}
@@ -74,8 +71,7 @@ main{padding:24px 27px}h1{font-size:27px;letter-spacing:0;font-weight:600;color:
  font-size:clamp(11px,3.1vmin,16px);font-weight:550;white-space:nowrap;
 }
 @media (max-width:520px) and (orientation:portrait) {
- .ambient-environment-grid.has-temperature:not([data-count="1"]) {grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start}
- .ambient-reading[data-metric="temperature"] {grid-column:1/-1;grid-row:auto}
- .ambient-environment-grid.has-temperature:not([data-count="1"]) .ambient-reading[data-metric="temperature"] {border:0; border-bottom:1px solid #b9dfec2b; padding:0 0 17px}
+ .ambient-environment-grid.has-temperature[data-count="3"] {grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:auto auto}
+ .ambient-environment-grid.has-temperature[data-count="3"] .ambient-reading[data-metric="temperature"] {grid-column:1/-1;grid-row:auto;border:0;border-bottom:1px solid #b9dfec2b;padding-block-end:17px}
  .ambient-reading:not([data-metric="temperature"])+.ambient-reading:not([data-metric="temperature"]) {border-top:0}
 }
