@@ -46,8 +46,6 @@ function meshTerminalCard(s,t){const r=t.resources||{},desired=terminalCaptureSt
     });
    };
    host.append(image,el('span','正在连接画面','frame-stamp'));
-   const lens=terminalCameraSelector(snapshot,terminal,null,true);
-   if(lens)host.append(lens);
   }else{
    const message=!terminal.online?'终端离线，无法获取当前画面':
     desired.video===false?'视频监控已关闭':r.capture?.error||'等待摄像头连接';

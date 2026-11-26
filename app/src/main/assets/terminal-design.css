@@ -118,11 +118,10 @@ main[data-page="设备"]{display:flex;flex-direction:column}main[data-page="设�
 .terminal-camera-lens.compact {display:block}
 .terminal-camera-lens.compact select {font-size:12px; min-height:34px; margin:0}
 [data-terminal-video-content] {position:relative}
-.dashboard-preview-expanded > .terminal-camera-lens, .terminal-media [data-terminal-video-content] > .terminal-camera-lens {
+.dashboard-preview-expanded > .terminal-camera-lens {
  position:absolute; z-index:2; top:6px; right:6px;
 }
-.dashboard-preview-expanded > .terminal-camera-lens select,
-.terminal-media .terminal-camera-lens select {background:#132838c9; color:#edf8fa; border-color:#c2e6f24d}
+.dashboard-preview-expanded > .terminal-camera-lens select {background:#132838c9; color:#edf8fa; border-color:#c2e6f24d}
 @media (orientation:landscape) and (max-height:520px) {
  .member-photo-dialog {padding:10px 14px!important; gap:6px; max-height:94dvh}
  .member-photo-dialog .member-capture-preview {max-height:52dvh}
