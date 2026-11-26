@@ -69,7 +69,9 @@ export class Agent {
  const reviewTools=new Set(['read_archive_object','query_household_events','read_events','read_event_evidence','review_event_detail','finish_archive']);
  const reviewBudget=objectReview?meshRules.objectArchiveBudget():null;
  const stepLimit=reviewBudget?.steps??(ctx.mode==='wiki_merge'?3:ctx.mode==='archive'?25:12);
- let pendingMedia=[];for(let step=0;step<stepLimit;step++){if(!this.n.running)throw Error('管家已停止');if(ctx.mode==='archive'&&step===(reviewBudget?.submitAt??22))messages.push({role:'system',content:ctx.archiveBatch?.object_job?'即将结束本批。提交 finish_archive.object_organization。':ctx.archiveBatch?.object_review?'用 finish_archive 提交 object_merges、object_corrections，或 no_changes=true。':ctx.archiveBatch?'即将结束本批。用 finish_archive 提交有依据的 records 或 relationships。空批次用 no_changes=true。':'即将结束本批。停止扩展阅读，调用 finish_archive 提交数据库结果或确认无变化。'});const request={messages:[...messages,...pendingMedia],...(ctx.finalReadFailure?{tool_choice:'none'}:{tools:tools.filter(t=>(objectReview?reviewTools.has(t.function.name):t.function.name!=='read_archive_object')&&(reviewBudget&&step>=reviewBudget.submitAt?t.function.name==='finish_archive':ctx.mode!=='archive'||(!['files','read_file','write_file'].includes(t.function.name)&&step<22)||(step===24?t.function.name==='finish_archive':['write_file','finish_archive'].includes(t.function.name)))),...(ctx.mode==='archive'?{tool_choice:reviewBudget&&step>=reviewBudget.submitAt?{type:'function',function:{name:'finish_archive'}}:'required'}:{})}),temperature:.2,max_tokens:ctx.archiveBatch?4096:1600};
+ const submitAt=reviewBudget?.submitAt??22;
+ const permitsTool=(tool,name)=>tool?.some(entry=>entry.function.name===name);
+ let pendingMedia=[];for(let step=0;step<stepLimit;step++){if(!this.n.running)throw Error('管家已停止');const submitting=ctx.mode==='archive'&&step>=submitAt;if(submitting&&step===submitAt)messages.push({role:'system',content:ctx.archiveBatch?.object_job?'即将结束本批。提交 finish_archive.object_organization。':ctx.archiveBatch?.object_review?'用 finish_archive 提交 object_merges、object_corrections，或 no_changes=true。':ctx.archiveBatch?'即将结束本批。用 finish_archive 提交有依据的 records 或 relationships。空批次用 no_changes=true。':'即将结束本批。停止扩展阅读，调用 finish_archive 提交数据库结果或确认无变化。'});const request={messages:[...messages,...pendingMedia],...(ctx.finalReadFailure?{tool_choice:'none'}:{tools:tools.filter(t=>(objectReview?reviewTools.has(t.function.name):t.function.name!=='read_archive_object')&&(submitting?t.function.name==='finish_archive':ctx.mode!=='archive'||!['files','read_file','write_file'].includes(t.function.name))),...(ctx.mode==='archive'?{tool_choice:submitting?{type:'function',function:{name:'finish_archive'}}:'required'}:{})}),temperature:.2,max_tokens:ctx.archiveBatch?4096:1600};
  if(ctx.archiveBatch){
   const outputBudget=Math.min(request.max_tokens,Math.floor(window-estimateModelTokens({...request,max_tokens:0},'archive')));
   if(outputBudget<512)throw Error('归档请求超过上下文窗口，原始事件保留待处理');
@@ -77,8 +79,8 @@ export class Agent {
   ctx.archiveReadTokens=Math.max(0,window-estimateModelTokens({...request,max_tokens:0},'archive')-8192);
  }
  pendingMedia=[];const at=Date.now(),r=await this.n.models.run('model',{_stage:ctx.mode==='wiki_merge'?'wiki_merge':ctx.mode==='archive'?'archive':'task',...(ctx.mode==='wiki_merge'?{_route_stage:'compression'}:{}),...(ctx.archiveEscalated?{_route_stage:'task'}:{}),
- _voice_audio:step===0?ctx.voiceAudio:undefined,_agentTools:objectReview?request.tools:tools,_agentTool:async(name,args,id)=>{
-  if(objectReview&&!request.tools?.some(tool=>tool.function.name===name))return {error:'本步仅允许当前工具列表中的操作'};
+ _voice_audio:step===0?ctx.voiceAudio:undefined,_agentTools:ctx.mode==='archive'?request.tools:tools,_agentTool:async(name,args,id)=>{
+  if(ctx.mode==='archive'&&!permitsTool(request.tools,name))return {error:'本步仅允许当前工具列表中的操作'};
   const receipt=await this.callTool(ctx,name,args,id);
   if(name==='ignore_input'&&!receipt.error)ctx.gatewayIgnore=true;
   if(ctx.mode==='wiki_merge'&&name==='write_file'&&!receipt.error)ctx.gatewayMerged=true;
@@ -90,7 +92,10 @@ export class Agent {
   if(ctx.gatewayIgnore)return {reply:'',ignored:true,agent_provider:r.model};
 
  }
- if(!msg)throw Error('模型没有返回消息');messages.push(msg);if(ctx.finalReadFailure&&msg.tool_calls?.length)throw Error('重复的只读查询已失败，未执行新工具');if(!msg.tool_calls?.length){if(ctx.mode==='archive')throw Error('归档必须以结构化finish_archive工具结束，已停止本批，按调度间隔重试');const data=agentOutput(msg.content);if(!['archive','wiki_merge'].includes(ctx.mode)&&/<tool|<function|"arguments"|"tool_calls"/i.test(data.reply||''))throw Error('模型把工具参数混入回复，已阻止播报');if(!data.ignored)this.conversations.append(ctx.session,messages,turnStart);return{reply:ctx.speechUsed?'':data.reply||'',ignored:!!data.ignored,...(r._agent_gateway?{agent_provider:r.model}:{})}}if(msg.tool_calls.some(c=>c.function.name==='ignore_input')||(()=>{try{return agentOutput(msg.content).ignored}catch{return false}})())return{reply:'',ignored:true};for(const c of msg.tool_calls){if(objectReview&&!request.tools?.some(tool=>tool.function.name===c.function.name))continue;let args;try{args=JSON.parse(c.function.arguments||'{}')}catch{args={}}if(c.function.name==='finish_archive'){
+ if(!msg)throw Error('模型没有返回消息');messages.push(msg);if(ctx.finalReadFailure&&msg.tool_calls?.length)throw Error('重复的只读查询已失败，未执行新工具');if(!msg.tool_calls?.length){if(ctx.mode==='archive')throw Error('归档必须以结构化finish_archive工具结束，已停止本批，按调度间隔重试');const data=agentOutput(msg.content);if(!['archive','wiki_merge'].includes(ctx.mode)&&/<tool|<function|"arguments"|"tool_calls"/i.test(data.reply||''))throw Error('模型把工具参数混入回复，已阻止播报');if(!data.ignored)this.conversations.append(ctx.session,messages,turnStart);return{reply:ctx.speechUsed?'':data.reply||'',ignored:!!data.ignored,...(r._agent_gateway?{agent_provider:r.model}:{})}}if(msg.tool_calls.some(c=>c.function.name==='ignore_input')||(()=>{try{return agentOutput(msg.content).ignored}catch{return false}})())return{reply:'',ignored:true};for(const c of msg.tool_calls){if(ctx.mode==='archive'&&!permitsTool(request.tools,c.function.name)){
+  messages.push({role:'tool',tool_call_id:c.id,content:JSON.stringify({error:submitting?'已停止扩展阅读，请调用 finish_archive 提交有依据的结果，或提交 no_changes=true。':'本步仅允许使用已提供的工具。'})});
+  continue;
+ }let args;try{args=JSON.parse(c.function.arguments||'{}')}catch{args={}}if(c.function.name==='finish_archive'){
  try{await this.completeArchive(ctx,args)}catch(error){
   if(!ctx.archiveBatch||!error.message.startsWith('归档提交格式'))throw error;
   if((ctx.archiveCorrections||0)>=2)throw error;

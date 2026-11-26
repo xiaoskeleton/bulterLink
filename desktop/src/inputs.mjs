@@ -117,7 +117,7 @@ export class ExternalFeed{
   if(!this.outageError&&now-(this.lastSeen??this.createdAt)>=networkOutageMs){
    this.outageError=this.error||'采集流持续无数据';
    this.recoverySince=null;
-   if(!this.outageReported){
+   if(!this.outageReported&&this.config.reportDisconnects!==false){
     this.outageReported=true;
     this.n.record('input_error',{input_device:this.id,error:this.outageError,
      downtime_ms:now-(this.lastSeen??this.createdAt),retry_in_ms:Math.max(0,this.next-now)});
