@@ -17,8 +17,7 @@ function homeDeviceCard(device){
  const tile=el('section',undefined,'card home-device');tile.dataset.kind=deviceLegacyKinds[kind]||kind;tile.dataset.deviceGroup=String(householdDeviceGroup(device));tile.dataset.online=String(!offline);tile.dataset.powered=String(powered);tile.title=device.name||device.id;
  const heading=el('div',undefined,'device-heading'),title=el('h3');
  title.append(el('span',device.name||device.id,'device-card-title'));heading.append(title);
- const statusLine=el('p',status,'device-state');
- if(terminal?.connection_transport==='internet')statusLine.append(el('span','互联网','terminal-internet-tag'));
+ const statusLine=el('p',terminal?meshTerminalStatus(terminal):status,'device-state');
  async function perform(control,action){if(tile.dataset.busy==='true')return;tile.dataset.busy='true';tile.setAttribute('aria-busy','true');control.disabled=true;const previous=statusLine.textContent;statusLine.textContent='正在执行…';try{await action();statusLine.textContent='正在确认状态…';scheduleRefresh()}catch(e){statusLine.textContent=previous;notify(e.message);throw e}finally{control.disabled=false;delete tile.dataset.busy;tile.removeAttribute('aria-busy')}}
  if(!camera&&!deviceIsOffline(device)&&power)heading.append(devicePowerButton(device,power,perform));
  else{const dot=el('span',undefined,'device-state-dot');dot.title=offline?'设备离线':'已接入';heading.append(dot)}
@@ -37,7 +36,13 @@ function homeDeviceCard(device){
   if(presentation.needsAdaptation&&(!deviceIsMiot(device)||device.spec_type))
    adaptDevicePresentation(presentation).then(changed=>{if(changed)scheduleRefresh()}).catch(()=>{});
  }
- if(terminal){const signals=el('div',undefined,'device-signals terminal-capture-controls');for(const key of terminal.external?['audio','video']:['audio','video','sound'])signals.append(terminalCaptureIcon(state,terminal,key));controls.append(signals)}
+ if(terminal){
+  tile.dataset.self=String(terminal.self===true);
+  tile.dataset.leader=String(state.cluster?.leader===terminal.id);
+  const signals=el('div',undefined,'device-signals terminal-capture-controls');
+  for(const key of terminal.external?['audio','video']:['audio','video','sound'])signals.append(terminalCaptureIcon(state,terminal,key));
+  controls.append(signals);
+ }
  const previewSource=terminal||camera;
  if(previewSource){
   tile.dataset.videoCard='true';

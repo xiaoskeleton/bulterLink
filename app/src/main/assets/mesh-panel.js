@@ -2,63 +2,15 @@ function terminalDisplayName(s,t){return s.data?.['terminal-labels/'+t.id]?.name
 function terminalSourceLabel(s,id){const t=(s.terminals||[]).find(t=>t.id===id)||{id,name:s.data?.['terminal-labels/'+id]?.name||(id===s.id?s.name:'')};const room=t.room||(id===s.id?s.room:'');return[room,terminalDisplayName(s,t)].filter(Boolean).join(' · ')}
 function terminalNameEditor(t={id:state.id,name:state.name}){const d=modal('终端名称'),input=field(d,'设备名称',terminalDisplayName(state,t));input.maxLength=40;d.append(el('p','用于区分同一房间中的设备，名称会同步到其他终端。','muted'),btn('保存',async()=>{await api('terminal.rename',{device:t.id,name:input.value.trim()});d.remove();await render()},'primary'));input.focus()}
 function meshTerminalStatus(t,s=state){if(!t.external&&t.online&&s.cluster?.leader===t.id)return '在线·主设备';if(t.external)return t.resources?.enabled===false?'已暂停':t.online?'持续接入':'来源未连接';return t.self?(t.online?'本机在线':'本机已停止'):t.online?'在线':t.paired||t.trusted?'离线':'等待家庭认证'}
-function renderMeshPanel(main,s){
+function householdTerminals(s){
  const listed=(s.terminals||[{id:s.id,self:true,online:s.running!==false,trusted:true,room:s.room,resources:s.resources},...(s.peers||[])]).filter(t=>!t.external&&(t.self||t.trusted||t.paired));
- const items=[...listed,...(s.internet_terminals||[]).filter(t=>!t.external&&!listed.some(item=>item.id===t.id))
+ return [...listed,...(s.internet_terminals||[]).filter(t=>!t.external&&!listed.some(item=>item.id===t.id))
   .map(t=>({...t,paired:true,self:t.id===s.id,resources:t.resources||{}}))];
- const bar=main.querySelector(':scope > .section-tabs')||el('div',undefined,'section-tabs');
- if(!bar.parentNode)main.append(bar);
- bar.classList.add('mesh-toolbar');
- const status=el('span',undefined,'terminal-roster-status');status.append(el('i'),el('span',items.filter(t=>t.online).length+' / '+items.length+' 在线'));
- bar.append(status,btn('家庭邀请',async()=>{
-  const q=await api('invitation'),d=drawer('家庭邀请');
-  d.append(el('p','仅分享给家人，加入后可访问家庭资料及媒体。'),el('pre',q.familyKey));
- },'mesh-invitation'),btn('互联网接入',window.desktopRequest?internetAccessSettings:internetAccessDialog,'mesh-invitation'));
- const quick=el('div',undefined,'room-quick-nav'),tools=el('div',undefined,'devices-toolbar terminal-room-toolbar');
- tools.append(quick);
- const list=el('div',undefined,'device-room-list terminal-room-list');list.dataset.scrollKey='mesh-rooms';
- const requests=el('section',undefined,'mesh-join-requests');list.append(requests);paintJoinRequests(s,requests);
- // The terminal snapshot already resolves each room to its canonical ID.
- const catalog=[...new Map(items.filter(t=>t.room_id).map(t=>[t.room_id,{id:t.room_id,name:t.room}])).values()];
- const rooms=householdRoomGroups(items,catalog);
- const sections=rooms.map(room=>{
-  const {section}=householdRoomSection(room),grid=el('div',undefined,'terminal-grid');
-  for(const t of room.items)grid.append(meshTerminalCard(s,t));
-  section.append(grid);list.append(section);
-  return {room,section};
- });
- if(sections.length){main.append(tools);householdRoomNavigation(quick,list,sections,s.id+':terminals')}
- else list.append(el('p','暂无家庭终端','muted'));
- main.append(list);
 }
-function meshTerminalCard(s,t){
- const section=el('section',undefined,'terminal-card terminal-video-card terminal-detail-trigger');
- section.dataset.online=String(t.online===true);section.dataset.leader=String(s.cluster?.leader===t.id);section.dataset.self=String(t.id===s.id);
- const head=el('div',undefined,'terminal-card-heading'),title=el('div'),name=el('h3',terminalDisplayName(s,t));
- const rename=btn('',()=>terminalNameEditor(t),'terminal-editable-name');rename.append(name);rename.setAttribute('aria-label','修改终端名称 · '+name.textContent);
- title.append(rename);
- head.append(title,el('span',meshTerminalStatus(t,s),'terminal-status '+(t.online?'online':'offline')));
- const media=el('div',undefined,'terminal-media');
- bindTerminalVideo(media,s,t,(host,snapshot,terminal,ready)=>{
-  section.dataset.liveCamera=String(ready);
-  if(ready)host.append(dashboardPreviewImage(snapshot,terminal,false,true));
-  else{
-   const placeholder=el('div',undefined,'terminal-video-placeholder'),icon=el('span');
-   icon.innerHTML=terminalIcon('camera');
-   placeholder.append(icon,el('span',!terminal.online?'终端离线':terminalCaptureState(snapshot,terminal).video?'正在连接画面':'视频监控已关闭'));
-   host.append(placeholder);
-  }
- });
- const controls=el('div',undefined,'terminal-capture-controls');
- for(const key of ['audio','video','sound'])controls.append(terminalCaptureIcon(s,t,key));
- section.append(media,head,controls);
- section.tabIndex=0;section.setAttribute('role','group');section.setAttribute('aria-label',terminalDisplayName(s,t));
- const openDetails=()=>terminalDeviceDetails({id:t.id,name:terminalDisplayName(s,t),room:t.room,room_id:t.room_id,terminal:terminalForCapture(state,t)});
- section.onclick=e=>{if(!e.target.closest('button,a,input,select'))openDetails()};
- section.onkeydown=e=>{if(e.target===section&&['Enter',' '].includes(e.key)){e.preventDefault();openDetails()}};
- return section;
+async function householdInvitation(){
+ const q=await api('invitation'),d=drawer('家庭邀请');
+ d.append(el('p','仅分享给家人，加入后可访问家庭资料及媒体。'),el('pre',q.familyKey));
 }
-
 async function terminalRemoveDialog(t){const confirmation=await api('terminal.remove.preview',{device:t.id}),d=modal('确认移除终端');d.classList.add('terminal-remove-dialog');const icon=el('div','!','remove-warning-icon'),title=el('h2','将「'+confirmation.name+'」从家庭移除？'),detail=el('p',(confirmation.room?confirmation.room+' · ':'')+(confirmation.self?'这是当前终端。':'')+'移除后将停止家庭组网、语音和视频服务，且不会因自动发现再次加入。重新加入需要家庭内终端提供新的邀请。','muted'),check=el('input'),label=el('label',undefined,'remove-confirm-check');check.type='checkbox';check.setAttribute('aria-label','我确认移除这个终端');label.append(check,el('span','我确认将此终端从家庭组网中移除'));const action=btn('确认移除终端',async()=>{await api('terminal.remove',{device:t.id,token:confirmation.token,confirmed:true});d.remove();scheduleRefresh();notify('终端已从家庭组网中移除')},'danger');action.disabled=true;check.onchange=()=>action.disabled=!check.checked;d.append(icon,title,detail,el('p','家庭中已有的历史记录和资料将继续保留。','remove-history-note'),label,toolbar(btn('取消',()=>d.remove()),action));return d}
 function removedHouseholdPage(main,s){document.body.classList.add('household-removed');document.querySelectorAll('.modal-layer').forEach(n=>n.remove());const dialog=el('section',undefined,'removed-family-dialog');dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label','已从家庭组网中移出');const mark=el('i');mark.innerHTML=terminalIcon('terminal');dialog.append(mark,el('h1','已从家庭组网中移出'),el('p','此终端已停止家庭服务。原家庭资料会隔离备份，不会带入新的家庭。','muted'));for(const [mode,label]of [['create','初始化新的家庭'],['join','重新加入组网']])dialog.append(btn(label,async()=>{await api('household.reset',{mode});current='总览';await render({snapshot:await api('state'),force:true})},mode==='join'?'primary':''));main.append(dialog)}
 

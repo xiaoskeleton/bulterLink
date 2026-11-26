@@ -548,45 +548,44 @@ function monitorGuidancePage(main,s,camera){
  }
  paint();
 }
-let monitorEntryCamera='';
+const monitorScopes=new Map();
 function openMonitorWorkspace(camera=''){
- monitorEntryCamera=camera;
+ monitorScopes.set('视频理解',camera);
  document.querySelectorAll('.modal-layer').forEach(layer=>layer.remove());
- return terminalGo('监控');
+ return terminalGo('视频理解');
 }
-function monitorWorkspace(main,s){
- const initial=monitorEntryCamera;monitorEntryCamera='';
+function monitorWorkspace(main,s,page){
+ const initial=monitorScopes.get(page)||'';
  const cameras=new Map(monitorCameras(s).map(c=>[c.id,c.name]));
- if(initial&&!cameras.has(initial))cameras.set(initial,monitorCameraName(s,initial));
+ if(initial&&initial!=='@global'&&!cameras.has(initial))cameras.set(initial,monitorCameraName(s,initial));
+ const sections={
+  '视频理解':['所有机位',monitorRecordsPage],
+  '临时关注':['所有机位',monitorAttentionPage],
+  '观察要求':['全局',monitorGuidancePage],
+  '监控任务':['所有任务',monitorRulesPage]
+ };
+ const [defaultScope,paint]=sections[page];
+ const rules=page==='监控任务',records=page==='视频理解';
  const workspace=el('section',undefined,'monitor-workspace');main.append(workspace);
- const {addTab,activate}=detailTabs(workspace,{label:'监控',prefix:'monitor',className:'terminal-detail-tabs monitor-workspace-tabs'});
- const sections=[
-  ['records','视频理解','所有机位',monitorRecordsPage],
-  ['attention','临时关注','所有机位',monitorAttentionPage],
-  ['guidance','观察要求','全局',monitorGuidancePage],
-  ['rules','监控任务','所有任务',monitorRulesPage]
- ];
- for(const [key,title,defaultScope,paint] of sections){
-  addTab(key,title,panel=>{
-   const bar=el('div',undefined,'monitor-workspace-scope'),actions=el('div',undefined,'monitor-workspace-actions');
-   const options=[['',defaultScope],...(key==='rules'?[['@global','全局任务']]:[]),...cameras];
-   const select=monitorSelect(bar,key==='rules'||key==='guidance'?'适用范围':'机位',options,initial);
-   bar.append(actions);
-   const content=el('section',undefined,'monitor-workspace-content');panel.append(bar,content);
-   function show(){
-    const scope=select.value;
-    bar.querySelectorAll(':scope > select,:scope > input,:scope > button').forEach(control=>control.remove());
-    const section=el('div');content.replaceChildren(section);
-    const result=paint(section,s,key==='rules'?(scope==='@global'?'':scope||null):scope,key==='records'?bar:undefined);
-    const action=section.querySelector(':scope > .camera-monitor-tabs, :scope > .toolbar');
-    actions.replaceChildren(...(action?[...action.children]:[]));action?.remove();
-    return result;
-   }
-   select.onchange=()=>Promise.resolve(show()).catch(error=>notify(error.message));
-   return show();
-  });
+ const bar=el('div',undefined,'monitor-workspace-scope'),actions=el('div',undefined,'monitor-workspace-actions');
+ const options=[['',defaultScope],...(rules?[['@global','全局任务']]:[]),...cameras];
+ const select=monitorSelect(bar,rules||page==='观察要求'?'适用范围':'机位',options,initial);
+ if(!records)bar.append(actions);
+ const content=el('section',undefined,'monitor-workspace-content');
+ workspace.append(bar,content);
+ async function show(){
+  const scope=select.value;
+  monitorScopes.set(page,scope);
+  bar.querySelectorAll(':scope > select,:scope > input,:scope > button').forEach(control=>control.remove());
+  const section=el('div');content.replaceChildren(section);
+  const result=paint(section,s,rules?(scope==='@global'?'':scope||null):scope,records?bar:undefined);
+  const toolbar=section.querySelector(':scope > .camera-monitor-tabs, :scope > .toolbar');
+  actions.replaceChildren(...(toolbar?[...toolbar.children]:[]));toolbar?.remove();
+  await result;
  }
- activate(0);
+ const load=()=>show().catch(error=>notify(error.message));
+ select.onchange=load;
+ void load();
 }
 function appendCameraMonitoringActions(actions,s,camera){
  actions.append(btn('查看该机位的监控',()=>openMonitorWorkspace(camera)),
