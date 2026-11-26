@@ -2020,6 +2020,7 @@ window.interfaceEnglish = {
   "正在读取详情…": "Reading details...",
   "正在连接家庭": "Connecting families",
   "正在连接摄像头…": "Connecting cameras...",
+  "暂未连接到可用的更新源": "No update source is currently reachable",
   "摄像头方向": "Camera facing",
   "前置摄像头": "Front camera",
   "后置摄像头": "Rear camera",

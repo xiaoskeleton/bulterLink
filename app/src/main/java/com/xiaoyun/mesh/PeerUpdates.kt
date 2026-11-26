@@ -20,11 +20,69 @@ class PeerUpdates(val node:MeshNode){
  fun serve(b:JSONObject):JSONObject{prune();val apk=if(file.isFile)file else File(node.app.applicationInfo.sourceDir);val meta=if(apk==file)metadata(file)else JSONObject(own.toString());if(!b.has("offset"))return meta;require(!b.has("sha256")||b.getString("sha256")==meta.getString("sha256")){"更新源版本已改变，请重新检查"};val offset=b.getLong("offset");require(offset>=0&&offset<apk.length());val bytes=ByteArray(minOf(262144L,apk.length()-offset).toInt());java.io.RandomAccessFile(apk,"r").use{it.seek(offset);it.readFully(bytes)};return JSONObject().put("offset",offset).put("data",android.util.Base64.encodeToString(bytes,android.util.Base64.NO_WRAP))}
  fun status():JSONObject{prune();return JSONObject(progress.toString()).put("installed_version",own.getLong("version")).put("ready",file.isFile).apply{if(file.isFile)put("version",node.app.packageManager.getPackageArchiveInfo(file.path,0)?.longVersionCode?:0)}}
  fun tick(){val peers=node.peers.values.filter{it.optBoolean("trusted")&&System.currentTimeMillis()-it.optLong("seenAt")<15000};val signature=peers.map{it.optString("id")+":"+it.optJSONObject("resources")?.optLong("app_version")}.sorted().joinToString();val now=System.currentTimeMillis();if(signature!=lastPeers){lastPeers=signature;nextCheck=minOf(nextCheck,now+3000)};if(peers.isEmpty()||now<nextCheck||busy.get())return;nextCheck=now+600000;node.pool.submit{try{val result=check();if(result.optBoolean("ready")){val version=result.getLong("version");val previous=node.prefs.getLong("updateInstallAttempt:$version",0);if(node.app.packageManager.canRequestPackageInstalls()&&now-previous>300000){node.prefs.edit().putLong("updateInstallAttempt:$version",now).apply();install()}}}catch(e:Exception){progress=JSONObject().put("state","error").put("error",e.message)}}}
- fun check():JSONObject{if(!busy.compareAndSet(false,true))return status().put("checking",true);try{prune();progress=JSONObject().put("state","checking");val candidates=ArrayList<Pair<String,JSONObject>>();if(file.isFile)candidates.add("" to metadata(file));for(peer in node.peers.values.filter{it.optBoolean("trusted")&&System.currentTimeMillis()-it.optLong("seenAt")<15000})try{val base=peer.getString("url");val meta=node.http(base+"/resource",JSONObject().put("capability","update").put("payload",JSONObject()),node.key());if(meta.optString("package")==node.app.packageName&&meta.optLong("version")>own.getLong("version"))candidates.add(base to meta)}catch(_:Exception){}
- val highest=candidates.maxOfOrNull{it.second.optLong("version")};if(highest==null){progress=JSONObject().put("state","current");return JSONObject().put("ready",false).put("version",own.getLong("version"))};var error:Exception?=null
- for((base,meta)in candidates.filter{it.second.optLong("version")==highest})try{val size=meta.getLong("bytes");require(size in 100000..1500000000);if(file.exists()&&file.length()==size&&sha(file)==meta.getString("sha256")){verify(file,highest);progress=JSONObject().put("state","ready").put("version",highest);return meta.put("ready",true)};if(base.isEmpty())continue;require(node.app.cacheDir.usableSpace>size+32*1024*1024);val part=File(file.path+".part");try{part.outputStream().use{out->var offset=0L;while(offset<size){require(node.running);val payload=JSONObject().put("offset",offset).put("sha256",meta.getString("sha256"));val chunk=node.http(base+"/resource",JSONObject().put("capability","update").put("payload",payload),node.key());require(chunk.getLong("offset")==offset);val bytes=android.util.Base64.decode(chunk.getString("data"),android.util.Base64.NO_WRAP);require(bytes.isNotEmpty()&&bytes.size<=262144&&offset+bytes.size<=size);out.write(bytes);offset+=bytes.size;progress=JSONObject().put("state","downloading").put("version",highest).put("received",offset).put("bytes",size)}};require(sha(part)==meta.getString("sha256"));verify(part,highest);java.nio.file.Files.move(part.toPath(),file.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);progress=JSONObject().put("state","ready").put("version",highest);node.publish(JSONObject().put("type","alert").put("level","info").put("text","新版 "+highest+" 已下载并校验，可安装更新"));return meta.put("ready",true)}finally{part.delete()}}catch(e:Exception){error=e}
- throw error?:Exception("未能取得网内最新安装包")
- }catch(e:Exception){progress=JSONObject().put("state","error").put("error",e.message);throw e}finally{busy.set(false)}}
+ fun check(gateway:((JSONObject)->JSONObject)?=null):JSONObject{
+  if(!busy.compareAndSet(false,true))return status().put("checking",true)
+  try{
+   prune()
+   progress=JSONObject().put("state","checking")
+   val installed=own.getLong("version")
+   val candidates=ArrayList<Pair<((JSONObject)->JSONObject)?,JSONObject>>()
+   if(file.isFile)candidates.add(null to metadata(file))
+   var checked=0
+   fun probe(fetch:(JSONObject)->JSONObject){
+    val meta=runCatching{fetch(JSONObject())}.getOrNull()?:return
+    if(meta.optString("package")!=node.app.packageName||meta.optLong("version")<=0)return
+    checked++
+    if(meta.getLong("version")>installed)candidates.add(fetch to meta)
+   }
+   if(gateway!=null)probe(gateway)
+   for(peer in node.peers.values.filter{it.optBoolean("trusted")&&System.currentTimeMillis()-it.optLong("seenAt")<15000}){
+    probe{payload->node.http(peer.getString("url")+"/resource",JSONObject().put("capability","update").put("payload",payload),node.key())}
+   }
+   val highest=candidates.maxOfOrNull{it.second.getLong("version")}
+   if(highest==null){
+    progress=JSONObject().put("state",if(checked==0)"unavailable" else "current")
+    return status().put("version",installed)
+   }
+   var error:Exception?=null
+   for((fetch,meta) in candidates.filter{it.second.getLong("version")==highest}){
+    val part=File(file.path+".part")
+    try{
+     val size=meta.getLong("bytes")
+     val expectedHash=meta.getString("sha256")
+     require(size in 100000..1500000000)
+     if(!file.isFile||file.length()!=size||sha(file)!=expectedHash){
+      if(fetch==null)continue
+      require(node.app.cacheDir.usableSpace>size+32*1024*1024)
+      part.outputStream().use{out->
+       var offset=0L
+       while(offset<size){
+        require(node.running)
+        val chunk=fetch(JSONObject().put("offset",offset).put("sha256",expectedHash))
+        require(chunk.getLong("offset")==offset)
+        val bytes=android.util.Base64.decode(chunk.getString("data"),android.util.Base64.NO_WRAP)
+        require(bytes.isNotEmpty()&&bytes.size<=262144&&offset+bytes.size<=size)
+        out.write(bytes)
+        offset+=bytes.size
+        progress=JSONObject().put("state","downloading").put("version",highest).put("received",offset).put("bytes",size)
+       }
+      }
+      require(sha(part)==expectedHash)
+      verify(part,highest)
+      java.nio.file.Files.move(part.toPath(),file.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+     }else verify(file,highest)
+     progress=JSONObject().put("state","ready").put("version",highest)
+     node.publish(JSONObject().put("type","alert").put("level","info").put("text","新版 "+highest+" 已下载并校验，可安装更新"))
+     return meta.put("ready",true)
+    }catch(e:Exception){error=e}
+    finally{part.delete()}
+   }
+   throw error?:Exception("未能取得网内最新安装包")
+  }catch(e:Exception){
+   progress=JSONObject().put("state","error").put("error",e.message)
+   throw e
+  }finally{busy.set(false)}
+ }
  fun verify(apk:File,version:Long){val pm=node.app.packageManager;val flags=PackageManager.GET_SIGNING_CERTIFICATES;val current=pm.getPackageInfo(node.app.packageName,flags);val next=pm.getPackageArchiveInfo(apk.path,flags)?:throw Exception("更新包无效");require(next.packageName==node.app.packageName&&next.longVersionCode==version&&version>current.longVersionCode)
  fun signatures(info:android.content.pm.PackageInfo)=info.signingInfo!!.apkContentsSigners.map{MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).joinToString(""){v->"%02x".format(v)}}.toSet()
  require(signatures(current)==signatures(next)){"更新签名不属于本应用"}}

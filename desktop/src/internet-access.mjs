@@ -184,6 +184,12 @@ export async function householdClient(node,req,res,readBody,transport='lan') {
       return send(node.enrollment.lanInvitation(proof,data.native_id));
     }
     if(op==='device.capture.poll')return send(node.enrollment.pollClientCapture(proof,data));
+    if(op==='update.package'){
+      if(query.platform!=='android')throw Error('安卓更新仅供安卓终端使用');
+      if(data.offset!==undefined&&(!Number.isSafeInteger(data.offset)||data.offset<0||!/^[a-f0-9]{64}$/.test(data.sha256||'')))
+        throw Error('更新分块参数无效');
+      return send(node.publisher.serve(data.offset===undefined?{}:{offset:data.offset,sha256:data.sha256}));
+    }
     if(op==='onboarding.complete')return send({saved:true});
     if(op==='member.enroll.media'&&typeof data.photo==='string'){
       const source=data.capture_device||client.id;

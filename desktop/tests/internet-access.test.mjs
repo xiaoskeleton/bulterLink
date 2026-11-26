@@ -24,6 +24,8 @@ test('Internet access uses terminal admission and removal without joining the co
       prefix:prefix=>Object.fromEntries([...values].filter(([key])=>key.startsWith(prefix))),
       statement:()=>({all:prefix=>[...values].filter(([key])=>key.startsWith(prefix)).map(([,value])=>({json:JSON.stringify({value})}))})},
     domain:{terminals:()=>[{id:'home',name:'书房终端',online:true,resources:{camera:true}}]},
+    publisher:{serve:parameters=>parameters.offset===undefined?{package:'com.xiaoyun.mesh',version:355,sha256:'a'.repeat(64)}:
+      {offset:parameters.offset,data:'YQ=='}},
     command:async(op,data)=>{
       calls.push(op);
       if(op==='devices')return {devices:[{id:'light.study',name:'书房灯',source:'ha',state:'on'}]};
@@ -86,6 +88,13 @@ test('Internet access uses terminal admission and removal without joining the co
     assert.equal((await exchange(packet('connect.status',{},'f'.repeat(64)))).status,'unknown');
     assert.equal((await exchange(packet('connect.status'))).status,'joined');
     assert.equal((await exchange(packet('devices'))).devices[0].id,'light.study');
+    assert.match((await exchange(packet('update.package',{},'f'.repeat(64)),true)).error,/审批/);
+    const release=await exchange(packet('update.package'));
+    assert.equal(release.version,355);
+    assert.match((await exchange(packet('update.package',{offset:0}))).error,/分块/);
+    const chunk=await exchange(packet('update.package',{offset:0,sha256:release.sha256}));
+    assert.equal(chunk.data,'YQ==');
+    assert.match((await exchange({...packet('update.package'),platform:'ios'})).error,/安卓/);
     const identity=node.enrollment.clientIdentity(proof);
     assert.equal(node.enrollment.internetTerminals()[0].connection_transport,'internet');
     assert.equal((await exchange(packet('connect.status'),true)).status,'joined');

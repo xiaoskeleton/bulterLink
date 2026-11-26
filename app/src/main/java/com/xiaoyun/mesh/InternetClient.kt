@@ -196,6 +196,16 @@ internal class InternetClient(activity: Activity, private val node: MeshNode) {
     private fun exchange(input: JSONObject): JSONObject {
         val operation = input.getString("operation")
         if(operation=="device.capture.uplink")return publish(input)
+        if(operation=="device.update.check"){
+            val active=MeshService.node?:node
+            check(profile.contains("approved")){"家庭终端尚未通过授权"}
+            return active.updates.check { payload->
+                val request=JSONObject(input.toString()).put("operation","update.package").put("data",payload)
+                val result=exchange(request)
+                if(result.has("error"))throw IllegalStateException(result.getString("error"))
+                result
+            }
+        }
         if (operation in setOf("device.capture.status", "device.capture.set", "device.capture.preview")) {
             return localCapture(operation, input.optJSONObject("data") ?: JSONObject())
         }

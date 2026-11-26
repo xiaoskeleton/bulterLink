@@ -5,10 +5,10 @@
  let currentRoute=null, connecting=false, retryAt=0, attempt=0, blockedRevision=null, preference=null;
  let lanUpgrade=null, lanUpgradeAt=0, dashboardLayout=null;
  const gateway=(op,data={})=>native?Promise.resolve(JSON.parse(native.request(op,JSON.stringify(data)))):localHouseholdApi('internet.client.'+op,data);
- const request=async(input)=>{
+ const request=async(input,polls=1200)=>{
   if(!native)return localHouseholdApi('internet.client.exchange',input);
   const job=native.submit(JSON.stringify(input));
-  for(let i=0;i<1200;i++){
+  for(let i=0;i<polls;i++){
    const result=native.result(job);
    if(result)return JSON.parse(result);
    await sleep(i<25?35:100);
@@ -240,6 +240,12 @@
    }finally{if(ticket===attempt){connecting=false;closePrompt()}}
   },
   async call(operation,data){
+   if(native&&currentRoute&&operation==='update.check'){
+    const route=currentRoute;
+    const result=await request({address:route.address||'',configuration:route.configuration||'',operation:'device.update.check'},6000);
+    if(result.error)throw Error(result.error);
+    return result;
+   }
    const localOnly=/^(internet\.client\.|presentation\.|update\.|dashboard\.layout\.|night\.|standby\.)/;
    if(currentRoute&&!localOnly.test(operation)){
     const route=currentRoute;
