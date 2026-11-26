@@ -1,12 +1,62 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import {readFileSync} from 'node:fs';
 import test from 'node:test';
+import vm from 'node:vm';
 import {MeshCrypto} from '../src/crypto.mjs';
 import {readBody} from '../src/server.mjs';
 import {meshPreviewPath,previewFrameContext,previewSource,serveMeshPreview,pipePreview} from '../src/preview-stream.mjs';
 
 const secret='fixture-preview-encryption-key-do-not-use-in-production';
 const camera='terminal-camera';
+test('card scrolling keeps a preview open and the detail shares it until both viewers leave',async()=>{
+ const script=readFileSync(new URL('../../app/src/main/assets/mesh-panel.js',import.meta.url),'utf8');
+ const preview=script.slice(script.indexOf('const previewReaders='),script.indexOf('function terminalPreviewAvailable'));
+ const calls=[],observed=new Set(),window={IntersectionObserver:true};
+ let intersect,cleanup;
+ class IntersectionObserver{
+  constructor(callback){intersect=callback}
+  observe(image){observed.add(image)}
+  unobserve(image){observed.delete(image)}
+ }
+ class MutationObserver{
+  constructor(callback){cleanup=callback}
+  observe(){}
+  disconnect(){cleanup=null}
+ }
+ const source='native-camera?device='+camera;
+ const image=()=>({dataset:{previewStream:source},isConnected:true,dispatchEvent(){},
+  removeAttribute(name){if(name==='src')delete this.src}});
+ const {attachTerminalPreview,terminalCardPreviewObserver}=vm.runInNewContext(
+  preview+'\n({attachTerminalPreview,terminalCardPreviewObserver})',{
+   window,IntersectionObserver,MutationObserver,document:{body:{}},
+   AbortController,Blob,URL,CustomEvent,atob,URLSearchParams,setTimeout,clearTimeout,
+   requestAnimationFrame:callback=>queueMicrotask(callback),
+   localHouseholdApi:async(operation,data)=>{calls.push({operation,...data})}
+  });
+ const card=image(),detail=image();
+ terminalCardPreviewObserver.observe(card);
+ intersect([{target:card,isIntersecting:false}]);
+ assert.equal(calls.length,0);
+ intersect([{target:card,isIntersecting:true}]);
+ await Promise.resolve();
+ assert.equal(observed.has(card),false);
+ assert.deepEqual(calls.map(call=>call.operation),['preview.open']);
+ window.nativeCameraFrame(calls[0].session,{jpeg:'/9j/2Q=='});
+ const frame=card.src;
+ intersect([{target:card,isIntersecting:false}]);
+ assert.equal(card.src,frame);
+ attachTerminalPreview(detail,source);
+ assert.equal(detail.src,frame);
+ assert.equal(calls.length,1);
+ detail.isConnected=false;cleanup();
+ assert.equal(calls.length,1);
+ assert.equal(card.src,frame);
+ card.isConnected=false;cleanup();
+ assert.deepEqual(calls.map(call=>call.operation),['preview.open','preview.close']);
+ assert.equal(cleanup,null);
+});
+
 function listen(handler){
  const listener=http.createServer(handler);
  return new Promise(resolve=>listener.listen(0,'127.0.0.1',()=>resolve({

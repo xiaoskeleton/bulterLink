@@ -26,35 +26,60 @@ function terminalPreviewSource(s,t){
  if(window.webkit?.messageHandlers?.butler)return 'native-camera?'+params;
  return '';
 }
-const previewReaders=new WeakMap(), nativePreviewReceivers=new Map();
+const previewReaders=new WeakMap(), previewStreams=new Map(), nativePreviewReceivers=new Map();
+let previewCleanup;
 let previewSession=0;
 window.nativeCameraFrame=(id,packet)=>nativePreviewReceivers.get(id)?.(packet);
 function clearTerminalPreview(image){
  const active=previewReaders.get(image);
  if(active){
-  active.controller.abort();
-  active.observer?.disconnect();
-  if(active.url)URL.revokeObjectURL(active.url);
   previewReaders.delete(image);
+  active.images.delete(image);
+  if(!active.images.size){
+   previewStreams.delete(active.source);
+   active.controller.abort();
+   if(active.url)URL.revokeObjectURL(active.url);
+   if(!previewStreams.size){previewCleanup?.disconnect();previewCleanup=null}
+  }
  }
  image.removeAttribute('src');
  image.removeAttribute('data-preview-ready');
 }
 function attachTerminalPreview(image,source){
+ if(source&&previewReaders.get(image)?.source===source)return;
  clearTerminalPreview(image);
  if(!source)return;
- const active={controller:new AbortController(),url:''};
+ let active=previewStreams.get(source);
+ if(!active){
+  active={source,controller:new AbortController(),url:'',images:new Set()};
+  previewStreams.set(source,active);
+  startTerminalPreview(active);
+ }
+ active.images.add(image);
  previewReaders.set(image,active);
- const keep=()=>image.isConnected&&previewReaders.get(image)===active&&!active.controller.signal.aborted;
- const setStatus=text=>{
-  const stamp=image.parentElement?.querySelector('.frame-stamp');
-  if(stamp)stamp.textContent=text;
-  image.dispatchEvent(new CustomEvent('previewstatus',{detail:text}));
- };
+ if(active.url)image.src=active.url;
+ if(!previewCleanup){
+  previewCleanup=new MutationObserver(()=>{
+   for(const stream of previewStreams.values())
+    for(const viewer of stream.images)if(!viewer.isConnected)clearTerminalPreview(viewer);
+  });
+  previewCleanup.observe(document.body,{childList:true,subtree:true});
+ }
+}
+function startTerminalPreview(active){
+ const {source}=active;
+ const keep=()=>previewStreams.get(source)===active&&active.images.size>0&&!active.controller.signal.aborted;
+ function setStatus(text){
+  for(const image of active.images){
+   const stamp=image.parentElement?.querySelector('.frame-stamp');
+   if(stamp&&stamp.textContent!==text)stamp.textContent=text;
+   image.dispatchEvent(new CustomEvent('previewstatus',{detail:text}));
+  }
+ }
  function show(jpeg){
   const previous=active.url;
   active.url=URL.createObjectURL(new Blob([jpeg],{type:'image/jpeg'}));
-  image.src=active.url;
+  for(const image of active.images)image.src=active.url;
   if(previous)URL.revokeObjectURL(previous);
   setStatus('实时画面');
  }
@@ -144,8 +169,6 @@ function attachTerminalPreview(image,source){
  }
  requestAnimationFrame(async()=>{
   if(!keep())return;
-  active.observer=new MutationObserver(()=>{if(!image.isConnected)clearTerminalPreview(image)});
-  active.observer.observe(document.body,{childList:true,subtree:true});
   while(keep()){
    try{await (source.startsWith('native-camera?')?native():binary())}
    catch(error){if(keep())setStatus(error.name==='AbortError'?'等待摄像头画面超时':error.message||'正在重新连接')}
@@ -165,18 +188,16 @@ function dashboardPreviewImage(s,t,large=false,lazy=false){
    terminalCardPreviewObserver.observe(image);
   }else attachTerminalPreview(image,source);
  }
- image.onload=()=>{image.dataset.previewReady='true';const stamp=image.parentElement?.querySelector('.frame-stamp');if(stamp)stamp.textContent='实时画面'};
+ image.onload=()=>{image.dataset.previewReady='true';const stamp=image.parentElement?.querySelector('.frame-stamp');if(stamp&&stamp.textContent!=='实时画面')stamp.textContent='实时画面'};
  return image;
 }
 
 const terminalCardPreviewObserver=window.IntersectionObserver&&new IntersectionObserver(entries=>{
  for(const {target,isIntersecting} of entries){
-  if(isIntersecting&&target.isConnected){
-   if(!previewReaders.has(target))attachTerminalPreview(target,target.dataset.previewStream);
-  }else if(previewReaders.has(target)){
-   clearTerminalPreview(target);
-  }
-  if(!target.isConnected)terminalCardPreviewObserver.unobserve(target);
+  if(!target.isConnected){terminalCardPreviewObserver.unobserve(target);continue}
+  if(!isIntersecting)continue;
+  terminalCardPreviewObserver.unobserve(target);
+  attachTerminalPreview(target,target.dataset.previewStream);
  }
 },{rootMargin:'48px'});
 function preserveTerminalPreview(current,next){
