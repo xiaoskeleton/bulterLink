@@ -2022,6 +2022,7 @@ window.interfaceEnglish = {
   "正在连接摄像头…": "Connecting cameras...",
   "暂未连接到可用的更新源": "No update source is currently reachable",
   "正在读取环境数据…": "Loading environmental readings…",
+  "发生次数": "Occurrences",
   "暂时无法读取环境数据": "Environmental readings are temporarily unavailable",
   "摄像头方向": "Camera facing",
   "前置摄像头": "Front camera",

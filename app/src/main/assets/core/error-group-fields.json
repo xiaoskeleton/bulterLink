@@ -1,0 +1,15 @@
+[
+  "kind",
+  "input_device",
+  "rule_id",
+  "stage",
+  "model",
+  "provider",
+  "status",
+  "reason",
+  "code",
+  "error_code",
+  "http_status",
+  "finish_reason",
+  "component"
+]

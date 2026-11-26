@@ -241,6 +241,7 @@ main[data-page="对话"]>.section-tabs{flex:none}
 .error-log-list{display:grid;gap:8px;margin-bottom:8px}
 .error-log-entry{padding:10px 12px;border:1px solid var(--border);border-inline-start:2px solid var(--danger,#d47070);border-radius:8px;background:var(--page)}
 .error-log-entry .observation-meta{flex-wrap:wrap}
+.error-log-entry .error-occurrences{padding:2px 7px;border-radius:999px;background:var(--surface2);color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap}
 .error-log-entry p{margin:5px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
 
 .section-tabs [data-error-log-tab]{display:inline-flex;align-items:center;justify-content:center;gap:6px}

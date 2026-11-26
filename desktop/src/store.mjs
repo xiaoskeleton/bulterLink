@@ -16,6 +16,9 @@ function flatten(obj,prefix=[],out=new Map()){for(const[k,v]of Object.entries(ob
 const ERROR_EVENT_SQL="(json_extract(json,'$.value.kind') GLOB '*_error*' OR json_extract(json,'$.value.kind') GLOB '*_failed' OR json_extract(json,'$.value.status') IN ('error','failed') OR (json_type(json,'$.value.error')='text' AND json_extract(json,'$.value.error')<>''))";
 const shutdownMessages=JSON.parse(readFileSync(new URL('../../app/src/main/assets/core/shutdown-messages.json',import.meta.url),'utf8'));
 const ERROR_LOG_SQL=ERROR_EVENT_SQL+" AND COALESCE(NULLIF(trim(json_extract(json,'$.value.error')),''),NULLIF(trim(json_extract(json,'$.value.receipt.error')),''),NULLIF(trim(json_extract(json,'$.value.reason')),''),'') NOT IN ("+shutdownMessages.map(message=>"'"+message.replaceAll("'","''")+"'").join(',')+")";
+const errorGroupFields=JSON.parse(readFileSync(new URL('../../app/src/main/assets/core/error-group-fields.json',import.meta.url),'utf8'));
+const errorTextSql="COALESCE(NULLIF(json_extract(json,'$.value.error'),''),NULLIF(json_extract(json,'$.value.receipt.error'),''),NULLIF(json_extract(json,'$.value.reason'),''),NULLIF(json_extract(json,'$.value.status'),''),'执行异常')";
+const errorGroupSql="json_array(COALESCE(json_extract(json,'$.node'),''),COALESCE(NULLIF(json_extract(json,'$.value.camera'),''),json_extract(json,'$.value.source_device_id'),''),"+errorGroupFields.map(field=>"COALESCE(CAST(json_extract(json,'$.value."+field+"') AS TEXT),'')").join(',')+","+errorTextSql+")";
 export class Store {
  constructor(root,id,onChange=()=>{}){this.root=root;this.id=id;this.onChange=onChange;this.readCache=new ReadCache();this.prefixCache=new ReadCache({bytes:4*1024*1024,entries:64});this.statements=new Map();mkdirSync(root,{recursive:true});this.wiki=path.join(root,'wiki');mkdirSync(this.wiki,{recursive:true});this.db=new DatabaseSync(path.join(root,'mesh.db'));this.db.exec(`PRAGMA journal_mode=WAL;PRAGMA busy_timeout=5000;
  CREATE TABLE IF NOT EXISTS ops(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE,node TEXT,k TEXT,clock TEXT,json TEXT);
@@ -51,22 +54,30 @@ export class Store {
   }
   return {unread:this.statement('SELECT COUNT(*) AS count FROM kv WHERE '+where+' AND clock>?').get(readThrough).count,index_ready:true};
  }
- errorQuery({before='',limit=40,kind='',query=''}={}){
+ errorQuery({before='',limit=40,kind='',query='',grouped=false}={}){
   const where=["deleted=0","k>='events/'","k<'events0'",ERROR_LOG_SQL],args=[];
-  for(const [value,sql] of [[before,'clock<?'],[kind,"json_extract(json,'$.value.kind')=?"],[query,'instr(lower(json),lower(?))>0']]){
+  for(const [value,sql] of [[grouped?'':before,'clock<?'],[kind,"json_extract(json,'$.value.kind')=?"],[query,'instr(lower(json),lower(?))>0']]){
    if(value){where.push(sql);args.push(String(value).slice(0,200))}
   }
   const count=Math.max(1,Math.min(100,Math.trunc(Number(limit)||40)));
-  const rows=this.statement('SELECT json,clock FROM kv WHERE '+where.join(' AND ')+' ORDER BY clock DESC LIMIT ?').all(...args,count+1);
+  const select=grouped?'json,MAX(clock) AS clock,COUNT(*) AS occurrences':'json,clock';
+  const table=grouped?'kv INDEXED BY kv_error_clock':'kv';
+  let sql='SELECT '+select+' FROM '+table+' WHERE '+where.join(' AND ');
+  if(grouped){
+   sql+=' GROUP BY '+errorGroupSql;
+   if(before){sql+=' HAVING MAX(clock)<?';args.push(String(before).slice(0,200))}
+  }
+  const rows=this.statement(sql+' ORDER BY clock DESC LIMIT ?').all(...args,count+1);
   const page=rows.slice(0,count);
   return {records:page.map(row=>{
-   const {value:v,node}=JSON.parse(row.json);
-   return this.errorRecord(v,node,JSON.parse(row.json).key);
+   const {value:v,node,key}=JSON.parse(row.json);
+   const record=this.errorRecord(v,node,key);
+   return grouped?{...record,occurrences:row.occurrences}:record;
   }),before:page.at(-1)?.clock||'',has_more:rows.length>count};
  }
  errorRecord(v,node,key,detail=false){
   const redact=value=>String(value??'').replace(/(Bearer\s+|(?:api[_-]?key|token|password|authorization)\s*[:=]\s*)[^\s,;]+/gi,'$1[已隐藏]');
-  const record={key,kind:v.kind,at:v.timestamp||v.at,node,camera:v.camera||v.source_device_id,stage:v.stage,model:v.model,
+  const record={key,kind:v.kind,at:v.timestamp||v.at,node,camera:v.camera||v.source_device_id||v.input_device,stage:v.stage,model:v.model,
    message:redact(v.error||v.receipt?.error||v.reason||v.status||'执行异常').slice(0,detail?8000:1000)};
   if(detail)for(const field of ['status','code','error_code','http_status','reason','call_id','turn_id','elapsed_ms','finish_reason','started_ms','ended_ms','provider']){
    if(['string','number'].includes(typeof v[field]))record[field]=redact(v[field]).slice(0,1000);

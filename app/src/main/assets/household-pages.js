@@ -613,7 +613,7 @@ function standbySettings(){
 }
 
 function assistantName(){return cfg('voice').assistantName||'小云'}
-function assistantNameSettings(){const d=modal('助手名称'),old=assistantName(),voice=cfg('voice'),name=field(d,'助手名称',old);name.maxLength=12;name.placeholder='例如：小云';d.append(el('p','用于助手称呼、回复字幕和身份。仅支持1–12个文字或数字。','form-help'));let follow=!voice.wakeKeyword||voice.wakeKeyword===old;appendSwitch(d,'唤醒词同步使用新名称',follow,v=>follow=v);const note=el('p','当前唤醒词：'+(voice.wakeKeyword||old),'form-help');d.append(note,btn('保存并同步',async()=>{const value=name.value.trim();if(!/^[\p{L}\p{N}]{1,12}$/u.test(value))throw Error('请输入1–12个文字或数字');const patch={assistantName:value};if(follow)patch.wakeKeyword=value;await api('configure',{key:'voice',value:patch,patch:true});state.data['config/voice']={...voice,...patch};d.remove();notify('助手名称已保存');scheduleRefresh()},'primary'))}
+function assistantNameSettings(){const d=modal('助手名称'),old=assistantName(),voice=cfg('voice'),name=field(d,'助手名称',old);name.maxLength=12;name.placeholder='例如：小云';d.append(el('p','用于助手称呼、回复字幕和身份。仅支持1–12个文字或数字。','form-help'));let follow=!voice.wakeKeyword||voice.wakeKeyword===old;appendSwitch(d,'唤醒词同步使用新名称',follow,v=>follow=v);const note=el('p','当前唤醒词：'+(voice.wakeKeyword||old),'form-help');d.append(note,btn('保存并同步',async()=>{const value=name.value.trim();if(!/^[\p{L}\p{N}]{1,12}$/u.test(value))throw Error('请输入1–12个文字或数字');const patch={assistantName:value};if(follow)patch.wakeKeyword=value;await api('configure',{key:'voice',value:patch,patch:true});state.data['config/voice']={...voice,...patch};paintAssistantBrand(state);d.remove();notify('助手名称已保存');scheduleRefresh()},'primary'))}
 const memberSummaryCache={};
 function paintMemberCounts(node,counts,open,canVoice=true){
  node.replaceChildren();
@@ -815,11 +815,12 @@ async function errorLogPage(main,s){
   if(!older){before='';list.replaceChildren();more.hidden=true}
   status.textContent='正在读取…';
   try{
-   const result=await api('records.errors',{kind:kind.value,query:query.value.trim(),before,limit:40});
+   const result=await api('records.errors',{kind:kind.value,query:query.value.trim(),before,limit:40,grouped:true});
    if(request!==revision)return;
    for(const row of result.records||[]){
     const card=el('article',undefined,'error-log-entry'),meta=el('div',undefined,'observation-meta');
     meta.append(el('strong',labels[row.kind]||row.kind||'系统异常'),el('time',recordTimestamp(row.at)));
+    if(row.occurrences>1)meta.append(el('span','×'+row.occurrences,'error-occurrences'));
     if(row.camera||row.node)meta.append(el('span',monitorCameraName(s,row.camera||row.node)));
     if(row.stage||row.model)meta.append(el('span',[row.stage,row.model].filter(Boolean).join(' · ')));
     const open=el('button',undefined,'error-log-open');
@@ -841,7 +842,7 @@ async function showErrorLogDetail(s,row,label){
  const message=el('pre',row.message,'error-detail-message'),meta=el('dl',undefined,'error-detail-meta'),status=el('p','正在读取详情…','muted');
  dialog.append(meta,message,status);
  function paint(record){
-  const fields=[['时间',recordTimestamp(record.at)],['来源',record.camera||record.node?monitorCameraName(s,record.camera||record.node):''],
+  const fields=[['时间',recordTimestamp(record.at)],['发生次数',row.occurrences>1?row.occurrences:''],['来源',record.camera||record.node?monitorCameraName(s,record.camera||record.node):''],
    ['模型',record.model],['节点',record.stage],['状态',record.status],['错误代码',record.error_code||record.code],['HTTP 状态',record.http_status],
    ['原因',record.reason],['耗时',record.elapsed_ms?record.elapsed_ms+' 毫秒':''],['请求编号',record.call_id],['任务编号',record.turn_id],
    ['结束原因',record.finish_reason],['片段开始',record.started_ms?recordTimestamp(Number(record.started_ms)):''],

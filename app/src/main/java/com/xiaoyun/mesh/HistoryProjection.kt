@@ -5,6 +5,11 @@ import android.content.Context
 import org.json.*
 /** Rebuildable local read indexes. Original synchronized records remain authoritative. */
 class HistoryProjection(val db:SQLiteDatabase,context:Context){
+ private val errorGroupFields=context.assets.open("core/error-group-fields.json").bufferedReader().use { reader ->
+  val fields=JSONArray(reader.readText());(0 until fields.length()).map(fields::getString)
+ }
+ private val errorGroupMigration=Any()
+ @Volatile private var errorGroupsReady=false
  private val shutdownMessages=context.assets.open("core/shutdown-messages.json").bufferedReader().use{reader->
   val messages=JSONArray(reader.readText())
   (0 until messages.length()).map(messages::getString).toSet()
@@ -17,6 +22,10 @@ class HistoryProjection(val db:SQLiteDatabase,context:Context){
  init{db.execSQL("CREATE TABLE IF NOT EXISTS history_operations(k TEXT PRIMARY KEY,clock TEXT,json TEXT)");db.execSQL("CREATE INDEX IF NOT EXISTS history_operations_clock ON history_operations(clock DESC)");db.execSQL("CREATE TABLE IF NOT EXISTS history_dialogues(turn TEXT PRIMARY KEY,k TEXT,clock TEXT,json TEXT)");db.execSQL("CREATE INDEX IF NOT EXISTS history_dialogue_key ON history_dialogues(k)");db.execSQL("CREATE TABLE IF NOT EXISTS history_projection_version(v INTEGER PRIMARY KEY)")
   db.execSQL("CREATE TABLE IF NOT EXISTS history_monitor(k TEXT PRIMARY KEY,clock TEXT,at TEXT,camera TEXT,json TEXT)");db.execSQL("CREATE INDEX IF NOT EXISTS history_monitor_clock ON history_monitor(clock DESC)");db.execSQL("CREATE INDEX IF NOT EXISTS history_monitor_camera_clock ON history_monitor(camera,clock DESC)");
   db.execSQL("CREATE TABLE IF NOT EXISTS history_errors(k TEXT PRIMARY KEY,clock TEXT,kind TEXT,json TEXT)");db.execSQL("CREATE INDEX IF NOT EXISTS history_errors_clock ON history_errors(clock DESC)");db.execSQL("CREATE INDEX IF NOT EXISTS history_errors_kind_clock ON history_errors(kind,clock DESC)");
+  val hasGroupKey=db.rawQuery("PRAGMA table_info(history_errors)",null).use{rows->
+   generateSequence{if(rows.moveToNext())rows.getString(1)else null}.any{it=="group_key"}
+  }
+  if(!hasGroupKey)db.execSQL("ALTER TABLE history_errors ADD COLUMN group_key TEXT")
   removeShutdownErrors()
   db.execSQL("CREATE TABLE IF NOT EXISTS history_dialogue_people(person TEXT,k TEXT,at TEXT,PRIMARY KEY(person,k))");db.execSQL("CREATE INDEX IF NOT EXISTS history_dialogue_person_time ON history_dialogue_people(person,at DESC,k)");ready=db.rawQuery("SELECT 1 FROM history_projection_version WHERE v=4",null).use{it.moveToFirst()}
  }
@@ -69,10 +78,17 @@ class HistoryProjection(val db:SQLiteDatabase,context:Context){
    db.delete("history_errors","k=?",arrayOf(key));return
   }
   val result=JSONObject().put("kind",kind).put("at",value.optString("timestamp").ifBlank{value.optString("at")})
-   .put("node",op.optString("node")).put("camera",value.optString("camera").ifBlank{value.optString("source_device_id")})
+   .put("node",op.optString("node")).put("camera",value.optString("camera").ifBlank{value.optString("source_device_id").ifBlank{value.optString("input_device")}})
    .put("stage",value.optString("stage")).put("model",value.optString("model"))
    .put("message",message.take(1000))
-  val row=ContentValues().apply{put("k",key);put("clock",op.getString("clock"));put("kind",kind);put("json",result.toString())}
+  val identity=JSONArray().put(op.optString("node")).put(value.optString("camera").ifBlank{value.optString("source_device_id")})
+  for(field in errorGroupFields)identity.put(value.optString(field))
+  identity.put(message)
+  val digest=java.security.MessageDigest.getInstance("SHA-256").digest(identity.toString().toByteArray())
+  val group=android.util.Base64.encodeToString(digest,android.util.Base64.NO_WRAP)
+  val row=ContentValues().apply{
+   put("k",key);put("clock",op.getString("clock"));put("kind",kind);put("json",result.toString());put("group_key",group)
+  }
   db.insertWithOnConflict("history_errors",null,row,SQLiteDatabase.CONFLICT_REPLACE)
  }
  fun errorDetail(key:String):JSONObject{
@@ -94,19 +110,54 @@ class HistoryProjection(val db:SQLiteDatabase,context:Context){
   .use{if(it.moveToFirst())it.getString(0)else ""}
  fun unreadErrors(through:String):Int=db.rawQuery("SELECT COUNT(*) FROM history_errors WHERE clock>?",arrayOf(through))
   .use{it.moveToFirst();it.getInt(0)}
+ private fun ensureErrorGroups(){
+  if(errorGroupsReady)return
+  synchronized(errorGroupMigration){
+   if(errorGroupsReady)return
+   var cursor=""
+   while(true){
+    val batch=ArrayList<JSONObject>()
+    db.rawQuery("SELECT kv.json FROM history_errors h JOIN kv ON kv.k=h.k WHERE h.group_key IS NULL AND h.k>? AND kv.deleted=0 ORDER BY h.k LIMIT 128",arrayOf(cursor)).use{rows->
+     while(rows.moveToNext())batch.add(JSONObject(rows.getString(0)))
+    }
+    if(batch.isEmpty())break
+    db.beginTransaction()
+    try{
+     for(op in batch){
+      val key=op.getString("key")
+      if(db.rawQuery("SELECT 1 FROM history_errors WHERE k=? AND clock=? AND group_key IS NULL",arrayOf(key,op.getString("clock"))).use{it.moveToFirst()})
+       acceptError(op,key,op.optJSONObject("value"))
+     }
+     db.setTransactionSuccessful()
+    }finally{db.endTransaction()}
+    cursor=batch.last().getString("key")
+   }
+   errorGroupsReady=true
+  }
+ }
  fun errors(b:JSONObject):JSONObject{
+  val grouped=b.optBoolean("grouped")
+  if(grouped)ensureErrorGroups()
   val clauses=mutableListOf("1=1");val args=mutableListOf<String>()
   for((field,sql) in listOf("before" to "clock<?","kind" to "kind=?","query" to "instr(lower(json),lower(?))>0")){
    val value=b.optString(field).trim().take(200)
-   if(value.isNotBlank()){clauses.add(sql);args.add(value)}
+   if(value.isNotBlank()&&(!grouped||field!="before")){clauses.add(sql);args.add(value)}
   }
   val count=b.optInt("limit",40).coerceIn(1,100)
+  val select=if(grouped)"json,MAX(clock) AS clock,k,COUNT(*) AS occurrences"else"json,clock,k"
+  var sql="SELECT $select FROM history_errors WHERE "+clauses.joinToString(" AND ")
+  if(grouped){
+   sql+=" GROUP BY COALESCE(group_key,k)"
+   val cutoff=b.optString("before").trim().take(200)
+   if(cutoff.isNotEmpty()){sql+=" HAVING MAX(clock)<?";args.add(cutoff)}
+  }
   args.add((count+1).toString())
   val page=JSONArray();var before="";var more=false
-  db.rawQuery("SELECT json,clock,k FROM history_errors WHERE "+clauses.joinToString(" AND ")+" ORDER BY clock DESC LIMIT ?",args.toTypedArray()).use{c->
+  db.rawQuery(sql+" ORDER BY clock DESC LIMIT ?",args.toTypedArray()).use{c->
    while(c.moveToNext()){
     if(page.length()==count){more=true;break}
-    page.put(JSONObject(c.getString(0)).put("key",c.getString(2)));before=c.getString(1)
+    val row=JSONObject(c.getString(0)).put("key",c.getString(2));if(grouped)row.put("occurrences",c.getInt(3))
+    page.put(row);before=c.getString(1)
    }
   }
   return JSONObject().put("records",page).put("before",before).put("has_more",more).put("index_ready",ready)

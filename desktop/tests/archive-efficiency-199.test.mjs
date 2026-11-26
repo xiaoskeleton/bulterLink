@@ -184,6 +184,26 @@ test('normal shutdown is excluded from error paging, details and unread totals',
   assert.equal(n.store.value('events/stopped').error,'管家已停止');
  }finally{n.store.close()}
 });
+test('exact errors collapse across pages and retain the latest detail',()=>{
+ const n=make();
+ try{
+  const error={kind:'video_error',camera:'study',error:'same camera error'};
+  n.store.put('events/first',{...error,timestamp:'2026-11-01T01:00:00Z'});
+  n.store.put('events/other-camera',{...error,camera:'kitchen'});
+  n.store.put('events/other-code',{...error,error_code:500});
+  n.store.put('events/latest',{...error,timestamp:'2026-11-01T02:00:00Z',call_id:'latest-call'});
+  const one=n.store.errorQuery({limit:1,grouped:true});
+  assert.deepEqual(one.records.map(row=>[row.key,row.occurrences]),[['events/latest',2]]);
+  assert.equal(n.store.errorDetail(one.records[0].key).call_id,'latest-call');
+  const two=n.store.errorQuery({limit:1,grouped:true,before:one.before});
+  const three=n.store.errorQuery({limit:1,grouped:true,before:two.before});
+  assert.deepEqual([...two.records,...three.records].map(row=>[row.key,row.occurrences]),
+   [['events/other-code',1],['events/other-camera',1]]);
+  assert.equal(three.has_more,false);
+  assert.equal(n.store.errorQuery().records.length,4);
+  assert.equal(n.store.errorUnread().unread,4);
+ }finally{n.store.close()}
+});
 test('database commit resumes a saved plan without rerunning the model',async()=>{
  const n=make();n.running=true;let modelCalls=0;
  try{

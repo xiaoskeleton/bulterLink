@@ -51,6 +51,7 @@ body:not(.desktop-console) nav:not(.expanded) .nav-icon {
 
 /* The glyph and its sync ring share a fixed square and the same center. */
 #sync-badge{display:none!important}
+nav strong > span[data-literal]{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:calc(1em * var(--assistant-name-scale,1))}
 nav strong .assistant-mark{position:relative;display:inline-grid;place-items:center;width:22px;height:22px;flex:none;font-style:normal;line-height:0}
 nav strong .assistant-mark svg{display:block;width:100%!important;height:100%!important;margin:0!important}
 nav strong.is-syncing .assistant-mark svg{animation:assistant-sync-pulse 1.5s ease-in-out infinite}
