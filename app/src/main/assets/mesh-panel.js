@@ -253,7 +253,8 @@ function bindTerminalVideo(element,initial,fallback,render){
  function paint(snapshot){
   const terminal=terminalForCapture(snapshot,fallback),active=terminalPreviewAvailable(snapshot,terminal);
   const source=active?terminalPreviewSource(snapshot,terminal):'';
-  const next=JSON.stringify([active,source,terminal.online,active?terminalCaptureState(snapshot,terminal).facing:terminal.resources?.capture?.error]);
+  const next=JSON.stringify([active,source,terminal.online,terminal.owner_node_id,terminal.resources?.enabled,
+   active?terminalCaptureState(snapshot,terminal).facing:terminal.resources?.capture?.error]);
   if(signature===next)return;
   signature=next;
   const content=element.querySelector(':scope > [data-terminal-video-content]')||el('div');
@@ -264,6 +265,15 @@ function bindTerminalVideo(element,initial,fallback,render){
  }
  paint(initial);
  bindTerminalCaptureView(element,fallback.id,paint);
+}
+function terminalLiveSection(snapshot,terminal,unavailable){
+ const section=el('section',undefined,'terminal-detail-live');
+ section.setAttribute('aria-label','当前监控画面');
+ bindTerminalVideo(section,snapshot,terminal,(target,current,source,ready)=>{
+  if(ready)target.append(terminalLivePicture(current,source,true));
+  else unavailable(target,current,source);
+ });
+ return section;
 }
 function terminalCameraSelector(s,t,onChange,compact=false){
  const cameraFacings=t.resources?.camera_facings;

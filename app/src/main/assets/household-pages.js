@@ -69,13 +69,9 @@ function terminalDeviceDetails(device){
   const overview=el('div',undefined,'terminal-detail-overview'),facts=el('div',undefined,'terminal-detail-facts');
   panel.append(overview);overview.append(facts);
   if(hasVideo){
-   const live=el('section',undefined,'terminal-detail-live');
-   live.setAttribute('aria-label','当前监控画面');
-   overview.prepend(live);
-   bindTerminalVideo(live,state,{...t,id:device.id},(target,snapshot,terminal,available)=>{
-    if(available)target.append(terminalLivePicture(snapshot,terminal,true));
-    else target.append(el('p',terminal.online?'开启视频后可查看当前监控画面。':'终端离线，暂时无法查看当前画面。','muted'));
-   });
+   overview.prepend(terminalLiveSection(state,{...t,id:device.id},(target,_,terminal)=>{
+    target.append(el('p',terminal.online?'开启视频后可查看当前监控画面。':'终端离线，暂时无法查看当前画面。','muted'));
+   }));
   }
   for(const [label,value] of [
    ['所在房间',device.room||'未分配'],['连接',t.online?'在线':'离线'],

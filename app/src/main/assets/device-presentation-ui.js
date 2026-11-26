@@ -243,14 +243,42 @@ function addDeviceControl(parent,device,control,{compact=false,perform,allowWrit
  parent.append(button);
 }
 
+function deviceCameraLiveSection(device,snapshot){
+ const did=String(device.did||device.id),xiaomi=deviceIsMiot(device);
+ const inputs=snapshot.data?.['config/inputs']?.sources||[];
+ const configured=inputs.find(source=>xiaomi?String(source.xiaomiDid||'')===did:source.id===did);
+ const id=configured?.id||(xiaomi?'xiaomi-camera-'+did:did);
+ const known=snapshot.terminals?.find(terminal=>terminal.external&&terminal.id===id);
+ if(!known&&!configured&&devicePresentation(device).kind!=='camera')return null;
+ const fallback={id,name:device.name,external:true,online:false,resources:{camera:true}};
+ return terminalLiveSection(snapshot,fallback,(target,current,terminal)=>{
+  const registered=current.terminals?.some(item=>item.external&&item.id===id);
+  const paused=terminal.resources?.enabled===false;
+  const message=el('p',paused?'监控画面已暂停。':registered?'正在等待取流终端提供画面。':'监控画面尚未接入。','muted');
+  target.append(message);
+  if(!xiaomi||registered&&!paused)return;
+  const connect=btn('接入画面',async()=>{
+   connect.disabled=true;
+   try{
+    await api('xiaomi.camera.set',{device:did,enabled:true});
+    message.textContent='正在等待取流终端提供画面。';
+    connect.remove();scheduleRefresh();
+   }catch(error){message.textContent=error.message;connect.disabled=false;}
+  },'primary');
+  target.append(connect);
+ });
+}
+
 async function standardDevicePanel(device){
  const dialog=modal(device.name||'设备');
  dialog.classList.add('standard-device-dialog','terminal-detail-dialog');
  const panel=entityDetailShell(dialog,'device',device.did||device.id,device.name,'设备控制',true);
+ const live=deviceCameraLiveSection(device,state);
  const hero=el('div',undefined,'device-dialog-hero');
  const header=el('div'),name=el('strong'),room=el('small',device.room||'未分配房间','muted');
  const art=el('span',undefined,'device-detail-art');
  header.append(name,room);hero.append(art,header);panel.append(hero);
+ if(live)panel.append(live);
  const controls=el('div',undefined,'device-control-grid'),status=el('p','','device-state-note');
  panel.append(controls,status);
  if(terminalCanTranscribe(device))panel.append(btn('文字转录',()=>terminalTranscriptHistory(device.id,device.name)));
