@@ -60,3 +60,31 @@ test('a verified APK is published in bounded chunks and the reported terminal ve
   assert.equal(n.store.value(key).state,'已完成');
  }finally{await n.close()}
 });
+
+test('newest release waits for the active download and old jobs cannot restart it',async()=>{
+ const {Publisher}=await import('../src/publisher.mjs');
+ const peer={id:'phone',resources:{app_version:364}};
+ const old={id:'old',initiator:'pc',release:{version:368},devices:[peer.id],install:false};
+ const current={...old,id:'current',release:{version:369}};
+ const jobs={old,current};
+ const values=new Map();
+ const store={prefix:()=>jobs,value:key=>values.get(key),put:(key,value)=>values.set(key,value)};
+ const calls=[];
+ let reply={checking:true,ready:true,version:368};
+ const publisher=Object.create(Publisher.prototype);
+ Object.assign(publisher,{n:{id:'pc',emit(){},store,mesh:{live:()=>[peer],peer:()=>peer,
+  command:async(_id,op)=>{calls.push(op);return reply}}},active:{version:369},busy:new Set(),
+  checkPeers:async()=>{}});
+ const key='updates/status/current/phone',oldKey='updates/status/old/phone';
+ await publisher.tick();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(values.get(key).state,'等待下载完成');
+ await publisher.tick();
+ assert.equal(values.get(oldKey).state,'已替换');
+ assert.deepEqual(calls,['update.check']);
+ values.get(key).at=new Date(0).toISOString();
+ reply={ready:true,version:369};
+ await publisher.tick();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(values.get(key).state,'已校验');
+ await publisher.tick();
+ assert.deepEqual(calls,['update.check','update.check']);
+});
