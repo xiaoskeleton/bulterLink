@@ -36,7 +36,7 @@ test('synced pending history survives a restart and resolves across camera posit
   await pending.flush();
   const [eventKey]=Object.keys(n.store.prefix('events/household-lifecycle/'));
   assert.equal(n.store.value(eventKey).member_id,'');
-  assert.match(n.store.value(observation.key).analysis.event_operations[0].person_text.subject,/^\[U[a-f0-9]{12}\]$/);
+  assert.match(n.store.value(observation.key).analysis.event_operations[0].subject,/^\[\[p:U[a-f0-9]{12}\]\]$/);
   peer.store.merge(n.store.page().ops);
   const remote=new PendingPeople(peer,peer.id);
   const modelContext=remote.context(at+5000,2);
@@ -53,15 +53,26 @@ test('synced pending history survives a restart and resolves across camera posit
   n.store.merge(peer.store.page().ops);
   assert.equal(n.store.value(eventKey).member_id,'person-1');
   const resolved=n.store.value(observation.key).analysis.event_operations[0];
-  assert.equal(resolved.subject,'确认人员');
+  assert.equal(resolved.subject,'[[p:person-1]]');
   assert.equal(resolved.member_id,'person-1');
   assert.equal(n.store.value(observation.key).analysis.sightings[0].member_id,'person-1');
   const sample=n.store.value('person-appearance/pending/person-1/side/'+at);
   assert.ok(sample?.jpeg);
   assert.equal(sample.input_device_id,camera);
-  assert.equal(Object.values(n.store.prefix('life/event-current/'))[0].subject,'确认人员');
+  assert.equal(Object.values(n.store.prefix('life/event-current/'))[0].subject,'[[p:person-1]]');
   assert.equal(pending.context(at+5000,1).tracks.length,0);
  }finally{n.store.close();peer.store.close()}
+});
+
+test('a pending actor cannot inherit an identity already visible in the same recording',()=>{
+ const n=make(),at=Date.now(),member={id:'person-1',name:'已确认人员',kind:'person',status:'family'};
+ try{
+  const analysis={sightings:[person('待确认人员',box),person(member.name,[60,155,250,770],member.id)]};
+  const record=n.record('video_observation',{at:new Date(at).toISOString(),analysis,camera:n.id});
+  assert.equal(PendingPeople.attribute(n.store,{key:record.key,index:0},member,'U123456789abc'),true);
+  assert.equal(n.store.value(record.key).analysis.sightings[0].member_id,undefined);
+  assert.equal(n.store.value(record.key).analysis.sightings[1].member_id,member.id);
+ }finally{n.store.close()}
 });
 
 test('an offered ongoing event can preserve its only actor across a larger position change',async()=>{

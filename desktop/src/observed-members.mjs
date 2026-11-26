@@ -278,6 +278,25 @@ export function clearUnverifiedVideoPeople(analysis,unverified){
  }
 }
 
+function rebindMemberEventHistory(store,source,target){
+ for(const stem of ['events/','life/event-current/','internal/pending-person/resolved/']){
+  const end=stem.slice(0,-1)+'0';
+  let cursor=stem;
+  for(;;){
+   const batch=store.statement('SELECT k,json FROM kv INDEXED BY kv_key_live WHERE deleted=0 AND k>? AND k<? AND instr(json,?)>0 ORDER BY k LIMIT 128')
+    .all(cursor,end,source.id);
+   if(!batch.length)break;
+   for(const {k,json} of batch){
+    const value=JSON.parse(json).value,before=JSON.stringify(value);
+    if(!['life_activity','life_journey','video_observation'].includes(value?.kind)&&!k.startsWith('internal/pending-person/resolved/'))continue;
+    rules.replaceVideoMember(value,source.id,{id:target.id,name:target.name,source_name:source.name});
+    if(before!==JSON.stringify(value))store.put(k,value);
+   }
+   cursor=batch.at(-1).k;
+  }
+ }
+}
+
 export async function manageObservedMember(node,id,b){
  const profile=node.store.value(key(id));
  const family=profile?.kind==='person'&&!['observed','removed','merged'].includes(profile.status);
@@ -314,6 +333,7 @@ export async function manageObservedMember(node,id,b){
    if(last?.jpeg&&last.at>(node.store.value(destination)?.at||0))node.store.put(destination,last);
   }
   node.store.put(key(target.id),{...target,merged_ids:[...new Set([...(target.merged_ids||[]),id,...(profile.merged_ids||[])])]});
+  rebindMemberEventHistory(node.store,profile,target);
   node.store.put(key(id),{...profile,status:'merged',merged_into:target.id});
  }else throw Error('无效的档案操作');
  node.emit({type:'changed',key:key(id)});

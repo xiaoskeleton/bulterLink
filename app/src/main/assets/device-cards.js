@@ -22,15 +22,21 @@ function protectDeviceCardTap(tile){
   event.stopImmediatePropagation();
  },true);
 }
+const deviceCardStateLabels={on:'已开启',off:'已关闭',unavailable:'暂不可用',unknown:'状态未知',idle:'待机',playing:'播放中',paused:'已暂停',standby:'待机',open:'已打开',closed:'已关闭',opening:'正在打开',closing:'正在关闭',cleaning:'清扫中',returning:'回充中',docked:'充电中',heat:'制热',cool:'制冷',auto:'自动',fan_only:'送风',dry:'除湿',online:'在线',processing:'处理中',printing:'打印中',initializing:'初始化中',sleep:'休眠中',ready:'就绪',busy:'忙碌',stopped:'已停止',error:'异常',completed:'已完成',warming_up:'预热中',charging:'充电中',running:'运行中',sleeping:'休眠中'};
+function deviceCardState(value,kind){
+ const raw=String(value??'').trim(),key=raw.toLowerCase().replace(/[- ]+/g,'_');
+ if(kind==='printer'&&key==='processing')return '忙碌';
+ if(raw.startsWith('在线 ·'))return '在线';
+ return Object.hasOwn(deviceCardStateLabels,key)?deviceCardStateLabels[key]:/\p{Script=Han}/u.test(raw)?raw:'';
+}
 function homeDeviceCard(device){
- const stateLabels={on:'已开启',off:'已关闭',unavailable:'暂不可用',unknown:'状态未知',idle:'待机',playing:'播放中',paused:'已暂停',standby:'待机',open:'已打开',closed:'已关闭',opening:'正在打开',closing:'正在关闭',cleaning:'清扫中',returning:'回充中',docked:'充电中',heat:'制热',cool:'制冷',auto:'自动',fan_only:'送风',dry:'除湿'};
  const offline=device.connectivity==='offline'||device.state==='unavailable';
  const terminal=device.source==='mesh-terminal'?{id:device.id,online:!offline,...device.terminal,self:device.id===state.id}:null;
  const presentation=terminal?null:devicePresentation(device);
  const power=presentation?.quick.find(devicePowerControl);
  const powered=typeof power?.value==='boolean'?power.value:['on','已开启','playing','cool','heat'].includes(device.power_state||device.state);
- const status=offline?'离线':stateLabels[device.state]||(device.state?.startsWith('在线 ·')?'在线':device.state)||stateLabels[device.power_state]||'状态未知';
  const kind=terminal?'terminal':presentation.kind;
+ const status=offline?'离线':deviceCardState(device.state,kind)||deviceCardState(device.power_state,kind)||'状态未知';
  const camera=terminal?null:deviceCameraSource(device,state);
  const tile=el('section',undefined,'card home-device');tile.dataset.kind=deviceLegacyKinds[kind]||kind;tile.dataset.deviceGroup=String(householdDeviceGroup(device));tile.dataset.online=String(!offline);tile.dataset.powered=String(powered);tile.title=device.name||device.id;
  protectDeviceCardTap(tile);
@@ -47,7 +53,10 @@ function homeDeviceCard(device){
  const metric=presentation?.quick.find(c=>c.kind==='reading')||
   presentation?.detail.find(c=>c.kind==='reading'&&c.key!=='status'&&c.value!=null);
  if(!offline&&metric){
-  const line=el('div',undefined,'device-metric');line.append(el('small',metric.label),el('strong',deviceControlReading(metric)));detail.append(line);tile.dataset.hasMetric='true';
+  const text=deviceControlReading(metric);
+  const reading=metric.key==='status'||metric.key==='printer-state'?
+   deviceCardState(metric.value,kind)||deviceCardState((metric.options||[]).find(o=>o.value===metric.value)?.description,kind)||deviceCardState(text,kind)||'状态未知':text;
+  const line=el('div',undefined,'device-metric');line.append(el('small',metric.label),el('strong',reading));detail.append(line);tile.dataset.hasMetric='true';
  }else detail.append(el('small',terminal?'家庭智能终端':DevicePresentation.types[kind][0],'device-category'));
  body.append(detail);tile.append(body);const controls=el('div',undefined,'device-controls');
  if(presentation&&!deviceIsOffline(device)){
@@ -57,7 +66,6 @@ function homeDeviceCard(device){
  }
  if(terminal){
   tile.dataset.self=String(terminal.self===true);
-  tile.dataset.leader=String(state.cluster?.leader===terminal.id);
   const signals=el('div',undefined,'device-signals terminal-capture-controls');
   for(const key of terminal.external?['audio','video']:['audio','video','sound'])signals.append(terminalCaptureIcon(state,terminal,key));
   controls.append(signals);

@@ -63,7 +63,8 @@ export class PendingPeople{
    const member=row.member_id||resolved?.member_id;
    const profile=member&&this.store.value('people/'+member+'/profile');
    let track=previous;
-   if(profile?.kind==='person'&&!['removed','merged'].includes(profile.status)&&track&&(!resolved||resolved.member_id===profile.id)){
+   const nextToSamePerson=!!profile&&rows.some((other,at)=>at!==index&&other?.kind==='person'&&other.visible!==false&&other.member_id===profile.id);
+   if(profile?.kind==='person'&&!['removed','merged'].includes(profile.status)&&track&&!nextToSamePerson&&(!resolved||resolved.member_id===profile.id)){
     if(!resolved)this.store.put(resolvedPrefix+id,{member_id:profile.id,expires:Date.now()+2*idleMs});
     if(!row.member_id){row.member_id=profile.id;row.name=profile.name;row.identity_basis='resolved_pending_track'}
     this.current.push({index,track,profile,labels:[originalLabels[index],label(row),track.label]});
@@ -73,6 +74,10 @@ export class PendingPeople{
     track={...old,id:useId,camera:this.camera,at,pose,box,label:rules.videoPersonDescription(row,old?.label),closed:false,
      spatial,angle:row.view_angle,clothing:String(row.clothing||'').slice(0,80),offset:row.frame_offset_ms,expires:Date.now()+idleMs,
      links:new Map(),events:new Set([...(old?.events||[]),...(previous?.events||[])])};
+    if(!previous){
+     const {links,events,offset,...summary}=track;
+     this.store.put(statePrefix+useId+'/'+this.suffix,{...summary,events:[]});
+    }
     this.current.push({index,track,labels:[originalLabels[index],track.label]});
    }
   }
@@ -81,12 +86,16 @@ export class PendingPeople{
    rules.attachVideoObservationPerson(analysis,index,{id:track.id,label:entry.labels.find(value=>value&&value!==profile?.name)||track.label,display:track.label,
     ...(profile?{member_id:profile.id,name:profile.name}:{})});
   }
+  for(let index=0;index<rows.length;index++){
+   const row=rows[index],profile=row?.member_id&&this.store.value('people/'+row.member_id+'/profile');
+   if(profile?.kind==='person')rules.attachVideoObservationPerson(analysis,index,{id:profile.id,member_id:profile.id,label:originalLabels[index]||profile.name,name:profile.name});
+  }
   for(const row of rows)if(row&&typeof row==='object'){
    delete row.pending_person_id;delete row.pending_person_confidence;delete row.pending_person_evidence;
   }
   for(const field of fields)for(const op of analysis[field]||[]){
    if(!op||typeof op!=='object')continue;
-   const hint=op.pending_person_id;delete op.pending_person_id;
+   const hint=op.pending_person_id||Object.keys(op.person_refs||{}).find(valid);delete op.pending_person_id;
    if(op.member_id)continue;
    const same=this.current.filter(entry=>hint?entry.track.id===hint:
     (label(op)&&entry.labels.includes(label(op)))||
@@ -95,7 +104,7 @@ export class PendingPeople{
    const {track,profile}=same[0];
    const ref={id:track.id,label:label(op)||track.label,display:track.label,...(profile?{member_id:profile.id,name:profile.name}:{})};
    rules.attachVideoPersonText(op,ref,['title','detail','subject','description'],true);
-   if(profile){op.member_id=profile.id;op.subject=profile.name}
+   if(profile){op.member_id=profile.id;op.subject='[[p:'+profile.id+']]'}
    else this.operations.set(op,track);
   }
  }
@@ -187,12 +196,13 @@ export class PendingPeople{
    const record=structuredClone(original);
    const row=index===undefined?record:record.analysis?.sightings?.[index];
    if(!row||row.member_id&&row.member_id!==profile.id)return true;
+   if(index!==undefined&&record.analysis.sightings.some((other,i)=>i!==index&&other?.kind==='person'&&other.visible!==false&&other.member_id===profile.id))return true;
    const label=row.name||row.subject;
    const ref={id:trackId||'person:'+profile.id,label,member_id:profile.id,name:profile.name};
    if(index===undefined)rules.attachVideoPersonText(record,ref,['activity_label','activity_context','title','text','subject'],true);
    else rules.attachVideoObservationPerson(record.analysis,index,ref);
    row.member_id=profile.id;
-   if(index===undefined){row.subject=profile.name;row.verified_member=true}
+   if(index===undefined){row.subject='[[p:'+profile.id+']]';row.verified_member=true}
    else{row.name=profile.name;row.identity_basis='resolved_pending_track'}
    store.put(key,record);
    return true;

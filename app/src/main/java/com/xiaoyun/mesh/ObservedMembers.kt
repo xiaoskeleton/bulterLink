@@ -363,6 +363,24 @@ internal class ObservedMembers(private val node: MeshNode) {
   }
  }
 
+ private fun rebindMemberEventHistory(source:JSONObject,target:JSONObject){
+  val sourceId=source.getString("id")
+  val replacement=JSONObject().put("id",target.getString("id")).put("name",target.optString("name")).put("source_name",source.optString("name"))
+  for(stem in listOf("events/","life/event-current/","internal/pending-person/resolved/")){
+   var cursor=stem
+   while(true){
+    val page=node.store.referenceEventPage(stem,cursor,sourceId)
+    if(page.isEmpty())break
+    for((key,row) in page){
+     if(row.optString("kind") !in listOf("life_activity","life_journey","video_observation")&&!key.startsWith("internal/pending-person/resolved/"))continue
+     val before=row.toString()
+     val after=JSONObject(node.meshKernel.call("replaceVideoMember",JSONArray().put(row).put(sourceId).put(replacement).toString()))
+     if(before!=after.toString())put(key,after)
+    }
+    cursor=page.last().first
+   }
+  }
+ }
  @Synchronized fun manage(b: JSONObject): JSONObject {
   val id = b.getString("memberId")
   val profile = node.memberAssets.member(id)
@@ -420,6 +438,7 @@ internal class ObservedMembers(private val node: MeshNode) {
      for (i in 0 until prior.length()) aliases.add(prior.getString(i))
     }
     put(profileKey(targetId), JSONObject(target.toString()).put("merged_ids", JSONArray(aliases.toList())))
+    rebindMemberEventHistory(profile,target)
     put(profileKey(id), JSONObject(profile.toString()).put("status", "merged").put("merged_into", targetId))
    }
    else -> error("无效的档案操作")

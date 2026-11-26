@@ -1,7 +1,7 @@
 function terminalDisplayName(s,t){return s.data?.['terminal-labels/'+t.id]?.name||t.name||t.resources?.name||('终端 '+String(t.id).slice(0,8))}
 function terminalSourceLabel(s,id){const t=(s.terminals||[]).find(t=>t.id===id)||{id,name:s.data?.['terminal-labels/'+id]?.name||(id===s.id?s.name:'')};const room=t.room||(id===s.id?s.room:'');return[room,terminalDisplayName(s,t)].filter(Boolean).join(' · ')}
 function terminalNameEditor(t={id:state.id,name:state.name}){const d=modal('终端名称'),input=field(d,'设备名称',terminalDisplayName(state,t));input.maxLength=40;d.append(el('p','用于区分同一房间中的设备，名称会同步到其他终端。','muted'),btn('保存',async()=>{await api('terminal.rename',{device:t.id,name:input.value.trim()});d.remove();await render()},'primary'));input.focus()}
-function meshTerminalStatus(t,s=state){if(!t.external&&t.online&&s.cluster?.leader===t.id)return '在线·主设备';if(t.external)return t.resources?.enabled===false?'已暂停':t.online?'持续接入':'来源未连接';return t.self?(t.online?'本机在线':'本机已停止'):t.online?'在线':t.paired||t.trusted?'离线':'等待家庭认证'}
+function meshTerminalStatus(t){if(t.external)return t.resources?.enabled===false?'已暂停':t.online?'持续接入':'来源未连接';return t.self?(t.online?'本机在线':'本机已停止'):t.online?'在线':t.paired||t.trusted?'离线':'等待家庭认证'}
 function householdTerminals(s){
  const listed=(s.terminals||[{id:s.id,self:true,online:s.running!==false,trusted:true,room:s.room,resources:s.resources},...(s.peers||[])]).filter(t=>!t.external&&(t.self||t.trusted||t.paired));
  return [...listed,...(s.internet_terminals||[]).filter(t=>!t.external&&!listed.some(item=>item.id===t.id))

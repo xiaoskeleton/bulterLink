@@ -116,6 +116,8 @@ export function applyVideoEvents(node,analysis,clip,observationKey,offered,objec
   const ref=pendingPeople?.mention(op)||(row.member_id?{id:'person:'+row.member_id,member_id:row.member_id,name:row.subject,
    label:text(op.subject,80)||continued?.subject||row.subject}:null);
   rules.attachVideoPersonText(row,ref,['activity_label','activity_context','subject'],!!ref);
+  if(ref){row.subject='[[p:'+(ref.member_id||ref.id)+']]';row.person_refs??={};row.person_refs[ref.member_id||ref.id]??=ref;}
+  rules.attachVideoObjectText(row);
   if(node.store.value(prefix+id+'/'+row.at+'-'+digest(observationKey).slice(0,16))){lowUpdatesOnly=false;continue;}
   const edge=prefix+id+'/'+row.at+'-'+digest(observationKey).slice(0,16);
   node.store.put(edge,row);

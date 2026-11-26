@@ -195,37 +195,93 @@
     renderVideoPersonText(row,field,profiles) {
       const value=row.person_text?.[field]??row[field];
       if(typeof value!=='string')return value;
-      return value.replace(/\[([\w:-]{1,100})\]/g,(token,id)=>{
-        const link=row.person_refs?.[id];
-        if(!link)return token;
-        return profiles?.['people/'+link.member_id+'/profile']?.name||link.name||link.display||link.label||'身份未确认人员';
+      return value.replace(/\[\[([po]):([\w./:-]{1,260})\]\]|\[([\w:-]{1,100})\]/g,(token,kind,id,legacy)=>{
+        if(kind==='o')return row.object_refs?.[id]?.label||'物品';
+        const link=row.person_refs?.[legacy||id]||row.person_refs?.['person:'+id];
+        const member=link?.member_id||id;
+        return profiles?.['people/'+member+'/profile']?.name||link?.name||link?.display||link?.label||
+          (legacy?token:'身份未确认人员');
       });
     },
 
     attachVideoPersonText(row,ref,fields,leading=false) {
       if(!ref?.id)return row;
-      const label=String(ref.label||'').trim(),token='['+ref.id+']';
+      const source=ref.id.replace(/^person:/,'');
+      const id=ref.member_id||source;
+      const token='[[p:'+id+']]';
+      const label=String(ref.label||'').trim();
       const generic=/^(?:一(?:名|位|个))?(?:(?:穿[^，。；、]{1,28}(?:的)?)?(?:戴眼镜的?)?)?(?:身份未确认人员|未知人员|床上人员|男子|女子|男性|女性|人员)(?:（[^）]{1,30}）)?/;
       let changed=false;
-      for(let field of fields){
-        let original=row.person_text?.[field]??row[field];
-        if(typeof original!=='string'||!original)continue;
-        const before=original;
-        const vague=/^(?:男子|女子|男性|女性|人员|某人|身份未确认人员|未知人员)$/.test(label);
-        if(!original.includes(token)&&label&&!vague)original=original.split(label).join(token);
-        if(!original.includes(token)&&leading)original=original.replace(generic,token);
-        if(original!==before||original.includes(token)){
-          if(!row.person_text)row.person_text={};
-          row.person_text[field]=original;
-          changed=true;
+      if(row.person_text){
+        for(let field of Object.keys(row.person_text)){
+          row[field]=row.person_text[field].replace(/\[([\w:-]+)\]/g,(match,key)=>
+            row.person_refs?.[key]?'[[p:'+(row.person_refs[key].member_id||key.replace(/^person:/,''))+']]':match);
         }
+        delete row.person_text;
       }
-      if(changed||row.person_refs?.[ref.id]){
+      for(let field of fields){
+        const original=row[field];
+        if(typeof original!=='string'||!original)continue;
+        let value=original.split('[[p:'+source+']]').join(token);
+        const vague=/^(?:男子|女子|男性|女性|人员|某人|身份未确认人员|未知人员)$/.test(label);
+        if(label&&!vague&&!label.includes('['))value=value.split(label).join(token);
+        if(!value.includes(token)&&leading)value=value.replace(generic,token);
+        if(value!==original||value.includes(token)){row[field]=value;changed=true;}
+      }
+      if(changed||row.person_refs?.[source]||row.person_refs?.[ref.id]){
         if(!row.person_refs)row.person_refs={};
-        row.person_refs[ref.id]=Object.assign({},row.person_refs[ref.id],ref);
-        for(let field of Object.keys(row.person_text||{}))row[field]=rules.renderVideoPersonText(row,field);
+        if(source!==id)delete row.person_refs[source];
+        if(ref.id!==id)delete row.person_refs[ref.id];
+        row.person_refs[id]=Object.assign({},row.person_refs[id],ref,{id});
       }
       return row;
+    },
+
+    attachVideoObjectText(row) {
+      for(let object of row.event_objects||[]){
+        const id=object?.id,name=object?.name;
+        if(!id||!name)continue;
+        const token='[[o:'+id+']]';
+        for(let field of ['activity_label','activity_context']){
+          if(typeof row[field]==='string'&&row[field].includes(name)&&!row[field].includes(token)){
+            row[field]=row[field].split(name).join(token);
+            if(!row.object_refs)row.object_refs={};
+            row.object_refs[id]={label:name};
+          }
+        }
+      }
+      return row;
+    },
+
+    replaceVideoMember(value,source,target) {
+      function visit(row){
+        if(Array.isArray(row)){for(let child of row)visit(child);return;}
+        if(!row||typeof row!=='object')return;
+        if(row.person_text)rules.attachVideoPersonText(row,{id:source},Object.keys(row.person_text));
+        const matches=row.member_id===source;
+        for(let key of Object.keys(row)){
+          const child=row[key];
+          if(typeof child!=='string'){visit(child);continue;}
+          if(['member_id','person_id'].includes(key)&&child===source){row[key]=target.id;continue;}
+          if(['title','text','detail','description','change','caption','summary','activity_label','activity_context','subject','name'].includes(key)){
+            row[key]=child.split('[[p:'+source+']]').join('[[p:'+target.id+']]');
+            if(key==='subject'&&row[key]===target.source_name&&row.member_id===target.id)row[key]='[[p:'+target.id+']]';
+          }
+        }
+        if(matches&&['life_activity','life_journey'].includes(row.kind)){
+          rules.attachVideoPersonText(row,{id:target.id,member_id:target.id,label:target.source_name,name:target.name},
+            ['activity_label','activity_context','title','description','subject'],true);
+        }
+        if(row.person_refs){
+          const prior=row.person_refs[source]||row.person_refs['person:'+source];
+          if(prior){
+            row.person_refs[target.id]=Object.assign({},prior,{id:target.id,member_id:target.id,name:target.name});
+            delete row.person_refs[source];delete row.person_refs['person:'+source];
+          }
+        }
+      }
+      visit(value);
+      return value;
     },
 
     videoPersonDescription(row,prior) {
@@ -248,7 +304,7 @@
       for(let field of ['changes','activities','event_operations']){
         for(let item of analysis[field]||[]){
           if(!item)continue;
-          const linked=item.pending_person_id===ref.id||!!item.person_refs?.[ref.id]||(ref.member_id&&item.member_id===ref.member_id)||
+          const linked=item.pending_person_id===ref.id||(!!item.person_refs?.[ref.id]||!!item.person_refs?.[ref.member_id])||(ref.member_id&&item.member_id===ref.member_id)||
             (label&&item.subject===label);
           if(linked){
             rules.attachVideoPersonText(item,matched,['title','subject','detail','change','description','location'],true);
@@ -777,7 +833,7 @@
         if(accepted[i])return [accepted[i]];
         if(eventTracks.length===1&&rows[i]&&rows[i].kind==='person'&&rows[i].person_track==='continued')return [eventTracks[0].id];
         if(!b)return [];
-        return eligible.filter(track=>close(track.box,b)).map(track=>track.id);
+        return eligible.filter(track=>Array.isArray(track.box)&&close(track.box,b)).map(track=>track.id);
       });
       const counts={};
       for(let ids of candidates)for(let id of ids)counts[id]=(counts[id]||0)+1;
@@ -786,7 +842,12 @@
       const matches=[];
       for(let i=0;i<rows.length;i++){
         const row=rows[i],ids=candidates[i];
-        if(!boxes[i]&&!ids.length)continue;
+        if(!boxes[i]&&!ids.length){
+          if(!interrupted&&row?.kind==='person'&&row.visible!==false&&row.person_track!=='left'&&!row.member_id&&row.confidence>=.65){
+            matches.push({index:i,id:'',box:null,spatial:false});
+          }
+          continue;
+        }
         if(ids.length>1){ids.forEach(id=>closed.push(id));continue}
         if(ids.length===1&&counts[ids[0]]===1){
           if(row.person_track==='left')closed.push(ids[0]);

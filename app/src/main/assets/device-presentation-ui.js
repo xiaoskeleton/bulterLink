@@ -137,6 +137,11 @@ function adaptDevicePresentation(presentation,manual=false){
 }
 function deviceControlOption(control,value){
  const index=(control.options||[]).findIndex(o=>o.value===value);
+ if(['status','printer-state'].includes(control.key)){
+  const option=control.options?.[index];
+  const kind=control.key==='printer-state'||option?.comment==='设备忙碌'?'printer':'';
+  return deviceCardState(option?.description||value,kind)||deviceCardState(option?.comment,kind)||'状态未知';
+ }
  return control.translatedOptions?.[control.id+'/'+index]||
   DevicePresentation.optionLabel(deviceValue({key:control.key,value,value_list:control.options||[]}));
 }

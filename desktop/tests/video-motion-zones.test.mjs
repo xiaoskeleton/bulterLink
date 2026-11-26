@@ -146,9 +146,12 @@ test('event person templates retain the primary trajectory without relabeling ot
  const row={activity_label:'戴眼镜的男子在客厅走动',activity_context:'男子和另一名男子交谈。'};
  const ref={id:'Uabcdef123456',label:'戴眼镜的男子',display:'戴眼镜的男子'};
  rules.attachVideoPersonText(row,ref,['activity_label','activity_context'],true);
- assert.equal(row.person_text.activity_context,'[Uabcdef123456]和另一名男子交谈。');
- assert.equal(row.activity_context,'戴眼镜的男子和另一名男子交谈。');
+ assert.equal(row.activity_context,'[[p:Uabcdef123456]]和另一名男子交谈。');
+ assert.equal(rules.renderVideoPersonText(row,'activity_context'),'戴眼镜的男子和另一名男子交谈。');
  rules.attachVideoPersonText(row,{...ref,member_id:'member-a',name:'肖瑞'},['activity_label','activity_context'],true);
- assert.equal(row.activity_context,'肖瑞和另一名男子交谈。');
- assert.equal(rules.renderVideoPersonText(row,'activity_context',{'people/member-a/profile':{name:'肖先生'}}),'肖先生和另一名男子交谈。');
+ assert.equal(row.activity_context,'[[p:member-a]]和另一名男子交谈。');
+ assert.equal(rules.renderVideoPersonText(row,'activity_context'),'肖瑞和另一名男子交谈。');
+ rules.replaceVideoMember(row,'member-a',{id:'member-b',name:'合并后'});
+ assert.equal(row.activity_context,'[[p:member-b]]和另一名男子交谈。');
+ assert.equal(rules.renderVideoPersonText(row,'activity_context',{'people/member-b/profile':{name:'肖先生'}}),'肖先生和另一名男子交谈。');
 });

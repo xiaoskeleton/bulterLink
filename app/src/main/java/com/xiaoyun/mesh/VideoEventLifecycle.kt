@@ -159,7 +159,13 @@ class VideoEventLifecycle(private val node:MeshNode){
     val updated=JSONObject(node.meshKernel.call("attachVideoPersonText",JSONArray().put(row).put(ref)
      .put(JSONArray(listOf("activity_label","activity_context","subject"))).put(true).toString()))
     for(field in updated.keys())row.put(field,updated.get(field))
+    val mention=ref.optString("member_id").ifBlank{ref.getString("id")}
+    row.put("subject","[[p:$mention]]")
+    val references=row.optJSONObject("person_refs")?:JSONObject().also{row.put("person_refs",it)}
+    if(!references.has(mention))references.put(mention,ref)
    }
+   val withObjects=JSONObject(node.meshKernel.call("attachVideoObjectText",JSONArray().put(row).toString()))
+   for(field in withObjects.keys())row.put(field,withObjects.get(field))
    val key=prefix+id+"/"+at+"-"+ScheduledTasks.hash(observation).take(16)
    if(node.store.get(key)?.optBoolean("deleted")==false){lowUpdatesOnly=false;continue}
    node.route("put",JSONObject().put("key",key).put("value",row))

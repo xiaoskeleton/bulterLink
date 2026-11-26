@@ -23,6 +23,16 @@ class MeshStore(context:Context){
  @Synchronized fun data(compact:Boolean=false,view:String=""):JSONObject{if(compact&&view.isNotBlank())return uiData(view);val out=JSONObject();db.rawQuery("SELECT json FROM kv WHERE deleted=0 AND (k LIKE 'config/%' OR k LIKE 'people/%' OR k LIKE 'devices/%' OR k LIKE 'terminal-labels/%' OR k IN (SELECT k FROM kv WHERE deleted=0 ORDER BY clock DESC LIMIT 500)) ORDER BY clock DESC",null).use{while(it.moveToNext()){val o=JSONObject(it.getString(0));val key=o.getString("key");if(compact&&key.startsWith("wiki/"))continue;val value=o.opt("value");if(compact&&key.startsWith("people/")&&value is JSONObject){if(value.has("data")){value.remove("data");value.put("has_media",true)};value.remove("embedding");value.optJSONArray("samples")?.let{a->for(i in 0 until a.length())a.optJSONObject(i)?.remove("embedding")}};out.put(key,value)}};return out}
  private fun uiData(view:String):JSONObject{val out=JSONObject();fun add(rows:JSONObject){for(k in rows.keys()){val v=rows.opt(k);if(k.startsWith("people/")&&v is JSONObject){if(v.has("data")){v.remove("data");v.put("has_media",true)};v.remove("embedding");v.remove("samples")};out.put(k,v)}}
   add(prefix("config/",1000));add(prefix("terminal-labels/",500));add(prefix("people/%/profile",200));add(prefix("people/%/appearance",200,true));add(prefix("devices/",500));if(view=="对话")add(prefix("dialogue/",30));if(view=="转写")add(prefix("events/",200));if(view=="信息流")add(prefix("events/",32));return out}
+ @Synchronized fun referenceEventPage(stem:String,after:String,id:String):List<Pair<String,JSONObject>>{
+  val upper=stem.dropLast(1)+(stem.last()+1)
+  return db.rawQuery("SELECT k,json FROM kv INDEXED BY kv_key_live WHERE deleted=0 AND k>? AND k<? AND instr(json,?)>0 ORDER BY k LIMIT 128",
+   arrayOf(after,upper,id)).use{rows->buildList{
+    while(rows.moveToNext()){
+     val op=JSONObject(rows.getString(1))
+     op.optJSONObject("value")?.let{add(rows.getString(0) to it)}
+    }
+   }}
+ }
  @Synchronized fun prefix(prefix:String,limit:Int=1000,compact:Boolean=false):JSONObject{val cacheKey=prefix+"\n"+limit+":"+compact;val cacheable=listOf("config/","rooms/","room-","people/","terminal-labels/","devices/").any{prefix.startsWith(it)};if(cacheable)lists.get(cacheKey)?.let{return JSONObject(it)};val out=JSONObject();db.rawQuery("SELECT json FROM kv INDEXED BY kv_key_live WHERE deleted=0 AND k>=? AND k<? AND k LIKE ? ORDER BY clock DESC LIMIT ?",run{val stem=prefix.takeWhile{it!='%'&&it!='_'};val upper=if(stem.isEmpty())"\uffff"else stem.dropLast(1)+(stem.last()+1);arrayOf(stem,upper,prefix+"%",limit.toString())}).use{while(it.moveToNext()){val o=JSONObject(it.getString(0));val value=o.opt("value");if(compact&&value is JSONObject){if(value.has("data")){value.remove("data");value.put("has_media",true)};value.remove("embedding");value.remove("samples")};out.put(o.getString("key"),value)}};if(cacheable&&out.toString().length<=65536)lists.put(cacheKey,out.toString());return out}
  @Synchronized fun count():Long=db.rawQuery("SELECT COUNT(*) FROM ops",null).use{it.moveToFirst();it.getLong(0)}
  @Synchronized fun get(key:String):JSONObject?{reads.get(key)?.let{return JSONObject(it)};return db.rawQuery("SELECT json FROM kv WHERE k=?",arrayOf(key)).use{if(!it.moveToFirst())null else{val raw=it.getString(0);if(raw.length<=65536)reads.put(key,raw);JSONObject(raw)}}}

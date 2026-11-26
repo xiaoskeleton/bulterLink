@@ -464,7 +464,8 @@ function lifeEventMetadata(row){
 function lifeActivityCard(row){
  const card=el('article',undefined,'life-event life-activity-card');
  const label=eventPersonText(row,'activity_label')||'活动';
- const title=row.kind==='life_activity'?(row.person&&!label.startsWith(row.person)?row.person+' · '+label:label):row.text||row.title||row.kind;
+ const person=MeshRules.renderVideoPersonText({...row,person_text:undefined,_person:row.person},'_person',state?.data);
+ const title=row.kind==='life_activity'?(person&&!label.startsWith(person)?person+' · '+label:label):row.text||row.title||row.kind;
  card.append(lifeEventTitle(title,row.importance),lifeEventMetadata(row));
  if(row.co_participants?.length){
   const names=row.co_participants.map(p=>p.name).filter(Boolean);
@@ -798,10 +799,10 @@ async function showEntityRecords(parent,kind,id,name,view='all',aliases=[],inclu
      const rows=[...indexed,...(operations.records||[]).filter(row=>!seen.has(row.id))].sort((a,b)=>String(b.at||'').localeCompare(String(a.at||'')));
      for(const row of rows){
       if(row.activity_group){list.append(lifeActivityCard(row));continue}
-      const detail=[row.content,row.result].filter(Boolean).join(' · ');
+      const detail=[eventPersonText(row,'content'),eventPersonText(row,'result')].filter(Boolean).join(' · ');
       const item=el('article',undefined,'entity-event');
-      item.append(lifeEventTitle(detail||row.text||row.title||row.kind,row.importance),
-       el('small',[row.at?recordTimestamp(row.at):'',row.room,row.actor||row.person].filter(Boolean).join(' · '),'muted'));
+      item.append(lifeEventTitle(detail||eventPersonText(row,'text')||eventPersonText(row,'title')||row.kind,row.importance),
+       el('small',[row.at?recordTimestamp(row.at):'',row.room,row.actor||eventPersonText(row,'person')].filter(Boolean).join(' · '),'muted'));
       list.append(item);
      }
      before=data.before;next.hidden=!data.has_more;next.textContent=SCROLL_MORE_LABEL;
