@@ -7,13 +7,20 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiInfo
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.Inet4Address
+import java.util.concurrent.ConcurrentHashMap
 
 /** The operating system chooses interfaces. The shared policy decides when they can run the household. */
 internal class HouseholdNetwork(context: Context, private val changed: () -> Unit) {
     private val manager = context.getSystemService(ConnectivityManager::class.java)
+    private val nsd = context.getSystemService(NsdManager::class.java)
+    private val recoveryPeers = ConcurrentHashMap<String, String>()
+    @Volatile private var recoveryDiscovery: NsdManager.DiscoveryListener? = null
     private val prefs = context.getSharedPreferences("private", Context.MODE_PRIVATE)
     private val kernel by lazy {
         fun asset(name: String) = context.assets.open("core/$name").bufferedReader().use { it.readText() }
@@ -37,7 +44,59 @@ internal class HouseholdNetwork(context: Context, private val changed: () -> Uni
         manager.registerNetworkCallback(networks, callback)
     }
 
-    fun close() { runCatching { manager.unregisterNetworkCallback(callback) } }
+    fun close() {
+        discoverForRecovery(false)
+        runCatching { manager.unregisterNetworkCallback(callback) }
+    }
+
+    fun recoveryAddresses(): List<String> = recoveryPeers.values.toList()
+
+    /** Browse only. The paused node cannot advertise itself or synchronize household data. */
+    @Synchronized fun discoverForRecovery(enabled: Boolean) {
+        val previous = recoveryDiscovery
+        if (!enabled) {
+            recoveryDiscovery = null
+            previous?.let { runCatching { nsd.stopServiceDiscovery(it) } }
+            recoveryPeers.clear()
+            return
+        }
+        if (previous != null) return
+        val listener = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(type: String) {}
+            override fun onDiscoveryStopped(type: String) {}
+            override fun onStopDiscoveryFailed(type: String, error: Int) {}
+            override fun onStartDiscoveryFailed(type: String, error: Int) {
+                synchronized(this@HouseholdNetwork) {
+                    if (recoveryDiscovery === this) recoveryDiscovery = null
+                }
+            }
+            override fun onServiceLost(service: NsdServiceInfo) {
+                synchronized(this@HouseholdNetwork) {
+                    if (recoveryDiscovery === this) recoveryPeers.remove(service.serviceName)
+                }
+            }
+            override fun onServiceFound(service: NsdServiceInfo) {
+                val discovery = this
+                if (recoveryDiscovery !== discovery) return
+                runCatching {
+                    nsd.resolveService(service, object : NsdManager.ResolveListener {
+                        override fun onResolveFailed(info: NsdServiceInfo, error: Int) {}
+                        override fun onServiceResolved(info: NsdServiceInfo) {
+                            val host = info.host as? Inet4Address ?: return
+                            if (host.isLoopbackAddress || !host.isSiteLocalAddress || info.port !in 1..65535) return
+                            synchronized(this@HouseholdNetwork) {
+                                if (recoveryDiscovery === discovery)
+                                    recoveryPeers[info.serviceName] = "http://${host.hostAddress}:${info.port}"
+                            }
+                        }
+                    })
+                }
+            }
+        }
+        recoveryDiscovery = listener
+        runCatching { nsd.discoverServices("_xiaoyun._tcp.", NsdManager.PROTOCOL_DNS_SD, listener) }
+            .onFailure { recoveryDiscovery = null }
+    }
 
     private fun localNetwork(): JSONObject? {
         val active = manager.activeNetwork
@@ -102,6 +161,7 @@ internal class HouseholdNetwork(context: Context, private val changed: () -> Uni
             previous.optJSONObject("current")?.toString() == current?.toString()) return false
         status = JSONObject().put("phase", phase).put("revision", previous.optInt("revision") + 1)
             .put("approved", saved ?: JSONObject.NULL).put("current", current ?: JSONObject.NULL)
+        Log.i("HouseholdNetwork", "phase=$phase approvedSubnet=${saved?.optString("subnet")} currentSubnet=${current?.optString("subnet")}")
         return true
     }
 }

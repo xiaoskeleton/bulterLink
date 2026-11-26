@@ -128,7 +128,7 @@ class MainActivity:Activity(){
     if (!name.matches(Regex("(?:[a-zA-Z0-9_-]+/)?[a-zA-Z0-9_-][a-zA-Z0-9_.-]*"))) return missingAsset()
     val root = node.presentation.active()?.second
     val installed = root?.let { File(it, name) }?.takeIf { it.isFile }
-    val input = runCatching { if (root == null) assets.open(name) else installed?.inputStream() }.getOrNull() ?: return missingAsset()
+    val input = runCatching { if (root == null || name == "household-connection.js") assets.open(name) else installed?.inputStream() }.getOrNull() ?: return missingAsset()
     val mime = when (name.substringAfterLast('.')) {
      "html" -> "text/html"; "css" -> "text/css"; "js" -> "text/javascript"; "svg" -> "image/svg+xml"
      "png" -> "image/png"; "webp" -> "image/webp"; "jpg", "jpeg" -> "image/jpeg"; "woff2" -> "font/woff2"
@@ -710,7 +710,29 @@ class MeshNode(val app:android.content.Context):TextToSpeech.OnInitListener{
  }
  private val householdWorkersStarted=java.util.concurrent.atomic.AtomicBoolean()
  fun startHouseholdWorkers(){if(!running||onboarding.inProgress()||!householdWorkersStarted.compareAndSet(false,true))return;modelTraces.maintain();wikiWrites.enabled=true;clusterScheduler.scheduleWithFixedDelay({runCatching{membership.apply();cluster.tick();wikiGit.tick();observedMembers.tick();scheduled.tick();householdAssist.tick();memberReplicas.tick();timeline.sceneKnowledge.tick();modelScheduler.tick();updates.tick();cloudCredentials.tick();externalInputs.tick();recordingTransfer.tick()}},0,1,TimeUnit.SECONDS);lanReachability.start();updateScheduler.scheduleWithFixedDelay({xiaomi.poll()},5,60,TimeUnit.SECONDS);pool.submit{memberAssets.cleanupPending()};pool.submit{try{if(!onboarding.required())knowledge.migrate()}catch(e:Exception){record("wiki_error",JSONObject().put("error",e.message))}};videoScheduler.scheduleWithFixedDelay({try{nightSignals.tick();if(!onboarding.inProgress())localModels.prepareSpeechDefaults();terminals.reconcileCapture();capture.reconcile();incidents.tick()}catch(e:Exception){record("video_error",JSONObject().put("error",e.message))}},10,2,TimeUnit.SECONDS);videoScheduler.scheduleWithFixedDelay({try{video.tick()}catch(e:Exception){record("video_error",JSONObject().put("error",e.message))}},10000,250,TimeUnit.MILLISECONDS);pool.submit{try{synchronized(lifetime){if(!running)return@submit;if(File(app.filesDir,"models").exists()){modelStage="预热中";record("model_ready",speech.load());speakers.load();modelStage="正常"}else modelStage="未部署"};if(running&&terminals.captureDesired().optBoolean("audio")&&app.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==android.content.pm.PackageManager.PERMISSION_GRANTED)route("microphone.start",JSONObject())}catch(e:Exception){modelStage="异常";record("model_error",JSONObject().put("error",e.message))}};scheduler.scheduleWithFixedDelay({try{val hour=java.time.LocalTime.now(java.time.ZoneId.of("Asia/Shanghai")).hour;val now=System.currentTimeMillis();val interval=(store.get("config/archive")?.optJSONObject("value")?.optInt("intervalMinutes",120)?:120).coerceIn(30,1440)*60000L;val resume=store.get("runtime/archive-commit")?.let{!it.optBoolean("deleted")&&it.optJSONObject("value")!=null}==true;if(hour !in 2..7&&cluster.isLeader()&&(resume||now-maxOf(prefs.getLong("lastArchiveRun",0),store.get("runtime/archive-attempt")?.optJSONObject("value")?.optLong("started_at")?:0,store.get("runtime/archive-progress")?.optJSONObject("value")?.optLong("completed_at")?:0)>interval)&&now-agent.lastInteractive>120000&&(resume||resources().optBoolean("agent")||peers.values.any{it.optBoolean("trusted")&&it.optJSONObject("resources")?.optBoolean("agent")==true})){if(!resume)prefs.edit().putLong("lastArchiveRun",now).commit();agent.archive(resumeOnly=resume)}}catch(e:Exception){if(running&&e !is WikiDeferred)record("archive_error",JSONObject().put("error",e.message))}},1,1,TimeUnit.MINUTES);}
- fun start(){if(prefs.getBoolean("familyRemoved",false)||membership.removed(id)){membership.detach();return};startHouseholdWorkers();pool.submit{val listener=synchronized(lifetime){if(!running)return@submit;ServerSocket(listenPort).also{server=it}};while(running){try{val s=listener.accept();if(slots.tryAcquire()){incoming.add(s);pool.submit{try{serve(s)}finally{incoming.remove(s);slots.release()}}}else s.close()}catch(_:Exception){}}};val info=NsdServiceInfo().apply{serviceName="Xiaoyun-"+id.take(8);serviceType="_xiaoyun._tcp.";port=listenPort};registration=object:NsdManager.RegistrationListener{override fun onServiceRegistered(i:NsdServiceInfo){};override fun onRegistrationFailed(i:NsdServiceInfo,e:Int){};override fun onServiceUnregistered(i:NsdServiceInfo){};override fun onUnregistrationFailed(i:NsdServiceInfo,e:Int){}};nsd.registerService(info,NsdManager.PROTOCOL_DNS_SD,registration)
+ private fun startLanListener()=synchronized(lifetime){
+  if(server!=null)return@synchronized
+  check(running){"家庭服务已暂停"}
+  val listener=ServerSocket()
+  try{
+   listener.reuseAddress=true
+   listener.bind(InetSocketAddress(listenPort))
+   pool.submit{
+    while(running&&!listener.isClosed){
+     val socket=try{listener.accept()}catch(error:IOException){
+      if(running&&!listener.isClosed)android.util.Log.e("HouseholdNetwork","LAN listener stopped",error)
+      break
+     }
+     if(!slots.tryAcquire()){socket.close();continue}
+     incoming.add(socket)
+     try{pool.submit{try{serve(socket)}finally{incoming.remove(socket);slots.release()}}}
+     catch(_:RejectedExecutionException){incoming.remove(socket);slots.release();socket.close()}
+    }
+   }
+   server=listener
+  }catch(error:Exception){listener.close();throw error}
+ }
+ fun start(){if(prefs.getBoolean("familyRemoved",false)||membership.removed(id)){membership.detach();return};startLanListener();startHouseholdWorkers();val info=NsdServiceInfo().apply{serviceName="Xiaoyun-"+id.take(8);serviceType="_xiaoyun._tcp.";port=listenPort};registration=object:NsdManager.RegistrationListener{override fun onServiceRegistered(i:NsdServiceInfo){};override fun onRegistrationFailed(i:NsdServiceInfo,e:Int){android.util.Log.w("HouseholdNetwork","mDNS registration failed: $e")};override fun onServiceUnregistered(i:NsdServiceInfo){};override fun onUnregistrationFailed(i:NsdServiceInfo,e:Int){}};nsd.registerService(info,NsdManager.PROTOCOL_DNS_SD,registration)
  discovery=object:NsdManager.DiscoveryListener{override fun onDiscoveryStarted(t:String){};override fun onDiscoveryStopped(t:String){};override fun onStartDiscoveryFailed(t:String,e:Int){};override fun onStopDiscoveryFailed(t:String,e:Int){};override fun onServiceLost(i:NsdServiceInfo){peers[i.serviceName]?.put("trusted",false)};override fun onServiceFound(i:NsdServiceInfo){if(!i.serviceName.startsWith("Xiaoyun-"+id.take(8)))resolve(i)}};nsd.discoverServices("_xiaoyun._tcp.",NsdManager.PROTOCOL_DNS_SD,discovery)
  if(android.os.Build.HARDWARE in listOf("ranchu","goldfish")){prefs.getString("emulatorSyncPeer",null)?.let{peers["sync191-fixture"]=JSONObject().put("url",it).put("name","隔离同步测试").put("trusted",false)}};pool.submit{while(running){if(!onboarding.required()||prefs.getBoolean("joiningFamily",false))for(p in peers.values){val target=p.optString("url");if(target.isNotBlank()&&syncingPeers.add(target))pool.submit{try{syncPeer(p)}finally{syncingPeers.remove(target)}}};Thread.sleep(1000)}}}
  val syncingPeers=ConcurrentHashMap.newKeySet<String>();val syncProgress by lazy{SyncProgress(this)};val membership by lazy{Membership(this)}

@@ -27,7 +27,11 @@ final class MeshNode {
     private var members: Set<String>
     private var peers: [URL: Peer] = [:]
     func householdConnectionAddresses() -> [String] {
-        Array(peers.keys.map(\.absoluteString).prefix(16))
+        var unique = Set<URL>()
+        return Array((Array(peers.keys) + network.discoveredAddresses).filter { unique.insert($0).inserted }.map(\.absoluteString).prefix(16))
+    }
+    func householdConnectionSubnet() -> String? {
+        (networkStatus["current"] as? Fields)?["subnet"] as? String
     }
     private var busy = Set<URL>()
     private var syncJobs: [URL: Task<Void, Never>] = [:]
@@ -226,8 +230,9 @@ final class MeshNode {
                              "revision": (networkStatus["revision"] as? Int ?? 0) + 1]
         }
         if phase != "ready" {
-            stopMesh()
+            stopMesh(keepDiscovery: requested && current != nil)
             peers.removeAll()
+            if requested, current != nil, !removed(id) { network.browse() }
         } else if requested {
             try startMesh()
         }
@@ -258,6 +263,7 @@ final class MeshNode {
             return await self.serve(path, authorization: auth, data: data)
         }
         running = true
+        network.discoveredAddresses.forEach(addPeer)
         startHouseholdWorkers()
         if let value = ProcessInfo.processInfo.environment["BUTLERMESH_PEER"], let url = MeshNetwork.lanURL(value) {
             addPeer(url)
@@ -307,8 +313,9 @@ final class MeshNode {
         }
     }
 
-    private func stopMesh() {
+    private func stopMesh(keepDiscovery: Bool = false) {
         restoreNightScreen()
+        network.stop(keepDiscovery: keepDiscovery)
         guard running else { return }
         householdWorkersStarted = false
         generation += 1
@@ -317,7 +324,6 @@ final class MeshNode {
         media.stop(preserve: true)
         loop?.cancel()
         loop = nil
-        network.stop()
         syncJobs.values.forEach { $0.cancel() }
         syncJobs.removeAll()
         busy.removeAll()
@@ -326,7 +332,7 @@ final class MeshNode {
     }
 
     private func addPeer(_ url: URL) {
-        guard peers[url] == nil, peers.count < 64 else { return }
+        guard running, peers[url] == nil, peers.count < 64 else { return }
         peers[url] = Peer()
     }
 

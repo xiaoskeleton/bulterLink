@@ -337,7 +337,24 @@ main[data-page="组网"] .terminal-room-list{position:relative;flex:1;min-height
 
 main[data-page="组网"] .terminal-card.terminal-video-card{
  position:relative;isolation:isolate;display:flex!important;flex-direction:column;justify-content:space-between;
- align-items:stretch!important;min-height:clamp(144px,34dvh,228px)!important;overflow:hidden;
+ align-items:stretch!important;min-height:0!important;overflow:hidden;
+ aspect-ratio:2/1;
+}
+main[data-page="组网"] .terminal-grid{container-type:inline-size}
+@media(max-height:560px) and (orientation:landscape){
+ .handheld-terminal main[data-page="总览"] .control-devices.home-device-lane{
+  grid-auto-columns:clamp(190px,30vw,300px);
+  grid-template-rows:min(100%,225px);
+  align-content:center;
+ }
+ .handheld-terminal main[data-page="组网"] .terminal-card.terminal-video-card{
+  aspect-ratio:auto;
+  height:calc(70px + clamp(75px,20cqw,33dvh));
+ }
+}
+@media(max-width:580px) and (orientation:portrait){
+ .handheld-terminal main[data-page="总览"] .control-devices{grid-auto-rows:minmax(195px,max-content)}
+ main[data-page="组网"] .terminal-card.terminal-video-card{aspect-ratio:16/9}
 }
 main[data-page="组网"] .terminal-video-card .terminal-media{
  position:absolute;inset:0;z-index:-1;grid-area:auto!important;width:100%;height:100%;max-height:none;

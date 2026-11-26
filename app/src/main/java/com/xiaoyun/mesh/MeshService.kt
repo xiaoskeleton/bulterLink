@@ -39,6 +39,8 @@ class MeshService:Service(){
  @Volatile private var disposed=false
  private var started=false
  private var closedForNetwork=false
+ private var nextStartAttempt=0L
+ @Volatile private var verifiedLan:Pair<String,String>?=null
  var types=ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
 
  @Synchronized fun promote(extra:Int){
@@ -76,6 +78,7 @@ class MeshService:Service(){
   val previous=obtain(this)
   val established=!previous.prefs.getBoolean("familyRemoved",false)&&!previous.onboarding.required()
   val changed=network.refresh(established,decision,revision)
+  network.discoverForRecovery(network.paused&&network.status.optJSONObject("current")!=null)
   if(network.paused){
    if(!closedForNetwork){
     previous.running=false
@@ -87,8 +90,15 @@ class MeshService:Service(){
    return
   }
   if(!started&&!disposed){
+   val now=android.os.SystemClock.elapsedRealtime()
+   if(now<nextStartAttempt)return
+   nextStartAttempt=now+3000
    val active=if(closedForNetwork)replace(previous) else previous
    closedForNetwork=false
+   verifiedLan?.takeIf{it.first==currentSubnet()}?.second?.let{address->
+    if(active.peers.values.none{it.optString("url")==address})
+     active.peers["gateway:"+address]=JSONObject().put("url",address).put("trusted",false)
+   }
    active.start()
    started=true
    announce(active)
@@ -97,6 +107,10 @@ class MeshService:Service(){
   }
   node?.startHouseholdWorkers()
  }
+
+ internal fun recoveryAddresses()=network.recoveryAddresses()
+ internal fun currentSubnet()=network.status.optJSONObject("current")?.optString("subnet").orEmpty()
+ internal fun rememberVerifiedLan(address:String){currentSubnet().takeIf{it.isNotBlank()}?.let{verifiedLan=it to address}}
 
  private fun announce(target:MeshNode){
   target.publish(JSONObject().put("type","network_environment"))

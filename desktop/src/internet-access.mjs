@@ -8,6 +8,7 @@ import path from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {bundledEasyTier,writeEasyTierConfig} from './easytier-runtime.mjs';
 import {enrollmentLanAddress} from './lan-enrollment.mjs';
+import {lanAddresses} from './discovery.mjs';
 
 const cookie = 'butler_internet';
 const appForwardHost = '127.0.0.1:18968';
@@ -173,7 +174,12 @@ export async function householdClient(node,req,res,readBody,transport='lan') {
     }
     const enrollment=node.enrollment.internetStatus(proof);
     if(enrollment.status==='joined')node.enrollment.noteClient(proof,transport,query.data?.capture_status);
-    if(query.operation==='connect.status')return send(enrollment);
+    if(query.operation==='connect.status'){
+      const lan_endpoints=transport==='internet'&&enrollment.status==='joined'
+        ?lanAddresses().filter(enrollmentLanAddress).slice(0,8).map(host=>'http://'+host+':'+node.meshPort)
+        :undefined;
+      return send({...enrollment,lan_endpoints});
+    }
     if(enrollment.status==='removed'&&query.operation==='state')return send({membership:{removed:true},running:false,
       id:node.enrollment.clientIdentity(proof).id,data:{},resources:{},terminals:[]});
     if(enrollment.status!=='joined')return send({error:'需要终端入网审批',enrollment:enrollment.status});

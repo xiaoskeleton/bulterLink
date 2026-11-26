@@ -40,6 +40,8 @@ final class MeshNetwork: NSObject, NetServiceBrowserDelegate, NetServiceDelegate
     }
     private var browser: NetServiceBrowser?
     private var services: [String: NetService] = [:]
+    private var discovered: [String: URL] = [:]
+    var discoveredAddresses: [URL] { Array(discovered.values) }
     private var listener: NWListener?
     private var clients: [ObjectIdentifier: HTTPPeer] = [:]
     var onPeer: ((URL) -> Void)?
@@ -73,17 +75,25 @@ final class MeshNetwork: NSObject, NetServiceBrowserDelegate, NetServiceDelegate
         }
         listener = incoming
         incoming.start(queue: .main)
+        browse()
+    }
+
+    func browse() {
+        guard browser == nil else { return }
         let discovery = NetServiceBrowser()
         discovery.delegate = self
         browser = discovery
         discovery.searchForServices(ofType: Self.service, inDomain: "local.")
     }
 
-    func stop() {
-        browser?.stop()
-        browser = nil
-        services.values.forEach { $0.stop() }
-        services.removeAll()
+    func stop(keepDiscovery: Bool = false) {
+        if !keepDiscovery {
+            browser?.stop()
+            browser = nil
+            services.values.forEach { $0.stop() }
+            services.removeAll()
+            discovered.removeAll()
+        }
         listener?.cancel()
         listener = nil
         let active = Array(clients.values)
@@ -101,11 +111,19 @@ final class MeshNetwork: NSObject, NetServiceBrowserDelegate, NetServiceDelegate
     }
 
     nonisolated func netServiceBrowser(_ browser: NetServiceBrowser, didRemove service: NetService, moreComing: Bool) {
-        MainActor.assumeIsolated { services.removeValue(forKey: service.name)?.stop() }
+        MainActor.assumeIsolated {
+            guard self.browser === browser else { return }
+            services.removeValue(forKey: service.name)?.stop()
+            discovered.removeValue(forKey: service.name)
+        }
     }
 
     nonisolated func netService(_ service: NetService, didNotResolve errorDict: [String: NSNumber]) {
-        MainActor.assumeIsolated { services.removeValue(forKey: service.name)?.stop() }
+        MainActor.assumeIsolated {
+            guard services[service.name] === service else { return }
+            services.removeValue(forKey: service.name)?.stop()
+            discovered.removeValue(forKey: service.name)
+        }
     }
 
     nonisolated func netServiceDidResolveAddress(_ service: NetService) {
@@ -122,6 +140,7 @@ final class MeshNetwork: NSObject, NetServiceBrowserDelegate, NetServiceDelegate
                     return String(cString: ip)
                 }
                 guard let host, let url = Self.lanURL("http://\(host):\(service.port)") else { continue }
+                discovered[service.name] = url
                 onPeer?(url)
                 return
             }

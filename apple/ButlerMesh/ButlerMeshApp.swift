@@ -18,9 +18,12 @@ private final class IOSInternetClient {
     private(set) var gatewayDeviceId: String?
     private var previewPublisher: Task<Void, Never>?
     private var publishUntil = Date.distantPast
+    private var gatewayLAN: [String] = []
 
-    func request(_ operation: String, _ data: Fields, view: WKWebView?, addresses: [String]) async throws -> Fields {
+    func request(_ operation: String, _ data: Fields, view: WKWebView?, addresses: [String], subnet: String?) async throws -> Fields {
         var saved = UserDefaults.standard.dictionary(forKey: profileKey) ?? [:]
+        var unique = Set<String>()
+        let candidates = (gatewayLAN.filter { onSubnet($0, subnet) } + addresses).filter { unique.insert($0).inserted }
         switch operation {
         case "status":
             saved["hasSecret"] = !(saved.removeValue(forKey: "networkSecret") as? String ?? "").isEmpty
@@ -31,6 +34,7 @@ private final class IOSInternetClient {
             guard let next = data["profile"] as? Fields else { throw MeshError("家庭连接资料无效") }
             if ["address", "networkName", "networkSecret"].contains(where: { (next[$0] as? String) != (saved[$0] as? String) }) {
                 stop()
+                gatewayLAN.removeAll()
                 UserDefaults.standard.removeObject(forKey:proofKey)
                 UserDefaults.standard.removeObject(forKey:approvedKey)
             }
@@ -42,15 +46,29 @@ private final class IOSInternetClient {
         case "remembered":
             let legacy = await oldProof(view)
             return ["approved":UserDefaults.standard.bool(forKey:approvedKey) || legacy != nil]
-        case "lan": return ["addresses":addresses]
+        case "lan": return ["addresses":candidates]
         case "stop":
             stop()
             return [:]
         case "exchange":
-            do { return try await exchange(data, saved, view, addresses) }
+            do { return try await exchange(data, saved, view, candidates) }
             catch { return ["error":error.localizedDescription,"transport_error":true] }
         default: throw MeshError("未知的互联网接入操作")
         }
+    }
+
+    private func onSubnet(_ raw: String, _ subnet: String?) -> Bool {
+        guard let host = MeshNetwork.lanURL(raw)?.host, let subnet else { return false }
+        let parts = subnet.split(separator: "/")
+        guard parts.count == 2, let prefix = Int(parts[1]), (1...32).contains(prefix) else { return false }
+        func ipv4(_ address: String) -> UInt32? {
+            let pieces = address.split(separator: ".", omittingEmptySubsequences: false)
+            let bytes = pieces.compactMap { UInt8($0) }
+            guard pieces.count == 4, bytes.count == 4 else { return nil }
+            return bytes.reduce(0) { ($0 << 8) | UInt32($1) }
+        }
+        guard let target = ipv4(host), let local = ipv4(String(parts[0])) else { return false }
+        return target >> (32 - prefix) == local >> (32 - prefix)
     }
 
     func camera(_ operation: String, _ data: Fields, node: MeshNode) async throws -> Fields {
@@ -91,6 +109,10 @@ private final class IOSInternetClient {
         let reply = try await MeshTransport.call(base,path,packet,timeout:["connect.status", "device.capture.poll", "state"].contains(operation) ? 4 : 110)
         var response = try crypto.open(encoded(reply),at:path+":reply").0
         guard response.removeValue(forKey:"nonce") as? String == nonce else { throw MeshError("家庭连接响应无效") }
+        if operation == "connect.status", address.isEmpty {
+            gatewayLAN = response["status"] as? String == "joined"
+                ? Array((response["lan_endpoints"] as? [String] ?? []).prefix(8)) : []
+        }
         if operation == "state", response["error"] == nil {
             viewerGateway = base
             gatewayDeviceId = (response["membership"] as? Fields)?["removed"] as? Bool == true ? nil : response["id"] as? String
@@ -382,7 +404,8 @@ private struct HouseholdWeb: UIViewRepresentable {
                         result = try await self.internetClient.camera(capture, data["data"] as? Fields ?? [:], node:node)
                     } else if op.hasPrefix("internet.client.") {
                         result = try await self.internetClient.request(String(op.dropFirst("internet.client.".count)), data,
-                            view: message.webView, addresses: await node.householdConnectionAddresses())
+                            view: message.webView, addresses: node.householdConnectionAddresses(),
+                            subnet: node.householdConnectionSubnet())
                     } else if op == "presentation.development.pending" {
                         result = ["preview":pendingPreview?.payload as Any? ?? NSNull()]
                     } else if op == "presentation.development.decide" {

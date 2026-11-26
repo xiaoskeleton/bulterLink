@@ -7,7 +7,7 @@ const script=readFileSync(new URL('../../app/src/main/assets/household-connectio
 
 function fixture() {
   let discover=[], mode='internet', ready=true, poll, statusPrompt, local={onboarding:{required:true}};
-  const calls=[], replies=new Map();
+  const calls=[], localCalls=[], replies=new Map();
   const native={
     request(op){
       return JSON.stringify(op==='status'?{address:'home',hasSecret:true}:op==='secret'?{networkSecret:'secret'}:
@@ -35,17 +35,37 @@ function fixture() {
     window,document:{querySelector:id=>id==='#household-connecting'?statusPrompt:null,
       createElement:element,body:{append(){}},addEventListener(){}},
     el:element,btn:(label,click)=>{if(label==='取消')native.cancel=click;return element()},
-    localHouseholdApi:async()=>local,
+    localHouseholdApi:async(operation,data)=>{
+      localCalls.push({operation,data});
+      return operation==='network.environment.confirm'?{ok:true}:local;
+    },
     MeshRules:{mobileInternetConfiguration:()=>'fixture'},
     setInterval:callback=>{poll=callback},setTimeout(){},clearTimeout(){},
     sleep:ms=>new Promise(resolve=>setTimeout(resolve,Math.min(ms,5))),
     render(){},console
   });
-  return {client:window.householdConnection,native,calls,poll:()=>poll(),
+  return {client:window.householdConnection,native,calls,localCalls,poll:()=>poll(),
     route(value){mode=value;discover=value==='lan'?['http://192.168.1.3:18890']:[]},
     available(value){ready=value},
     local(next){local=next}};
 }
+
+test('a returning local family exposes its paused network and confirms on the phone',async()=>{
+  const f=fixture();
+  const network={phase:'confirm',revision:4,current:{subnet:'192.168.1.0/24'}};
+  f.local({id:'fixture',running:false,network_environment:network});
+  await f.client.call('state',{});
+  await new Promise(resolve=>setTimeout(resolve,20));
+  assert.equal((await f.client.call('state',{})).connection_transport,'internet');
+  f.route('lan');
+  await f.poll();
+  assert.deepEqual((await f.client.call('state',{})).network_environment,network);
+  await f.client.call('network.environment.confirm',{decision:'change',revision:4});
+  assert.equal(f.localCalls.at(-1).operation,'network.environment.confirm');
+  assert.ok(!f.calls.some(call=>call.operation==='network.environment.confirm'));
+  f.local({id:'fixture',running:true,peers:[{trusted:true}]});
+  assert.equal((await f.client.call('state',{})).connection_transport,undefined);
+});
 
 test('saved family opens in the normal state and takes a validated LAN route without reapproval',async()=>{
   const f=fixture();
@@ -109,7 +129,9 @@ test('gateway devices are never mistaken for the phone camera',async()=>{
   assert.equal(devices[1].terminal.self,true);
   const assets=readFileSync(new URL('../../app/src/main/assets/mesh-panel.js',import.meta.url),'utf8');
   const fn=assets.slice(assets.indexOf('function terminalPreviewSource'),assets.indexOf('const previewReaders'));
-  const source=vm.runInNewContext(fn+'\nterminalPreviewSource',{URLSearchParams,window:{InternetClientHost:{}}});
+  const source=vm.runInNewContext(fn+'\nterminalPreviewSource',{
+    URLSearchParams,window:{InternetClientHost:{}},terminalCaptureState:()=>({})
+  });
   assert.equal(source(state,{id:'desktop',self:true}),'/camera-stream?device=desktop&gateway=1');
   assert.equal(source(state,{id:state.id,self:false}),'/camera-stream?device=fixture&self=1');
 });

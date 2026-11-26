@@ -26,8 +26,29 @@ internal class InternetClient(activity: Activity, private val node: MeshNode) {
     private var captureRestored = false
     @Volatile private var viewerGateway: String? = null
     @Volatile private var gatewayDeviceId: String? = null
+    @Volatile private var gatewayLanAddresses = emptyList<String>()
 
     private fun saved() = JSONObject(profile.getString("profile", "{}") ?: "{}")
+
+    private fun lanAddresses() = (gatewayLanAddresses.filter(::onCurrentSubnet) +
+        (MeshService.node ?: node).peers.values.map { it.optString("url") } + MeshService.service?.recoveryAddresses().orEmpty())
+        .filter { it.matches(Regex("http://[0-9.]+:[0-9]{1,5}")) && !it.startsWith("http://127.") }
+        .distinct().take(16)
+
+    private fun onCurrentSubnet(address: String): Boolean {
+        val target=Regex("http://([0-9.]+):([0-9]{1,5})").matchEntire(address) ?: return false
+        if(target.groupValues[2].toInt() !in 1..65535)return false
+        val subnet=MeshService.service?.currentSubnet()?.split('/') ?: return false
+        if(subnet.size!=2)return false
+        val prefix=subnet[1].toIntOrNull()?.takeIf{it in 1..32} ?: return false
+        fun ipv4(value: String): Long? {
+            val bytes=value.split('.').map{it.toIntOrNull()?.takeIf{byte->byte in 0..255} ?: return null}
+            return bytes.takeIf{it.size==4}?.fold(0L){packed,byte->(packed shl 8) or byte.toLong()}
+        }
+        val goal=ipv4(target.groupValues[1]) ?: return false
+        val local=ipv4(subnet[0]) ?: return false
+        return goal ushr (32-prefix)==local ushr (32-prefix)
+    }
 
     @JavascriptInterface fun request(operation: String, payload: String): String = try {
         val data = JSONObject(payload)
@@ -42,6 +63,7 @@ internal class InternetClient(activity: Activity, private val node: MeshNode) {
                 val previous = saved()
                 if (listOf("address", "networkName", "networkSecret").any { previous.optString(it) != value.optString(it) }) {
                     closeTunnel()
+                    gatewayLanAddresses = emptyList()
                     profile.edit().remove("proof").remove("approved").apply()
                 }
                 profile.edit().putString("profile", value.toString()).apply()
@@ -52,10 +74,7 @@ internal class InternetClient(activity: Activity, private val node: MeshNode) {
                 JSONObject()
             }
             "remembered" -> JSONObject().put("approved", profile.contains("approved") || oldProof() != null)
-            "lan" -> JSONObject().put("addresses", JSONArray(
-                (MeshService.node ?: node).peers.values.map { it.optString("url") }
-                    .filter { it.matches(Regex("http://[0-9.]+:[0-9]{1,5}")) && !it.startsWith("http://127.") }
-                    .distinct().take(16)))
+            "lan" -> JSONObject().put("addresses", JSONArray(lanAddresses()))
             "stop" -> { closeTunnel(); JSONObject() }
             else -> error("未知的互联网接入操作")
         }.toString()
@@ -129,8 +148,7 @@ internal class InternetClient(activity: Activity, private val node: MeshNode) {
             ensureTunnel(input.getString("configuration"))
             return localUrl
         }
-        require((MeshService.node?:node).peers.values.any{it.optString("url")==direct} &&
-            direct.matches(Regex("http://[0-9.]+:[0-9]{1,5}"))&&!direct.startsWith("http://127."))
+        require(direct in lanAddresses())
         return direct
     }
 
@@ -229,6 +247,16 @@ internal class InternetClient(activity: Activity, private val node: MeshNode) {
             check(connection.responseCode == 200) { "家庭连接暂不可用" }
             val response = box.open(JSONObject(connection.inputStream.bufferedReader().use { it.readText() }), "$path:reply")
             require(response.remove("nonce") == nonce) { "家庭连接响应无效" }
+            if(operation=="connect.status"){
+                val joined=response.optString("status")=="joined"
+                if(base==localUrl){
+                    val addresses=response.optJSONArray("lan_endpoints")
+                    gatewayLanAddresses=if(joined&&addresses!=null)
+                        (0 until minOf(addresses.length(),8)).map{addresses.optString(it)} else emptyList()
+                }else if(joined&&onCurrentSubnet(base)){
+                    MeshService.service?.rememberVerifiedLan(base)
+                }
+            }
             if(operation=="state"&&!response.has("error")){
                 viewerGateway=base
                 gatewayDeviceId=response.optString("id").takeUnless{response.optJSONObject("membership")?.optBoolean("removed")==true}

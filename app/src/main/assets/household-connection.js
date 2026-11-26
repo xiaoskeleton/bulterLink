@@ -111,6 +111,10 @@
   return null;
  }
  function refreshRoute(){if(typeof render==='function')void render({force:true})}
+ function lanNeedsConfirmation(snapshot,route=currentRoute){
+  const network=snapshot.network_environment;
+  return route?.kind==='lan'&&!!network?.current&&['confirm','repair'].includes(network.phase);
+ }
  async function fallback(snapshot,startup=false){
   if(connecting||Date.now()<retryAt)return;
   const revision=snapshot.network_environment?.revision??'onboarding';
@@ -153,7 +157,9 @@
     }
     const route=await lanRoute();
     if(route&&await upgradeLan(route,local)){refreshRoute();return}
-    if(route&&route.address!==currentRoute?.address){setRoute(route);refreshRoute()}
+    if(route&&route.address!==currentRoute?.address){
+     setRoute(route);refreshRoute();
+    }
     else if(!route&&currentRoute){
      const active=currentRoute;
      if(active.kind==='internet'){
@@ -240,6 +246,15 @@
    }finally{if(ticket===attempt){connecting=false;closePrompt()}}
   },
   async call(operation,data){
+   if(operation==='network.environment.confirm'){
+    const result=await localHouseholdApi(operation,data);
+    if(data.decision==='change'){
+     retryAt=Date.now()+12000;
+     setRoute(null);
+     void gateway('stop');
+    }
+    return result;
+   }
    if(native&&currentRoute&&operation==='update.check'){
     const route=currentRoute;
     const result=await request({address:route.address||'',configuration:route.configuration||'',operation:'device.update.check'},6000);
@@ -250,6 +265,10 @@
    if(currentRoute&&!localOnly.test(operation)){
     const route=currentRoute;
     try{
+     if(operation==='state'&&route.kind==='lan'){
+      const local=await localHouseholdApi('state',data);
+      if(lanNeedsConfirmation(local,route))return local;
+     }
      const target=data.device||data.camera;
      const ownDevice=localDeviceId&&(!target||target===localDeviceId);
      if(ownDevice&&operation==='terminal.capture'){
