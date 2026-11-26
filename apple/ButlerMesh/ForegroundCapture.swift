@@ -87,10 +87,10 @@ final class ForegroundCapture: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         }
     }
 
-    func start(video: Bool, audio: Bool, record: Bool) async throws {
+    func start(video: Bool, audio: Bool, record: Bool, facing: AVCaptureDevice.Position) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async {
-                do { try self.configure(video: video, audio: audio, record: record); continuation.resume() }
+                do { try self.configure(video: video, audio: audio, record: record, facing: facing); continuation.resume() }
                 catch { self.tearDown(); continuation.resume(throwing: error) }
             }
         }
@@ -98,7 +98,7 @@ final class ForegroundCapture: NSObject, AVCaptureVideoDataOutputSampleBufferDel
 
     func stop() { queue.async { self.tearDown() } }
 
-    private func configure(video: Bool, audio: Bool, record: Bool) throws {
+    private func configure(video: Bool, audio: Bool, record: Bool, facing: AVCaptureDevice.Position) throws {
         tearDown()
         guard video || audio else { return }
         #if targetEnvironment(simulator)
@@ -112,8 +112,8 @@ final class ForegroundCapture: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         do {
             if video {
                 if session.canSetSessionPreset(.hd1280x720) { session.sessionPreset = .hd1280x720 }
-                let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
-                try addInput(camera, "此 iPhone 没有可用的后置摄像头")
+                let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: facing)
+                try addInput(camera, "此终端没有可用的所选摄像头")
                 videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
                 videoOutput.alwaysDiscardsLateVideoFrames = true
                 guard session.canAddOutput(videoOutput) else { throw MeshError("无法建立摄像头输出") }

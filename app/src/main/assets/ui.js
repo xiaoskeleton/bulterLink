@@ -101,7 +101,7 @@ else if(current==='模型消耗')await usagePage(main,s);
 
 else if(current==='关系图谱')await entityRelationPanel(main);
 else if(current==='事件')await lifeEventsPage(main);
-else if(current==='组网'){await renderMeshPanel(main,s)}
+else if(current==='组网'){renderMeshPanel(main,s)}
 else if(current==='监控'){monitorWorkspace(main,s)}
 else if(current==='模型'){await modelResourcesPage(main,s)}
 else if(current==='设置')settingsPage(main,s);

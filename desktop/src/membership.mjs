@@ -28,6 +28,7 @@ export class Membership{
     if(!this.removed(b.id)&&op?.value?.status==='active')return {joined:true,op};
     throw Error('邀请已失效');
    }
+   if(current.gateway_id)this.n.enrollment.linkLan(current.gateway_id,b.id);
    const op=this.n.store.put('mesh/members/'+b.id,{id:b.id,status:'active',joined_at:new Date().toISOString(),actor:this.n.id});
    this.n.store.put(key,{...current,used_by:b.id});
    this.n.mesh.members.add(b.id);this.n.mesh.rememberMembers([]);

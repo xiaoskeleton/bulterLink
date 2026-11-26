@@ -20,22 +20,46 @@ main{padding:24px 27px}h1{font-size:27px;letter-spacing:0;font-weight:600;color:
 .standby-list-item button{flex:0 0 auto;width:38px;min-height:36px;padding:0}
 #standby.ambient.scenery .ambient-playlist-media{object-fit:cover}
 #standby.ambient.thermometer {
- display:grid; place-items:center; color:#edf8f8;
- background:radial-gradient(ellipse at 50% 39%,#12323a 0,#0a1d26 52%,#050d14 100%);
+ display:grid; place-items:center; color:#f4f8fa;
+ background:radial-gradient(ellipse at 35% 30%, #193647 0, #102531 45%, #08151f 100%);
 }
-#standby.ambient.thermometer[hidden] { display:none; }
-.ambient-environment { width:min(90vw,54rem); text-align:center; color:#e5f2f3; user-select:none; }
-.ambient-environment-room { display:block; margin-bottom:clamp(12px,4vh,28px); color:#a4c3c8; font-size:clamp(12px,2.4vh,20px); }
-.ambient-environment-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(9rem,100%),1fr)); gap:clamp(8px,2vw,20px); }
-.ambient-reading { min-width:0; padding:clamp(12px,3.8vh,30px) 7px; border:1px solid #bdeafb22; border-radius:18px; background:#9be5fb0b; }
-.ambient-reading-label { display:flex; justify-content:center; align-items:center; gap:7px; color:#b7d4db; font-size:clamp(11px,2.3vh,16px); }
-.ambient-reading-label svg { position:static; display:block; width:1.2em; height:1.2em; color:#83d8ce; }
-.ambient-reading-value { display:flex; align-items:baseline; justify-content:center; gap:4px; line-height:1; margin-top:9px; white-space:nowrap; }
-.ambient-reading-value strong { font-size:clamp(26px,min(8.3vw,13vh),78px); font-weight:550; letter-spacing:-.06em; font-variant-numeric:tabular-nums; }
-.ambient-reading-value span { color:#a7c3c8; font-size:clamp(10px,2.3vh,17px); }
-.ambient-reading[data-metric="temperature"] .ambient-reading-value strong { color:#a5ede2; }
-.ambient-environment-grid[data-count="1"] { width:min(100%,20rem); margin-inline:auto; }
-@media(max-width:520px) and (orientation:portrait) {
- .ambient-environment-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
- .ambient-environment-grid[data-count="1"], .ambient-reading[data-metric="temperature"]:first-child:nth-last-child(3) { grid-template-columns:1fr; grid-column:1/-1; }
+#standby.ambient.thermometer[hidden] {display:none}
+.ambient-environment {
+ box-sizing:border-box; width:min(90vw,43rem); padding:clamp(18px,4.5vmin,44px);
+ border:1px solid #c1e5f52a; border-radius:clamp(20px,5vmin,38px);
+ background:linear-gradient(150deg,#34546a62,#10233169);
+ box-shadow:0 24px 70px #020a1366,inset 0 1px #def4ff17;
+ user-select:none;
+}
+.ambient-environment:empty {display:none}
+.terminal-camera-lens {display:grid; grid-template-columns:minmax(0,auto) minmax(7rem,1fr); align-items:center; gap:8px; min-width:0}
+.terminal-camera-lens select {width:100%; min-width:0; margin:0}
+.ambient-environment-room {
+ display:block; color:#bcd5de; font-size:clamp(12px,3vmin,19px); font-weight:600;
+ margin-bottom:clamp(12px,3vmin,23px);
+}
+.ambient-environment-grid {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(10rem,100%),1fr)); gap:12px 22px}
+.ambient-environment-grid.has-temperature:not([data-count="1"]) {grid-template-columns:minmax(0,1.6fr) minmax(0,1fr); align-items:center}
+.ambient-reading {min-width:0; padding:10px 0}
+.ambient-reading[data-metric="temperature"] {grid-row:span 2; padding:0 0 4px}
+.ambient-environment-grid.has-temperature:not([data-count="1"]) .ambient-reading[data-metric="temperature"] {border-right:1px solid #b9dfec2b; padding-right:clamp(14px,4vmin,38px)}
+.ambient-reading:not([data-metric="temperature"])+.ambient-reading:not([data-metric="temperature"]) {border-top:1px solid #b9dfec2b}
+.ambient-reading-label {display:flex; align-items:center; gap:7px; color:#bfd6df; font-size:clamp(11px,3vmin,16px)}
+.ambient-reading-label svg {position:static; display:block; width:1.2em; height:1.2em; color:#9cd5e8}
+.ambient-reading[data-metric="relative-humidity"] svg {color:#85c8f6}
+.ambient-reading[data-metric="pm2.5-density"] svg {color:#98dbbd}
+.ambient-reading-value {display:flex; align-items:baseline; gap:6px; line-height:1; margin-top:6px; white-space:nowrap}
+.ambient-reading-value strong {font-size:clamp(25px,8vmin,55px); font-weight:520; letter-spacing:-.065em; font-variant-numeric:tabular-nums}
+.ambient-reading[data-metric="temperature"] strong {font-size:clamp(46px,19vmin,125px)}
+.ambient-reading-value span {color:#b6ced7; font-size:clamp(11px,3.4vmin,20px)}
+.ambient-reading[data-metric="temperature"] .ambient-reading-value span {font-size:clamp(18px,5vmin,32px)}
+.ambient-temperature-scale {position:relative; margin-top:clamp(14px,4vmin,25px)}
+.ambient-temperature-scale i {display:block; height:5px; border-radius:8px; background:linear-gradient(90deg,#79b5f4,#69d3dd 45%,#e9ba7d 84%,#ed8f84)}
+.ambient-temperature-scale b {position:absolute; top:2.5px; left:var(--temperature-position); transform:translate(-50%,-50%); width:12px; height:12px; border:2px solid #102b3b; border-radius:50%; background:#f8fbff}
+.ambient-temperature-endpoints {display:flex; justify-content:space-between; gap:2px; margin-top:7px; color:#b1cbd6; font-size:clamp(9px,2.35vmin,12px); font-variant-numeric:tabular-nums}
+@media (max-width:520px) and (orientation:portrait) {
+ .ambient-environment-grid.has-temperature:not([data-count="1"]) {grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start}
+ .ambient-reading[data-metric="temperature"] {grid-column:1/-1;grid-row:auto}
+ .ambient-environment-grid.has-temperature:not([data-count="1"]) .ambient-reading[data-metric="temperature"] {border:0; border-bottom:1px solid #b9dfec2b; padding:0 0 17px}
+ .ambient-reading:not([data-metric="temperature"])+.ambient-reading:not([data-metric="temperature"]) {border-top:0}
 }

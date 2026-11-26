@@ -3,6 +3,7 @@
  if(!native&&!apple)return;
  let localDeviceId=null, captureStatus=null, startupConnection=null;
  let currentRoute=null, connecting=false, retryAt=0, attempt=0, blockedRevision=null, preference=null;
+ let lanUpgrade=null, lanUpgradeAt=0, dashboardLayout=null;
  const gateway=(op,data={})=>native?Promise.resolve(JSON.parse(native.request(op,JSON.stringify(data)))):localHouseholdApi('internet.client.'+op,data);
  const request=async(input)=>{
   if(!native)return localHouseholdApi('internet.client.exchange',input);
@@ -76,6 +77,22 @@
    }));
   }catch{return null}
  }
+ async function upgradeLan(route,local){
+  if(lanUpgrade)return lanUpgrade;
+  if(!local.onboarding?.required||local.membership?.removed||!local.id||Date.now()<lanUpgradeAt)return false;
+  lanUpgradeAt=Date.now()+30000;
+  lanUpgrade=(async()=>{
+   const grant=await exchange(route.address,'connect.lan.invitation',{native_id:local.id});
+   const desired=(await readCapture().catch(()=>null))?.capture_desired;
+   await localHouseholdApi('onboarding.finish',{mode:'join',name:grant.name,invitation:grant.invitation});
+   if(grant.room_assigned){
+    await localHouseholdApi('onboarding.complete');
+    if(desired)await localHouseholdApi('terminal.capture',{device:local.id,...desired}).catch(()=>{});
+   }
+   setRoute(null);await gateway('stop');return true;
+  })().catch(()=>false).finally(()=>{lanUpgrade=null});
+  return lanUpgrade;
+ }
  function setRoute(route){
   currentRoute=route;
   badge();
@@ -118,7 +135,9 @@
     void gateway('stop');
     return;
    }
-   setRoute(next);await gateway('approved');if(!startup)refreshRoute();
+   setRoute(next);await gateway('approved');
+   if(next?.kind==='lan')await upgradeLan(next,snapshot);
+   if(!startup)refreshRoute();
   }catch{retryAt=Date.now()+15000}
   finally{clearTimeout(notice);if(ticket===attempt){connecting=false;closePrompt()}}
  }
@@ -133,6 +152,7 @@
      setRoute(null);await gateway('stop');refreshRoute();return;
     }
     const route=await lanRoute();
+    if(route&&await upgradeLan(route,local)){refreshRoute();return}
     if(route&&route.address!==currentRoute?.address){setRoute(route);refreshRoute()}
     else if(!route&&currentRoute){
      const active=currentRoute;
@@ -227,7 +247,7 @@
      const target=data.device||data.camera;
      const ownDevice=localDeviceId&&(!target||target===localDeviceId);
      if(ownDevice&&operation==='terminal.capture'){
-      const change=Object.fromEntries(['video','audio'].filter(key=>key in data).map(key=>[key,data[key]]));
+      const change=Object.fromEntries(['video','audio','sound','facing'].filter(key=>key in data).map(key=>[key,data[key]]));
       const result=await request({operation:'device.capture.set',data:change});
       if(result.error)throw Error(result.error);
       captureStatus=result;
@@ -241,8 +261,10 @@
      if(operation==='state')await readCapture().catch(()=>{});
      const out=await exchange(route.address,operation,operation==='state'&&captureStatus?{...data,capture_status:captureStatus}:data,route.configuration);
      if(operation==='state'){
-      const local=await localHouseholdApi('state',{view:'总览'});
-      out.dashboard_layout=local.dashboard_layout;
+      if(data.view==='总览'||dashboardLayout===null){
+       dashboardLayout=(await localHouseholdApi('state',{view:'总览'})).dashboard_layout||{};
+      }
+      out.dashboard_layout=dashboardLayout;
       localDeviceId=out.id;
       if(captureStatus&&!out.membership?.removed){
        out.resources={...out.resources,...captureStatus};
@@ -261,8 +283,12 @@
      if(out.remote_recording)return openRemoteRecording(route,out.remote_recording);
      return out;
     }catch(error){
-     if(error.transport&&operation==='state')setRoute(null);
-     else throw error;
+     if(!error.transport||operation!=='state')throw error;
+     const next=await lanRoute();
+     if(next){
+      setRoute(next);
+      if(next.address!==route.address)return this.call(operation,data);
+     }else setRoute(null);
     }
    }
    const snapshot=await localHouseholdApi(operation,data);
@@ -271,6 +297,10 @@
     if(!startupConnection)startupConnection=fallback(snapshot,true).finally(()=>{startupConnection=null});
     await startupConnection;
     if(currentRoute)return this.call(operation,data);
+    if(!lanUpgrade&&lanUpgradeAt>Date.now()){
+     const joined=await localHouseholdApi('state',data);
+     if(!joined.onboarding?.required)return joined;
+    }
     if(!snapshot.network_environment)return {...snapshot,onboarding:undefined,network_environment:{phase:'saved_connection',revision:'saved_connection'}};
    }
    if(operation==='state'&&(snapshot.network_environment||snapshot.onboarding?.required||

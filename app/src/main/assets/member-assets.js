@@ -121,7 +121,7 @@ async function memberAssetsPanel(memberId){
     appearanceTab='gallery';delete memberSummaryCache[memberId];await reload();scheduleRefresh();notify('已移到照片与视频');
    });return}
   }
-  sourceChoice('video','采集来源',videoDevice,v=>videoDevice=v);pane.append(toolbar(btn('拍摄照片',async()=>{if(!videoDevice)throw Error('没有在线摄像头');memberPhotoCapture(memberId,videoDevice,reload)},'primary'),btn('录制视频',async()=>{if(!videoDevice)throw Error('没有在线摄像头');await api('member.enroll.media',{memberId,video:true,device:videoDevice});await reload()})),el('small',formalMedia.length+' 份形象资料','gallery-summary'));
+  sourceChoice('video','采集来源',videoDevice,v=>videoDevice=v);pane.append(toolbar(btn('拍摄照片',async()=>{if(!videoDevice)throw Error('没有在线摄像头');memberPhotoCapture(memberId,videoDevice,reload)},'primary'),btn('从本地选择照片',()=>memberPhotoImport(memberId,reload)),btn('录制视频',async()=>{if(!videoDevice)throw Error('没有在线摄像头');await api('member.enroll.media',{memberId,video:true,device:videoDevice});await reload()})),el('small',formalMedia.length+' 份形象资料','gallery-summary'));
   const gallery=el('div',undefined,'member-photo-wall'),queue=[];let fetching=0;pane.append(gallery);
   function pump(){while(fetching<2&&queue.length){const job=queue.shift();if(!job.tile.isConnected||active!=='形象')continue;fetching++;api('member.assets.thumbnail',{memberId,id:job.item.id}).then(asset=>{if(!job.tile.isConnected)return;job.image.src='data:'+asset.type+';base64,'+asset.data;job.image.onload=()=>job.tile.classList.add('photo-ready')}).catch(e=>{job.tile.classList.add('photo-error');job.image.alt=e.message}).finally(()=>{fetching--;pump()})}}
   async function zoom(item){const viewer=el('div',undefined,'member-media-viewer'),close=btn('×',()=>viewer.remove(),'media-viewer-close'),content=el('div',undefined,'media-viewer-content');close.setAttribute('aria-label','关闭大图');content.append(el('p','正在读取原件…'));viewer.append(close,content);viewer.onclick=e=>{if(e.target===viewer)viewer.remove()};viewer.onkeydown=e=>{if(e.key==='Escape'){e.stopPropagation();viewer.remove()}};d.append(viewer);close.focus();try{const asset=await api('member.assets.get',{memberId,id:item.id,kind:'media'});if(!viewer.isConnected)return;const media=el(item.type==='video/mp4'?'video':'img');media.src='data:'+asset.type+';base64,'+asset.data;if(item.type==='video/mp4'){media.controls=true;media.autoplay=true}media.alt='形象原件';content.replaceChildren(media,el('small',date(item.captured_at)+' · '+(item.source_label||'来源未知')))}catch(e){content.replaceChildren(el('p',e.message))}}
@@ -143,13 +143,100 @@ const memberVoicePassages=[
  '请记住我的声音，以后在家里说话时，希望你能认出我。'
 ];
 function memberCaptureSource(parent,kind){const select=el('select'),items=flowInputDevices(state,kind).filter(t=>t.online!==false);select.setAttribute('aria-label',kind==='audio'?'录音设备':'摄像头');for(const item of items){const o=el('option',[item.room,item.name||'家庭终端'].filter(Boolean).join(' · ')+(item.self?' · 本机':''));o.value=item.id;select.append(o)}select.value=items.some(t=>t.id===state.id)?state.id:(items[0]?.id||'');parent.append(select);return select}
-function memberPhotoCapture(memberId,device,onSaved=()=>{}){const d=modal('拍摄形象',{stack:true}),image=el('img'),status=el('p','正在连接摄像头…','muted'),controls=el('div',undefined,'member-capture-actions');d.classList.add('member-capture-dialog');image.className='member-capture-preview';image.alt='摄像头实时预览';const select=memberCaptureSource(d,'video');if(device)select.value=device;let busy=false,saving=false,stopped=false,previewDevice='',streamDevice='';const confirm=btn('确认并拍摄',async()=>{if(saving||previewDevice!==select.value)throw Error('请等待所选摄像头画面');saving=true;confirm.disabled=true;try{await api('member.enroll.media',{memberId,device:select.value,video:false});stopped=true;d.remove();await onSaved();notify('形象照片已保存')}finally{saving=false;confirm.disabled=previewDevice!==select.value}},'primary');confirm.disabled=true;controls.append(btn('取消',()=>{stopped=true;d.remove()}),confirm);d.append(image);const captions=appendLiveCaptions(d,select.value||state.id);d.append(status,controls);select.onchange=()=>{if(captions){captions.dataset.captionCamera=select.value;paintCaptionRows(captions,[])}previewDevice='';streamDevice='';confirm.disabled=true;clearTerminalPreview(image);tick()};async function tick(){if(stopped||!d.isConnected||busy||saving)return;busy=true;const target=select.value;try{if(!target)throw Error('没有在线摄像头');const terminal=(state.terminals||[]).find(t=>t.id===target),source=terminal&&terminalPreviewSource(state,terminal);
- if(source){
-  if(streamDevice!==target){streamDevice=target;attachTerminalPreview(image,source)}
-  if(image.naturalWidth>0){previewDevice=target;status.textContent='调整角度，确认画面后再拍摄';confirm.disabled=false}
-  return;
+async function memberPhotoJpeg(image){
+ const canvas=el('canvas'),scale=Math.min(1,1280/Math.max(image.naturalWidth,image.naturalHeight));
+ canvas.width=Math.round(image.naturalWidth*scale);canvas.height=Math.round(image.naturalHeight*scale);
+ if(!canvas.width||!canvas.height)throw Error('没有可保存的照片');
+ const context=canvas.getContext('2d');
+ context.fillStyle='#fff';context.fillRect(0,0,canvas.width,canvas.height);
+ context.drawImage(image,0,0,canvas.width,canvas.height);
+ for(const quality of [.9,.76,.62]){
+  const photo=canvas.toDataURL('image/jpeg',quality).split(',')[1];
+  if(photo&&photo.length<790000)return photo;
  }
- throw Error('机位暂未提供实时流，请检查来源终端');}catch(e){if(select.value===target){previewDevice='';confirm.disabled=true;status.textContent=e.message}}finally{busy=false}}tick();const timer=setInterval(()=>{if(!d.isConnected||stopped){clearInterval(timer);return}tick()},250);return d}
+ throw Error('照片太大，请选择分辨率较低的照片');
+}
+function memberPhotoImport(memberId,onSaved){
+ const dialog=modal('从本地选择照片',{stack:true});
+ dialog.classList.add('member-capture-dialog','member-photo-dialog');
+ const input=el('input'),image=el('img'),status=el('p','','muted');
+ input.type='file';input.accept='image/*';input.setAttribute('aria-label','选择本地照片');
+ image.className='member-capture-preview';image.alt='待录入的照片';image.hidden=true;
+ const save=btn('保存照片',async()=>{
+  save.disabled=true;
+  try{
+   await api('member.enroll.media',{memberId,photo:await memberPhotoJpeg(image)});
+   dialog.remove();await onSaved();notify('形象照片已保存');
+  }finally{save.disabled=false}
+ },'primary');
+ save.disabled=true;
+ input.onchange=async()=>{
+  const file=input.files?.[0];
+  save.disabled=true;image.hidden=true;status.textContent='';
+  if(!file)return;
+  const url=URL.createObjectURL(file);
+  try{
+   image.src=url;await image.decode();
+   if(input.files?.[0]!==file)return;
+   image.hidden=false;save.disabled=false;
+  }catch{if(input.files?.[0]===file)status.textContent='无法打开这张照片，请选择 JPG、PNG 或 WebP 图片'}
+  finally{URL.revokeObjectURL(url)}
+ };
+ dialog.append(input,image,status,toolbar(btn('取消',()=>dialog.remove()),save));
+}
+function memberPhotoCapture(memberId,device,onSaved=()=>{}){
+ const dialog=modal('拍摄形象',{stack:true}),image=el('img'),status=el('p','','muted');
+ dialog.classList.add('member-capture-dialog','member-photo-dialog');
+ image.className='member-capture-preview';image.alt='摄像头实时预览';
+ const select=memberCaptureSource(dialog,'video');
+ if(device&&[...select.options].some(option=>option.value===device))select.value=device;
+ const sourceControls=el('div',undefined,'member-photo-source');
+ sourceControls.append(select);dialog.append(sourceControls);
+ const confirm=btn('确认并拍摄',async()=>{
+  const camera=select.value;
+  confirm.disabled=true;select.disabled=true;
+  try{
+   await api('member.enroll.media',{memberId,photo:await memberPhotoJpeg(image),capture_device:camera});
+   dialog.remove();await onSaved();notify('形象照片已保存');
+  }finally{confirm.disabled=!image.naturalWidth;select.disabled=false}
+ },'primary');
+ const enable=btn('开启视频监控',async()=>{
+  const id=select.value;
+  const result=await api('terminal.capture',{device:id,video:true});
+  updateTerminalCapture(id,result.desired||{video:true},result.resources);
+  if(select.value===id)connect();
+ });
+ function connect(){
+  clearTerminalPreview(image);confirm.disabled=true;enable.hidden=true;
+  sourceControls.querySelector('.terminal-camera-lens')?.remove();
+  const terminal=(state.terminals||[]).find(t=>t.id===select.value);
+  if(!terminal){status.textContent='没有在线摄像头';return}
+  const lens=terminalCameraSelector(state,terminal,connect,true);
+  if(lens)sourceControls.append(lens);
+  if(!terminal.external&&!terminalCaptureState(state,terminal).video){
+   status.textContent='所选终端的视频监控已关闭';enable.hidden=false;return;
+  }
+  const source=terminalPreviewSource(state,terminal);
+  if(!source){status.textContent='机位暂未提供实时流，请检查来源终端';return}
+  status.textContent='正在连接摄像头…';
+  attachTerminalPreview(image,source);
+ }
+ image.addEventListener('previewstatus',event=>{
+  if(event.detail==='实时画面')return;
+  status.textContent=event.detail;confirm.disabled=true;
+ });
+ image.onload=()=>{
+  if(!image.naturalWidth||select.disabled)return;
+  status.textContent='';confirm.disabled=false;
+ };
+ select.onchange=connect;
+ const footer=el('div',undefined,'member-photo-footer');
+ status.setAttribute('role','status');
+ footer.append(status,toolbar(btn('取消',()=>dialog.remove()),enable,confirm));
+ dialog.append(image,footer);
+ connect();
+ return dialog;
+}
 async function memberVoiceCapture(memberId,device,onSaved=()=>{}){
  const d=modal('录制声纹',{stack:true});d.classList.add('member-capture-dialog','member-voice-dialog');const info=await api('member.assets.list',{memberId});if(!d.isConnected)return;
  const storageKey='xiaoyun.voice-passage.'+memberId,turn=Math.max(info.voices.length,Number(localStorage.getItem(storageKey))||0),passage=turn%memberVoicePassages.length;localStorage.setItem(storageKey,String(turn+1));
@@ -166,7 +253,7 @@ async function memberVoiceCapture(memberId,device,onSaved=()=>{}){
   if(!['recording','finishing'].includes(phase)||polling||Date.now()-lastPoll<1000)return;lastPoll=Date.now();if(Date.now()-startedAt>65000){await stop();status.textContent='录制已结束，未获得有效样本，请重新打开录制窗口再试。';indicator.hidden=true;start.disabled=true;return}polling=true;try{await checkSaved()}catch{status.textContent='正在等待录音结果…'}finally{polling=false}
  },250);return d
 }
-function memberAddWizard(){const d=modal('添加家庭成员');d.classList.add('member-add-wizard');let member=null,step=0;function paint(){d.replaceChildren();const progress=el('div',undefined,'member-wizard-progress');for(const [i,label]of ['基础资料','照片','声纹'].entries()){const item=el('span',(i+1)+' · '+label,i===step?'current':i<step?'complete':'');progress.append(item)}const heading=el('div',undefined,'dialog-heading');heading.append(el('h2','添加家庭成员'),btn('×',()=>d.remove(),'drawer-close'));d.append(heading,progress);if(step===0){const form=el('div',undefined,'member-wizard-form'),name=field(form,'称呼'),kind=el('select'),details=el('textarea');kind.setAttribute('aria-label','成员类型');for(const [value,label]of [['person','家人'],['pet','宠物']]){const o=el('option',label);o.value=value;kind.append(o)}details.setAttribute('aria-label','基础资料');details.placeholder='关系、喜好、习惯等，也可以以后补充';const typeField=el('label',undefined,'form-field'),detailsField=el('label',undefined,'form-field member-wide');typeField.append(el('span','成员类型','form-label'),kind);detailsField.append(el('span','基础资料','form-label'),details);form.append(typeField,detailsField);d.append(form,toolbar(btn('取消',()=>d.remove()),btn('保存并继续',async()=>{if(!name.value.trim())throw Error('请填写成员称呼');const r=await api('member.create',{name:name.value.trim(),kind:kind.value,details:details.value});member=r.member;if(!member?.id)throw Error('未返回成员资料');state.data['people/'+member.id+'/profile']=member;step=1;paint();scheduleRefresh()},'primary')));return}if(step===1){d.append(el('p','为'+member.name+'添加形象照片，便于管家识别。','muted'),toolbar(btn('暂时跳过',next),btn('预览摄像头并拍照',()=>memberPhotoCapture(member.id,null,next),'primary')));return}d.append(el('p','录入声纹后，管家可以识别'+member.name+'的声音。','muted'),toolbar(btn('暂时跳过',finish),btn('录制声纹',()=>memberVoiceCapture(member.id,null,finish),'primary')))}function next(){if(member.kind==='pet')return finish();step=2;paint()}function finish(){d.remove();memberDetailsCache.delete(member.id);scheduleRefresh();notify('成员已添加，资料会在家庭终端间同步')}paint();return d}
+function memberAddWizard(){const d=modal('添加家庭成员');d.classList.add('member-add-wizard');let member=null,step=0;function paint(){d.replaceChildren();const progress=el('div',undefined,'member-wizard-progress');for(const [i,label]of ['基础资料','照片','声纹'].entries()){const item=el('span',(i+1)+' · '+label,i===step?'current':i<step?'complete':'');progress.append(item)}const heading=el('div',undefined,'dialog-heading');heading.append(el('h2','添加家庭成员'),btn('×',()=>d.remove(),'drawer-close'));d.append(heading,progress);if(step===0){const form=el('div',undefined,'member-wizard-form'),name=field(form,'称呼'),kind=el('select'),details=el('textarea');kind.setAttribute('aria-label','成员类型');for(const [value,label]of [['person','家人'],['pet','宠物']]){const o=el('option',label);o.value=value;kind.append(o)}details.setAttribute('aria-label','基础资料');details.placeholder='关系、喜好、习惯等，也可以以后补充';const typeField=el('label',undefined,'form-field'),detailsField=el('label',undefined,'form-field member-wide');typeField.append(el('span','成员类型','form-label'),kind);detailsField.append(el('span','基础资料','form-label'),details);form.append(typeField,detailsField);d.append(form,toolbar(btn('取消',()=>d.remove()),btn('保存并继续',async()=>{if(!name.value.trim())throw Error('请填写成员称呼');const r=await api('member.create',{name:name.value.trim(),kind:kind.value,details:details.value});member=r.member;if(!member?.id)throw Error('未返回成员资料');state.data['people/'+member.id+'/profile']=member;step=1;paint();scheduleRefresh()},'primary')));return}if(step===1){d.append(el('p','为'+member.name+'添加形象照片，便于管家识别。','muted'),toolbar(btn('暂时跳过',next),btn('从本地选择照片',()=>memberPhotoImport(member.id,next)),btn('预览摄像头并拍照',()=>memberPhotoCapture(member.id,null,next),'primary')));return}d.append(el('p','录入声纹后，管家可以识别'+member.name+'的声音。','muted'),toolbar(btn('暂时跳过',finish),btn('录制声纹',()=>memberVoiceCapture(member.id,null,finish),'primary')))}function next(){if(member.kind==='pet')return finish();step=2;paint()}function finish(){d.remove();memberDetailsCache.delete(member.id);scheduleRefresh();notify('成员已添加，资料会在家庭终端间同步')}paint();return d}
 function applicationUpdateDialog(){const d=modal('应用更新'),status=el('p','正在读取更新状态…','muted'),install=btn('安装更新',async()=>{const r=await api('update.install');status.textContent=r.permission_required?'请允许安装更新，返回后再次点击安装。':r.system_confirmation?'请完成系统安装确认。':'安装已请求'},'primary'),check=btn('检查更新',async()=>{check.disabled=true;status.textContent='正在检查网内所有终端，下载最新可用版本…';try{const r=await api('update.check');status.textContent=r.ready?'新版 '+r.version+' 已下载并通过签名校验':'已是最新版本';install.disabled=!r.ready}finally{check.disabled=false}});install.disabled=true;d.append(status,toolbar(check,install));async function refresh(){try{const s=await api('update.status');if(!d.isConnected)return;install.disabled=!s.ready;if(s.state==='downloading')status.textContent='正在下载 '+s.version+'：'+Math.round(s.received/s.bytes*100)+'%';else if(s.ready)status.textContent='当前 '+s.installed_version+' · 可安装 '+s.version;else if(s.state==='error')status.textContent=s.error;else if(s.state==='checking')status.textContent='正在检查家庭网络中的安装包…';else status.textContent='当前版本 '+s.installed_version+' · 每次入网和重连自动检查更新'}catch(e){status.textContent=e.message}}refresh();const timer=setInterval(()=>{if(!d.isConnected){clearInterval(timer);return}refresh()},1000);return d}
 
 function presentationUpdateDialog(){

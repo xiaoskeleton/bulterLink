@@ -23,7 +23,11 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
     private var speechJobs: [String: (status: String, time: Int64)] = [:]
     private var activeUtterances: [ObjectIdentifier: String] = [:]
     private var voicePlayer: AVAudioPlayer?
-    private let hasCamera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) != nil
+    private static let cameraPositions: [(String, AVCaptureDevice.Position)] = [("back", .back), ("front", .front)].filter {
+        AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: $0.1) != nil
+    }
+    private var hasCamera: Bool { !Self.cameraPositions.isEmpty }
+    private var facing = IOSMediaNode.cameraPositions.first?.0 ?? "back"
     private let js: JSContext
     private var gate: JSValue!
     private var frameRing: [CaptureFrame] = []
@@ -90,7 +94,12 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
         models.changed = { [weak self] in self?.changed?() }
     }
 
-    func apply(video: Bool, audio: Bool, record: Bool = true) async throws {
+    func apply(video: Bool, audio: Bool, record: Bool = true, facing lens: String? = nil) async throws {
+        let selected = lens ?? facing
+        if lens != nil && !Self.cameraPositions.contains(where: { $0.0 == selected }) && selected != facing {
+            throw MeshError("此终端不支持所选摄像头")
+        }
+        let position = Self.cameraPositions.first(where: { $0.0 == selected })?.1 ?? .back
         captureRevision += 1
         let revision = captureRevision
         try await ForegroundCapture.authorize(video: video, audio: audio)
@@ -110,10 +119,11 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
             self.video = video
             self.audio = audio
             recording = video && record
-            try await capture.start(video: video, audio: audio, record: record)
+            try await capture.start(video: video, audio: audio, record: record, facing: position)
             guard revision == captureRevision else { return }
             requestedVideo = video
             requestedAudio = audio
+            facing = selected
             UIApplication.shared.isIdleTimerDisabled = video || audio
             changed?()
         } catch {
@@ -168,7 +178,7 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
         resetGate()
     }
 
-    var desired: Fields { ["audio": requestedAudio, "video": requestedVideo] }
+    var desired: Fields { ["audio": requestedAudio, "video": requestedVideo, "facing":facing] }
 
     var resources: Fields {
         let hasFrame = video && (frameRing.last.map { now() - $0.time < 6000 } ?? false)
@@ -176,7 +186,7 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
         if let error { captureStatus["error"] = error; captureStatus["state"] = "异常" }
         return [
             "camera": hasFrame, "preview": hasFrame, "video_input": hasCamera, "audio_input": true, "capture_supported": true, "api_version": 3,
-            "capture": captureStatus, "capture_desired": desired, "microphone_active": audio,
+            "camera_facings":Self.cameraPositions.map { $0.0 }, "capture": captureStatus, "capture_desired": desired, "microphone_active": audio,
             "recording": hasFrame && recording, "asr": models.active.contains(.asr),
             "model_catalog": models.active.contains(.asr) ? [[
                 "id":"sensevoice","model":"sensevoice-builtin","label":"SenseVoice INT8",

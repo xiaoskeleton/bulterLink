@@ -88,6 +88,8 @@ function terminalDeviceDetails(device){
    });
    facts.append(item);
   }
+  const lens=terminalCameraSelector(state,{...t,id:device.id});
+  if(lens)facts.append(lens);
   const actions=toolbar(btn('房间归属',()=>{d.remove();return roomAssignments(device.room_id||'')}));
   if(hasVideo)actions.append(btn('查看该机位的监控',()=>openMonitorWorkspace(device.id)));
   panel.append(actions);

@@ -87,6 +87,20 @@ class MainActivity:Activity(){
     catch(_:android.content.ActivityNotFoundException){presentationMessage(InterfaceLanguage.text(this@MainActivity,"系统文件选择器不可用","The system file picker is unavailable."))}
    }
   }, "StandbyMediaHost")
+  web.webChromeClient = object : android.webkit.WebChromeClient() {
+   override fun onShowFileChooser(view: WebView, callback: android.webkit.ValueCallback<Array<android.net.Uri>>, params: FileChooserParams): Boolean {
+    fileChooser?.onReceiveValue(null)
+    fileChooser = callback
+    return try {
+     startActivityForResult(params.createIntent(), 607)
+     true
+    } catch (_: android.content.ActivityNotFoundException) {
+     fileChooser = null
+     callback.onReceiveValue(null)
+     true
+    }
+   }
+  }
   web.webViewClient = object : WebViewClient() {
    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = request.url.toString() != entryUrl
 
@@ -96,13 +110,16 @@ class MainActivity:Activity(){
     if(name in listOf("local-camera-stream","camera-stream")&&request.method=="GET"){
      val active=MeshService.node?:node
      val source=request.url.getQueryParameter("device")?:active.id
-     val stream=runCatching{
+     val stream=try{
       if(request.url.getQueryParameter("gateway")=="1")internetClient.openCameraViewer(source)
       else if(request.url.getQueryParameter("self")=="1"){
        require(source==active.id||internetClient.ownsCamera(source))
        active.openCameraStream(active.id)
       }else active.openCameraStream(source)
-     }.getOrNull()?:return missingAsset()
+     }catch(error:Exception){
+      val message=JSONObject().put("error",error.message?:"机位视频流暂未就绪").toString()
+      return WebResourceResponse("application/json","UTF-8",503,"Service Unavailable",mapOf("Cache-Control" to "no-store"),message.byteInputStream())
+     }
      return WebResourceResponse("application/octet-stream",null,200,"OK",mapOf("Cache-Control" to "no-store"),stream)
     }
     val range=request.requestHeaders.entries.firstOrNull{it.key.equals("Range",ignoreCase=true)}?.value
@@ -165,9 +182,17 @@ class MainActivity:Activity(){
   if (needed.isNotEmpty()) requestPermissions(needed.toTypedArray(), 605)
  }
 
+ private var fileChooser: android.webkit.ValueCallback<Array<android.net.Uri>>? = null
+
  @Deprecated("Native file selection is tied to this activity result")
  override fun onActivityResult(code: Int, result: Int, data: android.content.Intent?) {
   super.onActivityResult(code, result, data)
+  if(code==607){
+   val callback=fileChooser
+   fileChooser=null
+   callback?.onReceiveValue(android.webkit.WebChromeClient.FileChooserParams.parseResult(result,data))
+   return
+  }
   if(code==605||code==606){
    if(result==RESULT_OK&&data!=null)bootstrap.submit{
     val added=runCatching{standbyMedia.add(data,if(code==605)"photo" else "video")}.getOrDefault(0)
@@ -388,7 +413,7 @@ class MeshNode(val app:android.content.Context):TextToSpeech.OnInitListener{
  fun key()=prefs.getString("familyKey","")!!
  @Synchronized fun merge(items:JSONArray){wikiConflicts.capture(items);val before=HashMap<String,String>();val sections=HashSet<String>();for(i in 0 until items.length()){val k=items.getJSONObject(i).getString("key");if(k.startsWith("wiki/"))before.putIfAbsent(k,store.get(k)?.optString("clock")?:"");if(k.startsWith("config-fields/"))sections.add(k.split('/')[1])};store.merge(items);for(i in 0 until items.length()){val key=items.getJSONObject(i).getString("key");if(key.startsWith("scene/object-merge/")||key.startsWith("scene/object-hidden/")){publish(JSONObject().put("type","changed").put("key",key));break}};for(section in sections)configFields.rebuild(section);for((k,clock) in before){val o=store.get(k)?:continue;if(o.optString("clock")==clock)continue;val f=safeFile(k.removePrefix("wiki/"));if(o.optBoolean("deleted"))f.delete()else{f.parentFile?.mkdirs();f.writeText(o.getString("value"))}};for(i in 0 until items.length())if(items.getJSONObject(i).getString("key").contains("/asset-removals/"))items.getJSONObject(i).optJSONObject("value")?.let{memberAssets.cleanup(it)};if((0 until items.length()).any{items.getJSONObject(it).getString("key").startsWith("mesh/members/")})membership.apply()}
  val appVersion by lazy { app.packageManager.getPackageInfo(app.packageName,0).longVersionCode }
- fun resources()=JSONObject().put("night_inputs",nightSignals.snapshot()).put("night_screen",true).put("wiki_api",1).put("wiki_git",1).put("wiki_git_status",wikiGit.status()).put("household_assist",1).put("household_assist_host","android").put("voice_coordination",1).put("voice_presence",JSONObject().put("speaking",echo.playingDuring(System.currentTimeMillis(),System.currentTimeMillis()+1)).put("processing",voiceDialogues().any{it.status().optBoolean("processing")}).put("listening",running&&voiceDialogues().any{it.status().optLong("listening_until")>System.currentTimeMillis()})).put("member_replication",1).put("scheduled_tasks_api",1).put("service_running",running).put("agent_gateway",true).put("model_catalog",modelPolicy.inventory()).put("sound_control",true).put("sound_enabled",terminals.soundEnabled()).put("capture_desired",terminals.captureDesired()).put("audio_processing",microphone.audioProcessingStatus()).put("wiki_writes",wikiWrites.status()).put("model_limit_window_seconds",3600).put("model_limits",modelLimits.status()).put("models_paused",store.get("config/model_runtime")?.optJSONObject("value")?.optBoolean("paused")==true).put("name",terminals.name(id)).put("platform","android").put("preview_stream",1).put("ios_capture_analysis",true).put("app_version",appVersion).put("api_version",4).put("sync_protocol",2).put("history_index",store.history.status()).put("device_events",true).put("device_revision",deviceSignals.revision.get()).put("external_inputs",externalInputs.localStatus()).put("model_load",modelScheduler.loadStatus()).put("model_routes",modelScheduler.status()).put("selected_routes",modelScheduler.selectedStatus()).put("capacity",cluster.capacity()).put("room",location()).put("audio_input",app.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_MICROPHONE)).put("video_input",app.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY)).put("model_stage",modelStage).put("agent_model",modelPolicy.preferred("fast",prefs.getString("model","mimo-v2.6-flash")!!)).put("vision_model",modelPolicy.preferred("vision",prefs.getString("visionModel","")!!)).put("agent_status",if(cloudCredentials.available("fast")||!prefs.getString("modelKey","").isNullOrBlank()||testProvider!=null)health["model"]?:"正常"else"未配置").put("vision_status",if(cloudCredentials.available("vision")||!prefs.getString("visionKey","").isNullOrBlank())health["vision"]?:"正常"else"未配置").put("tts_model",modelPolicy.preferred("tts",speech.loadedTtsId)).put("tts_status",if(cloudCredentials.available("tts"))health["tts"]?:"正常" else speech.ttsStage).put("tts",speech.hasTts||cloudCredentials.available("tts")).put("asr",speech.asr!=null).put("asr_model",speech.asrModelId).put("asr_status",health["asr"]?:if(speech.asr!=null)"正常"else"未部署").put("miio",miio.configured()||xiaomi.configured()).put("xiaomi_logged_in",xiaomi.configured()).put("xiaomi_credential_sync",1).put("xiaomi_credential_version",xiaomi.credentialVersion()).put("xiaomi_region",prefs.getString("xiaomiRegion","cn")).put("xiaomi_devices",if(xiaomi.configured())xiaomi.count()else 0).put("speaker",speakers.extractor!=null).put("diarization",speakers.diarizer!=null).put("preview",true).put("recording",capture.status().optBoolean("recording")).put("capture",capture.status()).put("microphone_active",microphone.running&&microphone.transcribing).put("video_enabled",store.get("config/video")?.optJSONObject("value")?.optBoolean("enabled")?:false).put("video_interval_seconds",0).put("video_selection","local_visual_gate").put("video_max_clip_seconds",minOf(4.0,store.get("config/video")?.optJSONObject("value")?.optDouble("clipSeconds",4.0)?:4.0)).put("camera",app.checkSelfPermission(android.Manifest.permission.CAMERA)==android.content.pm.PackageManager.PERMISSION_GRANTED).put("home",testProvider!=null||!prefs.getString("haToken","").isNullOrBlank()).put("vision",cloudCredentials.available("vision")||!prefs.getString("visionKey","").isNullOrBlank()).put("agent",cloudCredentials.available("fast")||testProvider!=null||!prefs.getString("modelKey","").isNullOrBlank())
+ fun resources()=JSONObject().put("night_inputs",nightSignals.snapshot()).put("night_screen",true).put("wiki_api",1).put("wiki_git",1).put("wiki_git_status",wikiGit.status()).put("household_assist",1).put("household_assist_host","android").put("voice_coordination",1).put("voice_presence",JSONObject().put("speaking",echo.playingDuring(System.currentTimeMillis(),System.currentTimeMillis()+1)).put("processing",voiceDialogues().any{it.status().optBoolean("processing")}).put("listening",running&&voiceDialogues().any{it.status().optLong("listening_until")>System.currentTimeMillis()})).put("member_replication",1).put("scheduled_tasks_api",1).put("service_running",running).put("agent_gateway",true).put("model_catalog",modelPolicy.inventory()).put("sound_control",true).put("sound_enabled",terminals.soundEnabled()).put("camera_facings",JSONArray(camera.facings())).put("capture_desired",terminals.captureDesired()).put("audio_processing",microphone.audioProcessingStatus()).put("wiki_writes",wikiWrites.status()).put("model_limit_window_seconds",3600).put("model_limits",modelLimits.status()).put("models_paused",store.get("config/model_runtime")?.optJSONObject("value")?.optBoolean("paused")==true).put("name",terminals.name(id)).put("platform","android").put("preview_stream",1).put("ios_capture_analysis",true).put("app_version",appVersion).put("api_version",4).put("sync_protocol",2).put("history_index",store.history.status()).put("device_events",true).put("device_revision",deviceSignals.revision.get()).put("external_inputs",externalInputs.localStatus()).put("model_load",modelScheduler.loadStatus()).put("model_routes",modelScheduler.status()).put("selected_routes",modelScheduler.selectedStatus()).put("capacity",cluster.capacity()).put("room",location()).put("audio_input",app.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_MICROPHONE)).put("video_input",app.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY)).put("model_stage",modelStage).put("agent_model",modelPolicy.preferred("fast",prefs.getString("model","mimo-v2.6-flash")!!)).put("vision_model",modelPolicy.preferred("vision",prefs.getString("visionModel","")!!)).put("agent_status",if(cloudCredentials.available("fast")||!prefs.getString("modelKey","").isNullOrBlank()||testProvider!=null)health["model"]?:"正常"else"未配置").put("vision_status",if(cloudCredentials.available("vision")||!prefs.getString("visionKey","").isNullOrBlank())health["vision"]?:"正常"else"未配置").put("tts_model",modelPolicy.preferred("tts",speech.loadedTtsId)).put("tts_status",if(cloudCredentials.available("tts"))health["tts"]?:"正常" else speech.ttsStage).put("tts",speech.hasTts||cloudCredentials.available("tts")).put("asr",speech.asr!=null).put("asr_model",speech.asrModelId).put("asr_status",health["asr"]?:if(speech.asr!=null)"正常"else"未部署").put("miio",miio.configured()||xiaomi.configured()).put("xiaomi_logged_in",xiaomi.configured()).put("xiaomi_credential_sync",1).put("xiaomi_credential_version",xiaomi.credentialVersion()).put("xiaomi_region",prefs.getString("xiaomiRegion","cn")).put("xiaomi_devices",if(xiaomi.configured())xiaomi.count()else 0).put("speaker",speakers.extractor!=null).put("diarization",speakers.diarizer!=null).put("preview",true).put("recording",capture.status().optBoolean("recording")).put("capture",capture.status()).put("microphone_active",microphone.running&&microphone.transcribing).put("video_enabled",store.get("config/video")?.optJSONObject("value")?.optBoolean("enabled")?:false).put("video_interval_seconds",0).put("video_selection","local_visual_gate").put("video_max_clip_seconds",minOf(4.0,store.get("config/video")?.optJSONObject("value")?.optDouble("clipSeconds",4.0)?:4.0)).put("camera",app.checkSelfPermission(android.Manifest.permission.CAMERA)==android.content.pm.PackageManager.PERMISSION_GRANTED).put("home",testProvider!=null||!prefs.getString("haToken","").isNullOrBlank()).put("vision",cloudCredentials.available("vision")||!prefs.getString("visionKey","").isNullOrBlank()).put("agent",cloudCredentials.available("fast")||testProvider!=null||!prefs.getString("modelKey","").isNullOrBlank())
  @Synchronized private fun dashboardLayout():JSONObject {
   val key="dashboard-layout-local"
   prefs.getString(key,null)?.let{return JSONObject(it)}

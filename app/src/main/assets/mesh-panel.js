@@ -2,8 +2,7 @@ function terminalDisplayName(s,t){return s.data?.['terminal-labels/'+t.id]?.name
 function terminalSourceLabel(s,id){const t=(s.terminals||[]).find(t=>t.id===id)||{id,name:s.data?.['terminal-labels/'+id]?.name||(id===s.id?s.name:'')};const room=t.room||(id===s.id?s.room:'');return[room,terminalDisplayName(s,t)].filter(Boolean).join(' · ')}
 function terminalNameEditor(t={id:state.id,name:state.name}){const d=modal('终端名称'),input=field(d,'设备名称',terminalDisplayName(state,t));input.maxLength=40;d.append(el('p','用于区分同一房间中的设备，名称会同步到其他终端。','muted'),btn('保存',async()=>{await api('terminal.rename',{device:t.id,name:input.value.trim()});d.remove();await render()},'primary'));input.focus()}
 function meshTerminalStatus(t,s=state){if(!t.external&&t.online&&s.cluster?.leader===t.id)return '在线·主设备';if(t.external)return t.resources?.enabled===false?'已暂停':t.online?'持续接入':'来源未连接';return t.self?(t.online?'本机在线':'本机已停止'):t.online?'在线':t.paired||t.trusted?'离线':'等待家庭认证'}
-async function renderMeshPanel(main,s){
- const catalog=await api('rooms.list');
+function renderMeshPanel(main,s){
  const listed=(s.terminals||[{id:s.id,self:true,online:s.running!==false,trusted:true,room:s.room,resources:s.resources},...(s.peers||[])]).filter(t=>t.self||t.external||t.trusted||t.paired);
  const items=[...listed,...(s.internet_terminals||[]).filter(t=>!listed.some(item=>item.id===t.id))
   .map(t=>({...t,paired:true,self:t.id===s.id,resources:t.resources||{}}))];
@@ -19,7 +18,9 @@ async function renderMeshPanel(main,s){
  tools.append(quick);
  const list=el('div',undefined,'device-room-list terminal-room-list');list.dataset.scrollKey='mesh-rooms';
  const requests=el('section',undefined,'mesh-join-requests');list.append(requests);paintJoinRequests(s,requests);
- const rooms=householdRoomGroups(items,catalog.rooms||[]);
+ // The terminal snapshot already resolves each room to its canonical ID.
+ const catalog=[...new Map(items.filter(t=>t.room_id).map(t=>[t.room_id,{id:t.room_id,name:t.room}])).values()];
+ const rooms=householdRoomGroups(items,catalog);
  const sections=rooms.map(room=>{
   const {section}=householdRoomSection(room),grid=el('div',undefined,'terminal-grid');
   for(const t of room.items)grid.append(meshTerminalCard(s,t));
@@ -35,16 +36,18 @@ function meshTerminalCard(s,t){const r=t.resources||{},desired=terminalCaptureSt
   const r=terminal.resources||{};
   const desired=terminalCaptureState(snapshot,terminal);
   if(available){
-   const image=dashboardPreviewImage(snapshot,terminal);
+   const image=dashboardPreviewImage(snapshot,terminal,false,true);
    image.onclick=()=>{
     const d=drawer(terminalSourceLabel(snapshot,terminal.id)||'终端画面');
     d.classList.add('terminal-video-dialog');
     bindTerminalVideo(d,snapshot,terminal,(target,value,current,ready)=>{
-     if(ready)target.append(dashboardPreviewImage(value,current,true));
+     if(ready)target.append(terminalLivePicture(value,current,true));
      else target.append(el('p','视频监控已关闭','muted'));
     });
    };
    host.append(image,el('span','正在连接画面','frame-stamp'));
+   const lens=terminalCameraSelector(snapshot,terminal,null,true);
+   if(lens)host.append(lens);
   }else{
    const message=!terminal.online?'终端离线，无法获取当前画面':
     desired.video===false?'视频监控已关闭':r.capture?.error||'等待摄像头连接';
@@ -58,6 +61,8 @@ function removedHouseholdPage(main,s){document.body.classList.add('household-rem
 function terminalPreviewSource(s,t){
  const own=t.id===s.id;
  const params=new URLSearchParams({device:t.id});
+ const facing=terminalCaptureState(s,t).facing;
+ if(facing)params.set('facing',facing);
  if(s.desktop){params.set('format','length');return '/ui/terminal-preview?'+params}
  if(own)params.set('self','1');
  else if(s.connection_transport)params.set('gateway','1');
@@ -87,6 +92,7 @@ function attachTerminalPreview(image,source){
  const setStatus=text=>{
   const stamp=image.parentElement?.querySelector('.frame-stamp');
   if(stamp)stamp.textContent=text;
+  image.dispatchEvent(new CustomEvent('previewstatus',{detail:text}));
  };
  function show(jpeg){
   const previous=active.url;
@@ -145,7 +151,7 @@ function attachTerminalPreview(image,source){
    try{
     while(keep()){
      const {done,value}=await receiver.read();
-     if(done)break;
+     if(done){if(!active.url)throw Error('未收到摄像头画面，请检查视频监控是否开启');break;}
      clearTimeout(timeout);
      timeout=setTimeout(stop,8500);
      const joined=new Uint8Array(bytes.length+value.length);
@@ -185,12 +191,12 @@ function attachTerminalPreview(image,source){
   active.observer.observe(document.body,{childList:true,subtree:true});
   while(keep()){
    try{await (source.startsWith('native-camera?')?native():binary())}
-   catch(error){if(keep())setStatus(error.message||'正在重新连接')}
+   catch(error){if(keep())setStatus(error.name==='AbortError'?'等待摄像头画面超时':error.message||'正在重新连接')}
    if(keep())await sleep(1000);
   }
  });
 }
-function dashboardPreviewImage(s,t,large=false){
+function dashboardPreviewImage(s,t,large=false,lazy=false){
  const image=el('img');
  image.dataset.terminal=t.id;
  image.alt=terminalDisplayName(s,t)+'实时监控画面';
@@ -198,12 +204,24 @@ function dashboardPreviewImage(s,t,large=false){
  const source=terminalPreviewSource(s,t);
  if(source){
   image.dataset.previewStream=source;
-  attachTerminalPreview(image,source);
+  if(lazy&&window.IntersectionObserver){
+   terminalCardPreviewObserver.observe(image);
+  }else attachTerminalPreview(image,source);
  }
  image.onload=()=>{const stamp=image.parentElement?.querySelector('.frame-stamp');if(stamp)stamp.textContent='实时画面'};
  return image;
 }
 
+const terminalCardPreviewObserver=window.IntersectionObserver&&new IntersectionObserver(entries=>{
+ for(const {target,isIntersecting} of entries){
+  if(isIntersecting&&target.isConnected){
+   if(!previewReaders.has(target))attachTerminalPreview(target,target.dataset.previewStream);
+  }else if(previewReaders.has(target)){
+   clearTerminalPreview(target);
+  }
+  if(!target.isConnected)terminalCardPreviewObserver.unobserve(target);
+ }
+},{rootMargin:'48px'});
 function preserveTerminalPreview(current,next){
  const key=image=>JSON.stringify([image.dataset.terminal,image.dataset.previewStream,image.dataset.large||'']);
  const live=new Map([...current.querySelectorAll('img[data-preview-stream]')].map(image=>[key(image),image]));
@@ -211,6 +229,7 @@ function preserveTerminalPreview(current,next){
   const id=key(placeholder),image=live.get(id);
   if(!image)continue;
   live.delete(id);
+  terminalCardPreviewObserver?.unobserve(placeholder);
   clearTerminalPreview(placeholder);
   image.alt=placeholder.alt;
   image.onclick=placeholder.onclick;
@@ -236,7 +255,7 @@ function bindTerminalVideo(element,initial,fallback,render){
  function paint(snapshot){
   const terminal=terminalForCapture(snapshot,fallback),active=terminalPreviewAvailable(snapshot,terminal);
   const source=active?terminalPreviewSource(snapshot,terminal):'';
-  const next=JSON.stringify([active,source,terminal.online,active?null:terminal.resources?.capture?.error]);
+  const next=JSON.stringify([active,source,terminal.online,active?terminalCaptureState(snapshot,terminal).facing:terminal.resources?.capture?.error]);
   if(signature===next)return;
   signature=next;
   const content=element.querySelector(':scope > [data-terminal-video-content]')||el('div');
@@ -248,11 +267,47 @@ function bindTerminalVideo(element,initial,fallback,render){
  paint(initial);
  bindTerminalCaptureView(element,fallback.id,paint);
 }
+function terminalCameraSelector(s,t,onChange,compact=false){
+ const cameraFacings=t.resources?.camera_facings;
+ if(!Array.isArray(cameraFacings)||!cameraFacings.includes('front')||!cameraFacings.includes('back'))return null;
+ const field=el('label',undefined,'terminal-camera-lens'+(compact?' compact':''));
+ const label=el('span','摄像头方向'),select=el('select');
+ select.setAttribute('aria-label','摄像头方向');
+ for(const [value,name] of [['front','前置摄像头'],['back','后置摄像头']]){
+  const option=el('option',name);option.value=value;select.append(option);
+ }
+ let busy=false;
+ const paint=snapshot=>{
+  const terminal=terminalForCapture(snapshot,t);
+  select.value=terminalCaptureState(snapshot,terminal).facing||cameraFacings[0];
+  select.disabled=busy||!terminal.online;
+ };
+ select.onchange=async()=>{
+  busy=true;select.disabled=true;
+  try{
+   const facing=select.value,result=await api('terminal.capture',{device:t.id,facing});
+   updateTerminalCapture(t.id,{facing,...result.desired},result.resources);
+   onChange?.();
+  }catch(error){notify(error.message,false,'global','error')}
+  finally{busy=false;paint(state||s)}
+ };
+ if(!compact)field.append(label);
+ field.append(select);paint(s);
+ bindTerminalCaptureView(field,t.id,paint);
+ return field;
+}
 function terminalLivePicture(s,t,large=false){
  const frame=el('div',undefined,'dashboard-preview-expanded');
  const feed=el('div',undefined,'terminal-live-feed');
  const image=dashboardPreviewImage(s,t,large);
  frame.append(image,el('span','正在连接画面','frame-stamp'));
+ const lens=terminalCameraSelector(s,t,()=>{
+  if(!image.isConnected)return;
+  const source=terminalPreviewSource(state,terminalForCapture(state,t));
+  image.dataset.previewStream=source;
+  attachTerminalPreview(image,source);
+ },true);
+ if(lens)frame.append(lens);
  feed.append(frame);
  return feed;
 }

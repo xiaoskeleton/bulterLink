@@ -18,8 +18,8 @@ test('Internet access uses terminal admission and removal without joining the co
   const origin='http://10.99.0.1:18947';
   const node={id:'home',running:true,private:{internetAccess:{enabled:true,publicUrl:origin,virtualIP:'10.99.0.1',networkName:'fixture',networkSecret:'fixture-password',peers:['tcp://relay:1234']}},
     crypto:{secret:'test family encryption secret'},emit:()=>{},
-    mesh:{leader:'home',joined:true,members:new Set(['home']),live:()=>[],withLease:async(_key,work)=>work()},
-    store:{put:(key,value)=>values.set(key,value),value:(key,fallback)=>values.get(key)??fallback,
+    mesh:{leader:'home',joined:true,members:new Set(['home']),rememberMembers:()=>{},live:()=>[],withLease:async(_key,work)=>work()},
+    store:{put:(key,value)=>{values.set(key,value);return {key,value}},value:(key,fallback)=>values.get(key)??fallback,
       meta:()=>false,setMeta:()=>{},
       prefix:prefix=>Object.fromEntries([...values].filter(([key])=>key.startsWith(prefix))),
       statement:()=>({all:prefix=>[...values].filter(([key])=>key.startsWith(prefix)).map(([,value])=>({json:JSON.stringify({value})}))})},
@@ -133,8 +133,23 @@ test('Internet access uses terminal admission and removal without joining the co
     assert.equal(video.status,206);
     assert.equal(video.body,'de');
     assert.equal((await request('/api',{session,data:{operation:'power',device:'light.study',enabled:false}})).status,200);
-    const [{id}]=node.enrollment.internetTerminals();
+    const [{id:gatewayId}]=node.enrollment.internetTerminals();
     assert.deepEqual([...node.mesh.members],['home']);
+    values.set('room-assignments/'+gatewayId,{room_id:'study'});
+    const id='native-mobile';
+    assert.match((await exchange(packet('connect.lan.invitation',{native_id:id}))).error,/局域网/);
+    assert.match((await exchange(packet('connect.lan.invitation',{native_id:id},'f'.repeat(64)),true)).error,/审批/);
+    const {invitation,room_assigned}=await exchange(packet('connect.lan.invitation',{native_id:id}),true);
+    assert.equal(room_assigned,true);
+    const grant=JSON.parse(invitation);
+    assert.equal(grant.familyKey,node.crypto.secret);
+    await assert.rejects(node.membership.join({id:'different-mobile',_sender:'different-mobile',token:grant.token}),/邀请已失效/);
+    assert.equal((await node.membership.join({id,_sender:id,token:grant.token})).joined,true);
+    assert.deepEqual(values.get('room-assignments/'+id),{room_id:'study'});
+    assert.equal(node.enrollment.clientIdentity(proof).id,id);
+    assert.deepEqual([...node.mesh.members],['home',id]);
+    assert.equal((await exchange(packet('connect.status'))).status,'joined');
+    assert.equal(node.enrollment.internetTerminals()[0].id,id);
     const {token}=node.membership.preview({device:id});
     await node.membership.remove({device:id,token,confirmed:true});
     assert.equal((await request('/api',{session,data:{operation:'overview'}})).status,401);

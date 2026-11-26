@@ -107,6 +107,7 @@ async function refreshStandbyEnvironment(panel){
   panel.dataset.signature=signature;
   const grid=el('div',undefined,'ambient-environment-grid');
   grid.dataset.count=String(measurements.length);
+  grid.classList.toggle('has-temperature',measurements.some(row=>row.key==='temperature'));
   for(const {key,label,unit,icon,value} of measurements){
    const tile=el('section',undefined,'ambient-reading');
    tile.dataset.metric=key;
@@ -114,7 +115,16 @@ async function refreshStandbyEnvironment(panel){
    title.innerHTML=terminalIcon(icon);title.append(el('span',label));
    const number=el('div',undefined,'ambient-reading-value');
    number.append(el('strong',new Intl.NumberFormat(window.interfaceLanguage.language(),{maximumFractionDigits:1}).format(value)),el('span',unit));
-   tile.append(title,number);grid.append(tile);
+   if(key==='temperature'){
+    const gauge=el('div',undefined,'ambient-temperature-scale');
+    gauge.setAttribute('aria-hidden','true');
+    gauge.style.setProperty('--temperature-position',Math.max(0,Math.min(100,(value+10)*2))+'%');
+    gauge.innerHTML='<i></i><b></b>';
+    const endpoints=el('div',undefined,'ambient-temperature-endpoints');
+    for(const degrees of ['−10°','0°','10°','20°','30°','40°'])endpoints.append(el('span',degrees));
+    gauge.append(endpoints);tile.append(title,number,gauge);
+   }else tile.append(title,number);
+   grid.append(tile);
   }
   panel.replaceChildren();
   if(measurements.length){

@@ -7,6 +7,7 @@ import {spawn} from 'node:child_process';
 import path from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {bundledEasyTier,writeEasyTierConfig} from './easytier-runtime.mjs';
+import {enrollmentLanAddress} from './lan-enrollment.mjs';
 
 const cookie = 'butler_internet';
 const appForwardHost = '127.0.0.1:18968';
@@ -178,8 +179,17 @@ export async function householdClient(node,req,res,readBody,transport='lan') {
     if(enrollment.status!=='joined')return send({error:'需要终端入网审批',enrollment:enrollment.status});
     const op=query.operation, data=query.data||{};
     const client=node.enrollment.clientIdentity(proof);
+    if(op==='connect.lan.invitation'){
+      if(transport!=='lan'||!enrollmentLanAddress(req.socket.remoteAddress))throw Error('请通过家庭局域网升级接入方式');
+      return send(node.enrollment.lanInvitation(proof,data.native_id));
+    }
     if(op==='device.capture.poll')return send(node.enrollment.pollClientCapture(proof,data));
     if(op==='onboarding.complete')return send({saved:true});
+    if(op==='member.enroll.media'&&typeof data.photo==='string'){
+      const source=data.capture_device||client.id;
+      if(source!==client.id&&!node.domain.displayTerminals().some(terminal=>terminal.id===source))throw Error('摄像头不属于本家庭');
+      return send(await node.command(op,{...data,device:node.id,video:false,capture_device:source}));
+    }
     if(op==='recordings.read.chunk'){
       if(!/^[A-Za-z0-9_.-]+\.(mp4|webm|mov)$/.test(data.file||'')||
          !/^[A-Za-z0-9_-]{1,100}$/.test(data.owner||'')||!node.store.value('recordings/index/'+data.owner+'/'+data.file))

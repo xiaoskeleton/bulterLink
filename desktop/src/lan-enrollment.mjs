@@ -159,10 +159,41 @@ export class LanEnrollment {
    request_id:internetRequest(proof),family_id:this.tag()},'internet');
   return {status:'pending',code:checkCode({public_key})};
  }
+ lanInvitation(proof,nativeId){
+  const gatewayId=internetDevice(proof);
+  const member=this.n.store.value('mesh/members/'+gatewayId);
+  if(!this.ready()||!identifier.test(nativeId||'')||nativeId===this.n.id||nativeId.startsWith('internet-')||
+      member?.access!=='internet'||member.status!=='active'||member.lan_node&&member.lan_node!==nativeId)
+   throw Error('无法为此终端签发局域网邀请');
+  const existing=this.n.store.value('mesh/members/'+nativeId);
+  if(existing?.status==='active'&&member.lan_node!==nativeId)throw Error('此终端编号已加入家庭');
+  const token=this.inviteToken('internet-to-lan:'+gatewayId+':'+nativeId);
+  const key='mesh/invitations/'+digest(token);
+  const prior=this.n.store.value(key);
+  if(!prior||prior.expires_at<Date.now()){
+   this.n.store.put(key,{expires_at:Date.now()+ttl,issued_by:this.n.id,approved_device:nativeId,gateway_id:gatewayId,
+    ...(prior?.used_by?{used_by:prior.used_by}:{})});
+  }
+  return {invitation:JSON.stringify({familyKey:this.n.crypto.secret,token}),name:this.clientIdentity(proof).name,
+   room_assigned:!!this.n.store.value('room-assignments/'+(member.lan_node||gatewayId))};
+ }
+ linkLan(gatewayId,id){
+  const key='mesh/members/'+gatewayId,member=this.n.store.value(key);
+  if(member?.access!=='internet'||member.status!=='active'||member.lan_node&&member.lan_node!==id)
+   throw Error('终端的网关授权已变更');
+  const s=this.n.store;
+  for(const prefix of ['room-assignments/','terminal-labels/']){
+   const previous=s.value(prefix+gatewayId);
+   if(previous&&!s.value(prefix+id))s.put(prefix+id,{...previous,...(prefix==='terminal-labels/'?{device_id:id}:{})});
+  }
+  s.put('mesh/internet-links/'+id,{gateway_id:gatewayId});
+  s.put(key,{...member,lan_node:id});
+  this.clientPresence.delete(gatewayId);
+ }
  internetStatus(proof){
   if(typeof proof!=='string'||!tokenFormat.test(proof))return {status:'unknown'};
   const id=internetDevice(proof), memberKey='mesh/members/'+id, member=this.n.store.value(memberKey);
-  if(member?.status==='removed')return {status:'removed'};
+  if(member?.status==='removed'||member?.lan_node&&this.n.membership.removed(member.lan_node))return {status:'removed'};
   if(member?.status==='active'&&member.access==='internet')return {status:'joined'};
   const request=this.n.store.value(prefix+internetRequest(proof));
   if(!request||request.access!=='internet'||request.device!==id)return {status:'unknown'};
@@ -175,24 +206,27 @@ export class LanEnrollment {
  }
  clientPresence=new Map();
  noteClient(proof,transport,report){
-  const id=internetDevice(proof), previous=this.clientPresence.get(id);
+  const id=this.clientIdentity(proof).id, previous=this.clientPresence.get(id);
   let resources=previous?.resources;
   if(report?.capture_supported===true){
    const running=report.capture?.running===true;
    resources={capture_supported:true,camera:report.camera===true,preview:false,
     recording:report.recording===true,microphone_active:report.microphone_active===true,
     sound_control:report.sound_control===true,
-    capture_desired:{video:report.capture_desired?.video===true,audio:report.capture_desired?.audio===true,sound:report.capture_desired?.sound!==false},
+    camera_facings:Array.isArray(report.camera_facings)?['front','back'].filter(value=>report.camera_facings.includes(value)):[],
+    capture_desired:{video:report.capture_desired?.video===true,audio:report.capture_desired?.audio===true,sound:report.capture_desired?.sound!==false,facing:['front','back'].includes(report.capture_desired?.facing)?report.capture_desired.facing:undefined},
     capture:{running,state:running?'正常':report.capture?.state==='启动中'?'启动中':report.capture?.state==='异常'?'异常':'已停止'}};
   }
   this.clientPresence.set(id,{...previous,transport,seen:Date.now(),resources});
  }
  isInternetClient(id){
-  const member=this.n.store.value('mesh/members/'+id);
-  return member?.access==='internet'&&member.status==='active';
+  const reverse=this.n.store.value('mesh/internet-links/'+id);
+  const member=this.n.store.value('mesh/members/'+(reverse?.gateway_id||id));
+  if(member?.access!=='internet'||member.status!=='active')return false;
+  return reverse?this.clientPresence.has(id)&&!this.n.membership.removed(id)&&!this.n.mesh.live().some(peer=>peer.id===id):!member.lan_node;
  }
  pollClientCapture(proof,query){
-  const id=internetDevice(proof), row=this.clientPresence.get(id), now=Date.now();
+  const id=this.clientIdentity(proof).id, row=this.clientPresence.get(id), now=Date.now();
   if(!row?.resources?.capture_supported)throw Error('此终端不支持采集');
   row.capturePolledAt=now;
   const pending=row.captureAction;
@@ -207,7 +241,7 @@ export class LanEnrollment {
   return {preview,action:row.captureAction?{id:row.captureAction.id,change:row.captureAction.change}:undefined};
  }
  acceptClientFrame(proof,frame){
-  const id=internetDevice(proof),row=this.clientPresence.get(id),now=Date.now();
+  const id=this.clientIdentity(proof).id,row=this.clientPresence.get(id),now=Date.now();
   if(!row||!this.isInternetClient(id)||!(row.previewUntil>now)||!row.resources?.capture_desired.video)return false;
   const jpeg=frame?.jpeg,stamp=Date.parse(frame?.captured_at);
   if(typeof jpeg==='string'&&jpeg.length<=270000&&/^\/9j\/[a-z0-9+/=]+$/i.test(jpeg)&&
@@ -225,7 +259,11 @@ export class LanEnrollment {
    if(typeof data[key]!=='boolean')throw Error('音视频开关必须为布尔值');
    change[key]=data[key];
   }
-  if(!Object.keys(change).length)throw Error('请选择音频或视频开关');
+  if('facing' in data){
+   if(!row.resources.camera_facings?.includes(data.facing))throw Error('此终端不支持所选摄像头');
+   change.facing=data.facing;row.frame=null;
+  }
+  if(!Object.keys(change).length)throw Error('请选择采集设置');
   if(row.captureAction)throw Error('终端正在处理上一项操作，请稍后重试');
   return new Promise((resolve,reject)=>{
    const action={id:randomBytes(16).toString('hex'),change,
@@ -256,12 +294,14 @@ export class LanEnrollment {
   throw Error('终端画面正在连接，请稍后再试');
  }
  clientIdentity(proof){
-  const id=internetDevice(proof);
-  return {id,name:this.n.store.value('terminal-labels/'+id)?.name||this.n.store.value('mesh/members/'+id)?.name||'家庭终端'};
+  const gatewayId=internetDevice(proof),member=this.n.store.value('mesh/members/'+gatewayId);
+  const id=member?.lan_node||gatewayId;
+  return {id,name:this.n.store.value('terminal-labels/'+id)?.name||member?.name||'家庭终端'};
  }
  internetTerminals(){
   return Object.values(this.n.store.prefix('mesh/members/',500))
-      .filter(row=>row.access==='internet'&&row.status==='active').map(({id,name})=>{
+      .filter(row=>row.access==='internet'&&row.status==='active'&&(!row.lan_node||!this.n.membership.removed(row.lan_node))).map(({id:gatewayId,name,lan_node})=>{
+    const id=lan_node||gatewayId;
     const recent=this.clientPresence.get(id);
     const online=!!recent&&Date.now()-recent.seen<25000;
     return {id,name:this.n.store.value('terminal-labels/'+id)?.name||name,online,room:this.n.domain?.room?.(id)||'',room_id:this.n.domain?.roomId?.(id)||'',

@@ -284,7 +284,7 @@ final class MeshNode {
             guard let self, self.running, !Task.isCancelled else { return }
             if let saved = try? self.store.metadata("capture"),
                saved["audio"] as? Bool == true || saved["video"] as? Bool == true {
-                try? await self.media.apply(video: saved["video"] as? Bool == true, audio: saved["audio"] as? Bool == true)
+                try? await self.media.apply(video: saved["video"] as? Bool == true, audio: saved["audio"] as? Bool == true, facing: saved["facing"] as? String)
             } else { await self.media.restore() }
         }
     }
@@ -683,11 +683,12 @@ final class MeshNode {
         if preview { return try media.preview(source: id) }
         let previous = try store.metadata("capture") ?? [:]
         if let sound = change?["sound"] as? Bool { try setSound(sound) }
-        if change?["video"] != nil || change?["audio"] != nil || restore && (previous["video"] as? Bool == true || previous["audio"] as? Bool == true) {
+        if change?["video"] != nil || change?["audio"] != nil || change?["facing"] != nil || restore && !previous.isEmpty {
             let video = change?["video"] as? Bool ?? previous["video"] as? Bool ?? false
             let audio = change?["audio"] as? Bool ?? previous["audio"] as? Bool ?? false
-            try await media.apply(video:video,audio:audio)
-            if change != nil { try store.save("capture", ["video":video,"audio":audio]) }
+            let facing = change?["facing"] as? String ?? previous["facing"] as? String
+            try await media.apply(video:video,audio:audio,facing:facing)
+            if change != nil { try store.save("capture", ["video":video,"audio":audio,"facing":media.desired["facing"] ?? "back"]) }
         }
         let desired = media.desired.merging(["sound":soundEnabled()]) { _, own in own }
         return media.resources.merging(["capture_supported":true,"api_version":4,"sound_control":true,"capture_desired":desired]) { _, own in own }
@@ -732,13 +733,19 @@ final class MeshNode {
     }
 
     private func terminals() -> [Fields] {
+        let roomTitle: (String) -> String = { key in
+            (try? self.store.value("room-labels/" + key)?["name"] as? String) ??
+            (try? self.store.value("rooms/" + key)?["name"] as? String) ?? ""
+        }
         var terminals: [Fields] = [["id": id, "name": name, "self": true, "online": running,
-                                   "trusted": true, "room_id": roomID(), "resources": resources()]]
+                                   "trusted": true, "room_id": roomID(), "room":roomTitle(roomID()), "resources": resources()]]
         let online = Dictionary(uniqueKeysWithValues: live.map { ($0.1.id, $0.1) })
         for member in members.sorted() where member != id && !removed(member) {
             let peer = online[member]
             let label = (try? store.value("terminal-labels/" + member))?["name"] as? String
+            let room = (try? store.value("room-assignments/" + member)?["room_id"] as? String) ?? ""
             terminals.append(["id": member, "name": label ?? peer?.resources["name"] as? String ?? member,
+                              "room_id":room, "room":roomTitle(room),
                               "self": false, "online": peer != nil, "trusted": true, "paired": true,
                               "resources": peer?.resources ?? [:]])
         }
@@ -961,7 +968,7 @@ final class MeshNode {
             if let value = data["sound"] {
                 guard let enabled = value as? Bool else { throw MeshError("终端开关必须为布尔值") }
                 try setSound(enabled)
-                if data["audio"] == nil && data["video"] == nil {
+                if data["audio"] == nil && data["video"] == nil && data["facing"] == nil {
                     let desired = media.desired.merging(["sound":enabled]) { _, new in new }
                     return ["requested":true, "device":id, "desired":desired]
                 }
@@ -969,15 +976,18 @@ final class MeshNode {
             let previous = try store.metadata("capture") ?? media.desired
             let audio = data["audio"] as? Bool ?? previous["audio"] as? Bool ?? false
             let video = data["video"] as? Bool ?? previous["video"] as? Bool ?? false
+            let facing = data["facing"] as? String ?? previous["facing"] as? String
             if setupInProgress {
-                try store.save("capture", ["audio": audio, "video": video])
+                var changed: Fields = ["audio": audio, "video": video]
+                changed["facing"] = facing
+                try store.save("capture", changed)
                 return ["requested": true, "device": id, "desired": ["audio": audio, "video": video]]
             }
             let config = try nightConfig()
             let night = try rules.night("step", [config, try nightSignals(), now(), 0, nightMinute()])
             let effective = try rules.night("capture", [config, night["night"] ?? false, ["audio": audio, "video": video], nightMinute()])
-            try await media.apply(video: effective["video"] as? Bool == true, audio: effective["audio"] as? Bool == true)
-            try store.save("capture", ["audio": audio, "video": video])
+            try await media.apply(video: effective["video"] as? Bool == true, audio: effective["audio"] as? Bool == true, facing:facing)
+            try store.save("capture", ["audio": audio, "video": video, "facing":media.desired["facing"] ?? "back"])
             return ["requested": true, "device": id, "desired": media.desired, "foreground": true]
         case "microphone.start", "microphone.stop":
             return try await command("terminal.capture", ["device": id, "audio": operation == "microphone.start"])
@@ -1083,6 +1093,10 @@ final class MeshNode {
             guard running else { throw MeshError("家庭终端已停止") }
             bytes = try Data(contentsOf: clip.file)
             capturedAt = timestamp(clip.start)
+        } else if let photo = data["photo"] as? String {
+            guard let jpeg = Data(base64Encoded: photo), jpeg.starts(with: [0xff, 0xd8, 0xff]) else { throw MeshError("照片不是有效的 JPEG") }
+            bytes = jpeg
+            capturedAt = timestamp(now())
         } else {
             let frame = try media.preview(source: id)
             guard let source = frame["jpeg"] as? String, let image = Data(base64Encoded: source) else {
@@ -1098,7 +1112,7 @@ final class MeshNode {
         try FileManager.default.createDirectory(at: samplesDirectory, withIntermediateDirectories: true)
         try bytes.write(to: samplesDirectory.appendingPathComponent(file), options: .atomic)
         let metadata: Fields = ["id":asset,"member_id":member,"type":type,"file":file,
-                                "asset_owner_id":id,"input_device_id":id,"captured_at":capturedAt]
+                                "asset_owner_id":id,"input_device_id":data["capture_device"] as? String ?? id,"captured_at":capturedAt]
         let stem = "people/" + member + "/"
         try store.put(stem + "media/" + asset, metadata, node: id)
         try store.put(stem + (video ? "video" : "appearance"), metadata.merging(["media_id":asset]){_,new in new}, node:id)

@@ -119,7 +119,7 @@ internal class InternetClient(activity: Activity, private val node: MeshNode) {
                 android.content.pm.PackageManager.PERMISSION_GRANTED)
             .put("preview", true).put("capture", capture).put("recording", capture.optBoolean("recording"))
             .put("microphone_active", active.microphone.running && active.microphone.transcribing)
-            .put("capture_desired", desired)
+            .put("camera_facings", JSONArray(active.camera.facings())).put("capture_desired", desired)
     }
 
     private fun endpoint(input:JSONObject):String {
@@ -209,7 +209,7 @@ internal class InternetClient(activity: Activity, private val node: MeshNode) {
         try {
             val probe = operation in setOf("connect.status","device.capture.poll")
             connection.connectTimeout = if (probe) 1800 else 5000
-            connection.readTimeout = if (probe) 2400 else 110000
+            connection.readTimeout = if (probe) 2400 else if(operation=="state")4000 else 110000
             connection.instanceFollowRedirects = false
             connection.requestMethod = "POST"
             connection.doOutput = true
