@@ -138,8 +138,10 @@ function paintStandbyEnvironment(panel,snapshot,measurements,status=''){
   tile.dataset.metric=key;
   tile.dataset.available=String(value!==null);
   const title=el('div',undefined,'ambient-reading-label');
-  title.innerHTML=terminalIcon(icon);
-  title.append(el('span',label));
+  const air=key==='pm2.5-density';
+  title.innerHTML=terminalIcon(air?'air':icon);
+  title.append(el('span',air?'空气质量':label));
+  if(air)title.title='PM2.5';
   if(value!==null&&!local)title.append(el('small',sourceRoom||'未分配','ambient-reading-source'));
   const number=el('div',undefined,'ambient-reading-value');
   const amount=el('div',undefined,'ambient-reading-amount');
