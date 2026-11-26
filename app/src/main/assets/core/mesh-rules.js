@@ -192,6 +192,73 @@
         row.confidence>=.85&&row.confidence<=1&&count===1&&references.includes(row.member_id)&&!!rules.videoPersonHeadBox(row);
     },
 
+    renderVideoPersonText(row,field,profiles) {
+      const value=row.person_text?.[field]??row[field];
+      if(typeof value!=='string')return value;
+      return value.replace(/\[([\w:-]{1,100})\]/g,(token,id)=>{
+        const link=row.person_refs?.[id];
+        if(!link)return token;
+        return profiles?.['people/'+link.member_id+'/profile']?.name||link.name||link.display||link.label||'身份未确认人员';
+      });
+    },
+
+    attachVideoPersonText(row,ref,fields,leading=false) {
+      if(!ref?.id)return row;
+      const label=String(ref.label||'').trim(),token='['+ref.id+']';
+      const generic=/^(?:一(?:名|位|个))?(?:(?:穿[^，。；、]{1,28}(?:的)?)?(?:戴眼镜的?)?)?(?:身份未确认人员|未知人员|床上人员|男子|女子|男性|女性|人员)(?:（[^）]{1,30}）)?/;
+      let changed=false;
+      for(let field of fields){
+        let original=row.person_text?.[field]??row[field];
+        if(typeof original!=='string'||!original)continue;
+        const before=original;
+        const vague=/^(?:男子|女子|男性|女性|人员|某人|身份未确认人员|未知人员)$/.test(label);
+        if(!original.includes(token)&&label&&!vague)original=original.split(label).join(token);
+        if(!original.includes(token)&&leading)original=original.replace(generic,token);
+        if(original!==before||original.includes(token)){
+          if(!row.person_text)row.person_text={};
+          row.person_text[field]=original;
+          changed=true;
+        }
+      }
+      if(changed||row.person_refs?.[ref.id]){
+        if(!row.person_refs)row.person_refs={};
+        row.person_refs[ref.id]=Object.assign({},row.person_refs[ref.id],ref);
+        for(let field of Object.keys(row.person_text||{}))row[field]=rules.renderVideoPersonText(row,field);
+      }
+      return row;
+    },
+
+    videoPersonDescription(row,prior) {
+      const name=String(row.name||row.subject||'').trim();
+      const vague=/^(?:男子|女子|男性|女性|人员|某人|身份未确认人员|未知人员)$/;
+      if(name&&!vague.test(name))return name;
+      if(prior&&!vague.test(prior))return prior;
+      const clothing=String(row.clothing||'').trim();
+      return clothing?'穿'+clothing.slice(0,45)+'的人':name||prior||'身份未确认人员';
+    },
+
+    attachVideoObservationPerson(analysis,index,ref) {
+      const rows=Array.isArray(analysis.sightings)?analysis.sightings:[];
+      const row=rows[index];
+      if(!row||!ref?.id)return analysis;
+      const label=ref.label||row.name;
+      const matched=Object.assign({},ref,{label});
+      const single=rows.filter(item=>item&&item.kind==='person'&&item.visible!==false&&item.person_track!=='left').length===1;
+      rules.attachVideoPersonText(analysis,matched,['caption','summary','occupancy_text'],single);
+      for(let field of ['changes','activities','event_operations']){
+        for(let item of analysis[field]||[]){
+          if(!item)continue;
+          const linked=item.pending_person_id===ref.id||!!item.person_refs?.[ref.id]||(ref.member_id&&item.member_id===ref.member_id)||
+            (label&&item.subject===label);
+          if(linked){
+            rules.attachVideoPersonText(item,matched,['title','subject','detail','change','description','location'],true);
+            if(ref.member_id&&(!item.member_id||item.member_id===ref.member_id))item.member_id=ref.member_id;
+          }
+        }
+      }
+      return analysis;
+    },
+
     videoPersonHeadBox(row) {
       return Number.isInteger(row.frame_no)&&
         ['front','three_quarter','side','rear_oblique'].includes(row.head_view)&&Array.isArray(row.bbox_2d)?row.bbox_2d:null;

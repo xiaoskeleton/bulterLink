@@ -36,7 +36,7 @@ test('synced pending history survives a restart and resolves across camera posit
   await pending.flush();
   const [eventKey]=Object.keys(n.store.prefix('events/household-lifecycle/'));
   assert.equal(n.store.value(eventKey).member_id,'');
-  assert(!JSON.stringify(n.store.value(observation.key)).includes(context[0].id));
+  assert.match(n.store.value(observation.key).analysis.event_operations[0].person_text.subject,/^\[U[a-f0-9]{12}\]$/);
   peer.store.merge(n.store.page().ops);
   const remote=new PendingPeople(peer,peer.id);
   const modelContext=remote.context(at+5000,2);
@@ -52,6 +52,9 @@ test('synced pending history survives a restart and resolves across camera posit
   await remote.flush();
   n.store.merge(peer.store.page().ops);
   assert.equal(n.store.value(eventKey).member_id,'person-1');
+  const resolved=n.store.value(observation.key).analysis.event_operations[0];
+  assert.equal(resolved.subject,'确认人员');
+  assert.equal(resolved.member_id,'person-1');
   assert.equal(n.store.value(observation.key).analysis.sightings[0].member_id,'person-1');
   const sample=n.store.value('person-appearance/pending/person-1/side/'+at);
   assert.ok(sample?.jpeg);

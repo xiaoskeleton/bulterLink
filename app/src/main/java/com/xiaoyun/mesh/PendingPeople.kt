@@ -83,11 +83,19 @@ internal class PendingPeople(private val node:MeshNode,private val camera:String
     val useId=previous?.optString("id")?:"U"+UUID.randomUUID().toString().replace("-","").take(12)
     val old=value(node,statePrefix+useId+"/"+suffix)
     val track=JSONObject().put("id",useId).put("camera",camera).put("at",at).put("pose",pose).put("box",match.getJSONArray("box"))
-     .put("label",label(row)).put("closed",false).put("clothing",row.optString("clothing").take(80))
+     .put("label",JSONArray("["+node.meshKernel.call("videoPersonDescription",JSONArray().put(row).put(old?.optString("label")).toString())+"]").getString(0)).put("closed",false).put("clothing",row.optString("clothing").take(80))
       .put("spatial",match.optBoolean("spatial")).put("angle",row.optString("view_angle")).put("offset",row.optLong("frame_offset_ms",-1)).put("expires",System.currentTimeMillis()+idleMs)
     val events=(strings(old?.optJSONArray("events"))+strings(previous?.optJSONArray("events"))).toCollection(linkedSetOf())
     current.add(Current(index,track,null,listOf(originalLabels.getOrElse(index){""},label(row)),events=events))
    }
+  }
+  for(entry in current){
+   val profile=entry.profile
+   val ref=JSONObject().put("id",entry.track.getString("id"))
+    .put("label",entry.labels.firstOrNull{it.isNotBlank()&&it!=profile?.optString("name")}?:entry.track.optString("label"))
+    .put("display",entry.track.optString("label")).put("member_id",profile?.optString("id")).put("name",profile?.optString("name"))
+   val updated=JSONObject(node.meshKernel.call("attachVideoObservationPerson",JSONArray().put(analysis).put(entry.index).put(ref).toString()))
+   for(key in updated.keys())if(key!="sightings")analysis.put(key,updated.get(key))
   }
   for(row in items(rows)){
    row.remove("pending_person_id");row.remove("pending_person_confidence");row.remove("pending_person_evidence")
@@ -100,6 +108,11 @@ internal class PendingPeople(private val node:MeshNode,private val camera:String
     else (label(op).isNotBlank()&&label(op) in it.labels)||op.optString("event_id") in it.events||
      op.optString("event_id") in strings(it.track.optJSONArray("events"))
    }?:continue
+   val ref=JSONObject().put("id",entry.track.getString("id")).put("label",label(op).ifBlank{entry.track.optString("label")})
+    .put("display",entry.track.optString("label")).put("member_id",entry.profile?.optString("id")).put("name",entry.profile?.optString("name"))
+   val updated=JSONObject(node.meshKernel.call("attachVideoPersonText",JSONArray().put(op).put(ref)
+    .put(JSONArray(listOf("title","detail","subject","description"))).put(true).toString()))
+   for(key in updated.keys())op.put(key,updated.get(key))
    if(entry.profile!=null)op.put("member_id",entry.profile.getString("id")).put("subject",entry.profile.getString("name"))
    else operations[op]=entry
   }
@@ -121,6 +134,10 @@ internal class PendingPeople(private val node:MeshNode,private val camera:String
   if(people.size!=1||people[0].optString("member_id").isNotBlank())return
   if(entry.profile!=null)op.put("member_id",entry.profile.getString("id")).put("subject",entry.profile.getString("name"))
   else operations[op]=entry
+ }
+ @Synchronized fun mention(op:JSONObject):JSONObject?{
+  val track=operations[op]?.track?:return null
+  return JSONObject().put("id",track.getString("id")).put("label",track.optString("label"))
  }
  @Synchronized fun rememberEvent(op:JSONObject,key:String,id:String){
   if(key.isBlank())return
@@ -191,7 +208,7 @@ internal class PendingPeople(private val node:MeshNode,private val camera:String
     for(key in linked.keys()){
      val links=items(linked.getJSONObject(key).optJSONArray("links"))
      val applied=if(profile?.optString("kind")=="person"&&profile.optString("status") !in setOf("removed","merged"))
-      links.map{attribute(node,it,profile)}.all{it} else false
+      links.map{attribute(node,it,profile,id)}.all{it} else false
      if(applied||expired)put(node,key,null)
     }
     if(expired){
@@ -204,18 +221,30 @@ internal class PendingPeople(private val node:MeshNode,private val camera:String
     for(key in entries.keys())if(entries.getJSONObject(key).optLong("expires")+grace<=now)put(node,key,null)
    }
   }
-  private fun attribute(node:MeshNode,link:JSONObject,profile:JSONObject):Boolean{
+  private fun attribute(node:MeshNode,link:JSONObject,profile:JSONObject,trackId:String):Boolean{
    val key=link.optString("key")
    if(!key.startsWith("events/")&&!key.startsWith("life/event-current/"))return true
    val original=value(node,key)?:return false
    val record=JSONObject(original.toString())
    val sighting=link.has("index")
    val row=if(sighting)record.optJSONObject("analysis")?.optJSONArray("sightings")?.optJSONObject(link.getInt("index")) else record
-   if(row==null||row.optString("member_id").isNotBlank())return true
-   row.put("member_id",profile.getString("id"))
+   val member=profile.getString("id")
+   if(row==null||row.optString("member_id").let{it.isNotBlank()&&it!=member})return true
+   val ref=JSONObject().put("id",trackId).put("label",row.optString("name").ifBlank{row.optString("subject")})
+    .put("member_id",member).put("name",profile.getString("name"))
+   row.put("member_id",member)
    if(sighting)row.put("name",profile.getString("name")).put("identity_basis","resolved_pending_track")
    else row.put("subject",profile.getString("name")).put("verified_member",true)
-   put(node,key,record)
+   if(sighting){
+    val analysis=JSONObject(node.meshKernel.call("attachVideoObservationPerson",JSONArray().put(record.getJSONObject("analysis"))
+     .put(link.getInt("index")).put(ref).toString()))
+    record.put("analysis",analysis)
+    put(node,key,record)
+   }else{
+    val updated=JSONObject(node.meshKernel.call("attachVideoPersonText",JSONArray().put(record).put(ref)
+     .put(JSONArray(listOf("activity_label","activity_context","title","text","subject"))).put(true).toString()))
+    put(node,key,updated)
+   }
    return true
   }
  }

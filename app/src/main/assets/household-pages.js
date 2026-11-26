@@ -371,8 +371,9 @@ function inlineEventRecording(item){
  };
  return details;
 }
+function eventPersonText(row,field){return MeshRules.renderVideoPersonText(row,field,state?.data)}
 async function showVideoEventLifecycle(row){
- const dialog=modal(row.activity_label||row.object_name||(row.kind==='life_journey'?'跨房间观察':'家庭事件'),{stack:true});
+ const dialog=modal(eventPersonText(row,'activity_label')||row.object_name||(row.kind==='life_journey'?'跨房间观察':'家庭事件'),{stack:true});
  if(row.activity_group)dialog.append(lifeEventMetadata(row));
  const list=el('ol',undefined,'event-lifecycle-track'),status=el('p','','muted');status.setAttribute('role','status');
  let before=null,latestPhase='';
@@ -397,7 +398,7 @@ async function showVideoEventLifecycle(row){
     if(item.room&&item.room!=='未设置房间')meta.append(el('span',item.room));
     node.append(meta);
     if(item.camera)node.append(el('h3',monitorCameraName(state,item.camera)));
-    if(item.activity_context||item.text)node.append(el('p',item.activity_context?MeshRules.videoPublicText(item.activity_context):item.text));
+    if(item.activity_context||item.text)node.append(el('p',item.activity_context?MeshRules.videoPublicText(eventPersonText(item,'activity_context')):eventPersonText(item,'text')));
     if(item.evidence?.event_key)node.append(inlineEventRecording(item));
     fragment.append(node);
    }
@@ -462,13 +463,14 @@ function lifeEventMetadata(row){
 }
 function lifeActivityCard(row){
  const card=el('article',undefined,'life-event life-activity-card');
- const title=row.kind==='life_activity'?[row.person,row.activity_label||'活动'].filter(Boolean).join(' · '):row.text||row.title||row.kind;
+ const label=eventPersonText(row,'activity_label')||'活动';
+ const title=row.kind==='life_activity'?(row.person&&!label.startsWith(row.person)?row.person+' · '+label:label):row.text||row.title||row.kind;
  card.append(lifeEventTitle(title,row.importance),lifeEventMetadata(row));
  if(row.co_participants?.length){
   const names=row.co_participants.map(p=>p.name).filter(Boolean);
   if(names.length)card.append(el('p','共同参与 · '+names.join('、')));
  }
- if(row.activity_context)card.append(el('p',MeshRules.videoPublicText(row.activity_context)));
+ if(row.activity_context)card.append(el('p',MeshRules.videoPublicText(eventPersonText(row,'activity_context'))));
  if(['life_activity','life_journey','object_interaction'].includes(row.kind)||row.evidence?.event_key){
   const actions=el('div',undefined,'record-event-actions');
   appendEventLifecycleLink(actions,row,{compact:true});card.append(actions);

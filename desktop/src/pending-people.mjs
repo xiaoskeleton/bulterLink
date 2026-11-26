@@ -70,11 +70,16 @@ export class PendingPeople{
    }else if(!row.member_id){
     const useId=track?.id||'U'+randomUUID().replaceAll('-','').slice(0,12);
     const old=this.store.value(statePrefix+useId+'/'+this.suffix);
-    track={...old,id:useId,camera:this.camera,at,pose,box,label:label(row),closed:false,
+    track={...old,id:useId,camera:this.camera,at,pose,box,label:rules.videoPersonDescription(row,old?.label),closed:false,
      spatial,angle:row.view_angle,clothing:String(row.clothing||'').slice(0,80),offset:row.frame_offset_ms,expires:Date.now()+idleMs,
      links:new Map(),events:new Set([...(old?.events||[]),...(previous?.events||[])])};
     this.current.push({index,track,labels:[originalLabels[index],track.label]});
    }
+  }
+  for(const entry of this.current){
+   const {track,profile,index}=entry;
+   rules.attachVideoObservationPerson(analysis,index,{id:track.id,label:entry.labels.find(value=>value&&value!==profile?.name)||track.label,display:track.label,
+    ...(profile?{member_id:profile.id,name:profile.name}:{})});
   }
   for(const row of rows)if(row&&typeof row==='object'){
    delete row.pending_person_id;delete row.pending_person_confidence;delete row.pending_person_evidence;
@@ -88,6 +93,8 @@ export class PendingPeople{
     (op.event_id&&(Array.isArray(entry.track.events)?entry.track.events.includes(op.event_id):entry.track.events.has(op.event_id))));
    if(same.length!==1)continue;
    const {track,profile}=same[0];
+   const ref={id:track.id,label:label(op)||track.label,display:track.label,...(profile?{member_id:profile.id,name:profile.name}:{})};
+   rules.attachVideoPersonText(op,ref,['title','detail','subject','description'],true);
    if(profile){op.member_id=profile.id;op.subject=profile.name}
    else this.operations.set(op,track);
   }
@@ -106,6 +113,11 @@ export class PendingPeople{
   if(entry.profile){op.member_id=entry.profile.id;op.subject=entry.profile.name}
   else this.operations.set(op,entry.track);
  }
+ mention(op){
+  const track=this.operations.get(op);
+  return track?{id:track.id,label:track.label}:null;
+ }
+
  rememberEvent(op,key,id){
   const track=this.operations.get(op);
   if(!track)return;
@@ -154,7 +166,7 @@ export class PendingPeople{
      const key='person-appearance/pending/'+profile.id+'/'+sample.angle+'/'+sample.captured_at;
      if(!store.op?.(key))store.put(key,{at:sample.captured_at,pose:sample.angle,jpeg:sample.jpeg,clothing:sample.clothing,input_device_id:sample.input_device_id});
     }
-    for(const [key,row] of linked)if((row.links||[]).map(link=>PendingPeople.attribute(store,link,profile)).every(Boolean)){
+    for(const [key,row] of linked)if((row.links||[]).map(link=>PendingPeople.attribute(store,link,profile,id)).every(Boolean)){
      store.put(key,null,{deleted:true});
     }
    }
@@ -168,13 +180,17 @@ export class PendingPeople{
    if(row.expires+cleanupGrace<=now)store.put(key,null,{deleted:true});
   }
  }
- static attribute(store,{key,index},profile){
+ static attribute(store,{key,index},profile,trackId){
    if(typeof key!=='string'||!(/^(events\/|life\/event-current\/)/.test(key)))return true;
    const original=store.value(key);
    if(!original)return false;
    const record=structuredClone(original);
    const row=index===undefined?record:record.analysis?.sightings?.[index];
-   if(!row||row.member_id)return true;
+   if(!row||row.member_id&&row.member_id!==profile.id)return true;
+   const label=row.name||row.subject;
+   const ref={id:trackId||'person:'+profile.id,label,member_id:profile.id,name:profile.name};
+   if(index===undefined)rules.attachVideoPersonText(record,ref,['activity_label','activity_context','title','text','subject'],true);
+   else rules.attachVideoObservationPerson(record.analysis,index,ref);
    row.member_id=profile.id;
    if(index===undefined){row.subject=profile.name;row.verified_member=true}
    else{row.name=profile.name;row.identity_basis='resolved_pending_track'}

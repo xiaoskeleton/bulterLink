@@ -151,6 +151,15 @@ class VideoEventLifecycle(private val node:MeshNode){
     val args=JSONArray().put(op.opt("review_interval_s")).put(old?.opt("review_interval_s"))
     row.put("review_interval_s",node.meshKernel.call("videoReviewInterval",args.toString()).toInt())
    }
+   val ref=pendingPeople?.mention(op)?:row.optString("member_id").takeIf{it.isNotBlank()}?.let{
+    JSONObject().put("id","person:"+it).put("member_id",it).put("name",row.optString("subject"))
+     .put("label",op.optString("subject").ifBlank{continued?.optString("subject")?:row.optString("subject")})
+   }
+   if(ref!=null){
+    val updated=JSONObject(node.meshKernel.call("attachVideoPersonText",JSONArray().put(row).put(ref)
+     .put(JSONArray(listOf("activity_label","activity_context","subject"))).put(true).toString()))
+    for(field in updated.keys())row.put(field,updated.get(field))
+   }
    val key=prefix+id+"/"+at+"-"+ScheduledTasks.hash(observation).take(16)
    if(node.store.get(key)?.optBoolean("deleted")==false){lowUpdatesOnly=false;continue}
    node.route("put",JSONObject().put("key",key).put("value",row))

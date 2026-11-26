@@ -113,6 +113,9 @@ export function applyVideoEvents(node,analysis,clip,observationKey,offered,objec
    ...(!instant&&action!=='end'&&endTime===null?{review_interval_s:rules.videoReviewInterval(op.review_interval_s,old?.review_interval_s)}:{}),co_participants:continued?.co_participants||[],camera:clip.camera,room:clip.room,room_id:clip.room_id,observed_ms,
    started_ms:old?.started_ms??observed_ms,ended_ms:instant?endTime??observed_ms:action==='end'?observed_ms:null,evidence,first_evidence:old?.first_evidence||evidence,
    at:new Date(observed_ms).toISOString()};
+  const ref=pendingPeople?.mention(op)||(row.member_id?{id:'person:'+row.member_id,member_id:row.member_id,name:row.subject,
+   label:text(op.subject,80)||continued?.subject||row.subject}:null);
+  rules.attachVideoPersonText(row,ref,['activity_label','activity_context','subject'],!!ref);
   if(node.store.value(prefix+id+'/'+row.at+'-'+digest(observationKey).slice(0,16))){lowUpdatesOnly=false;continue;}
   const edge=prefix+id+'/'+row.at+'-'+digest(observationKey).slice(0,16);
   node.store.put(edge,row);

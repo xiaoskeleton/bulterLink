@@ -7,7 +7,7 @@ function monitorObservationSummary(row){
  const a=row.analysis;
  if(!a)return row.error||monitorLegacyText(row.observation)||row.evidence||'查看记录';
  const sections=monitorObservationSections(a);
- return MeshRules.videoPublicText(a.caption||a.summary)||sections.find(([,items])=>items.length)?.[1].slice(0,3).join('。')||
+ return MeshRules.videoPublicText(MeshRules.renderVideoPersonText(a,'caption',state?.data)||MeshRules.renderVideoPersonText(a,'summary',state?.data))||sections.find(([,items])=>items.length)?.[1].slice(0,3).join('。')||
   (a.no_change?'无值得记录的新变化':'本次没有可展示的观察内容');
 }
 function monitorObservationSections(a){
@@ -15,7 +15,7 @@ function monitorObservationSections(a){
  const join=(...parts)=>parts.filter(part=>typeof part==='string'&&part.trim()).join(' · ');
  const sighting=item=>item.visible===false||!item.name?'':join(item.name,item.room_position||item.position||item.location||item.frame_position);
  return [
-  ['事件变化',items(a.event_operations,item=>MeshRules.videoPublicText(item.detail||item.title))],
+  ['事件变化',items(a.event_operations,item=>MeshRules.videoPublicText(MeshRules.renderVideoPersonText(item,'detail',state?.data)||MeshRules.renderVideoPersonText(item,'title',state?.data)))],
   ['相对上次的变化',items(a.changes,item=>join(item.subject,item.change||item.description,item.location))],
   ['人物与宠物',items(a.sightings,item=>['person','pet'].includes(item.kind)?sighting(item):'')],
   ['活动',items(a.activities,item=>join(item.subject,item.action_label||item.context||item.target))],
@@ -464,7 +464,7 @@ async function showObjectDetails(s,item,description,refresh){
 
 function monitorRecordDetail(s,row,{showEvents=true}={}){const d=modal('画面分析 · '+monitorCameraName(s,row.camera),{stack:true});d.classList.add('monitor-detail');d.append(btn('查看原始画面细节',()=>monitorDetailCrop(row)));d.append(el('p',monitorDate(row.at||row.timestamp),'muted'));if(row.audio)d.append(el('p',row.audio.audio_present?'已分析同机位同步声音 · '+((row.audio.duration_ms||4000)/1000)+'秒':(row.audio.clock_basis==='source_pcm_timestamps'&&!row.media?'旧记录按PCM缓冲标记，未核验视频内音轨；不能据此认定只发送了画面。':'未附同步声音：')+({disabled:'已关闭音画联合分析',audio_gap:'音频时间段不完整',no_matching_audio:'此时段没有同机位音轨'}[row.audio.reason]||'未提供'),'muted'));const a={...row.analysis};const sections=monitorObservationSections(a);
  const operations=Array.isArray(a.event_operations)?a.event_operations:[];
- const caption=MeshRules.videoPublicText(a.caption||a.summary)||(a.no_change?'无值得记录的新变化':'');
+ const caption=MeshRules.videoPublicText(MeshRules.renderVideoPersonText(a,'caption',s?.data)||MeshRules.renderVideoPersonText(a,'summary',s?.data))||(a.no_change?'无值得记录的新变化':'');
  if(caption)d.append(el('h3','观察'),el('p',monitorMemberText(s,row,caption)));
  for(const [label,values] of sections){
   if(!values.length)continue;
