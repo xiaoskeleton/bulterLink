@@ -255,3 +255,32 @@ test('stranger enrollment replaces a bad nominated box with a verified crop from
   assert.equal(tracked.candidates(clear.time_ms+100,0,()=>true)[0].at,clear.time_ms);
  }finally{n.store.close()}
 });
+test('visual reference text includes basic member facts and bounded confirmed archive material',async()=>{
+ const {MemberReferences}=await import('../src/member-references.mjs');
+ const profiles={
+  'people/one/profile':{id:'one',name:'宝宝甲',kind:'person',details:'刚满月的婴儿'},
+  'people/two/profile':{id:'two',name:'宠物乙',kind:'pet',species:'猫',details:'灰白条纹'},
+  'people/three/profile':{id:'three',name:'宠物丙',kind:'pet',details:'泰迪狗'}
+ };
+ const node={
+  store:{prefix:key=>key==='people/%/profile'?profiles:{},value(){},op:()=>({})},
+  knowledge:{read:({id})=>({records:id==='one'?[
+   {type:'summary',title:'核心简介',body:'需要成人抱着移动',confirmed:true},
+   {type:'clothing',title:'穿着特点',body:'浅色连体衣',origin:'archive',maturity:'conclusion'},
+   {type:'routine',title:'临时现象',body:'临时记录不随图发送',origin:'archive',maturity:'observation'}
+  ]:[]})}
+ };
+ const builder=new MemberReferences(node);
+ builder.member=async()=>({photo_count:1,photo_ids:['sample'],data:'YWJj'});
+ const result=await builder.build('camera');
+ assert.equal(result.references.length,6);
+ assert.match(result.references[0].text,/member_id=P1.*宝宝甲/);
+ assert.match(result.references[0].text,/刚满月的婴儿/);
+ assert.match(result.references[0].text,/需要成人抱着移动/);
+ assert.match(result.references[0].text,/浅色连体衣/);
+ assert.doesNotMatch(result.references[0].text,/临时记录不随图发送/);
+ assert.match(result.references[2].text,/"species":"猫"/);
+ assert.match(result.references[4].text,/泰迪狗/);
+ assert.equal(result.members[0].core_archive_records,2);
+ assert.equal(result.members[0].basic_profile_attached,true);
+});

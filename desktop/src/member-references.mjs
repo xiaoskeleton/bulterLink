@@ -1,3 +1,4 @@
+import rules from '../../app/src/main/assets/core/mesh-rules.js';
 import {desktopPython} from './desktop-platform.mjs';
 import {observedMemberOrder} from './observed-members.mjs';
 import{ReadCache}from'./cache.mjs';import{spawn}from'node:child_process';import path from'node:path';import{digest}from'./crypto.mjs';
@@ -5,5 +6,30 @@ export class MemberReferences{
  constructor(n){this.n=n;this.cache=new ReadCache({bytes:8*1024*1024,entries:16,maxEntry:1024*1024});this.pending=new Map()}
  sheet(photos,{objectGrid=false}={}){return new Promise((resolve,reject)=>{const p=spawn(desktopPython(this.n.project),[path.join(this.n.project,'desktop/src/reference-sheet.py')],{windowsHide:true,env:{...process.env,PYTHONUTF8:'1'},stdio:['pipe','pipe','pipe']});let out='',error='';const timer=setTimeout(()=>{p.kill();reject(Error('参考图拼接超时'))},10000);p.stdout.on('data',b=>{out+=b;if(out.length>2000000)p.kill()});p.stderr.on('data',b=>error+=b.toString().slice(0,200));p.on('error',reject);p.on('close',code=>{clearTimeout(timer);if(code!==0)return reject(Error('参考图拼接失败'));try{resolve(JSON.parse(out))}catch(e){reject(e)}});p.stdin.on('error',()=>{});p.stdin.end(JSON.stringify({photos,objectGrid}))})}
  async member(id){const primary=this.n.store.op('people/'+id+'/appearance'),photos=this.n.domain.media(id).filter(m=>m.type?.startsWith('image/')&&m.enabled!==false&&(m.portrait_role!=='body'||m.id===primary?.value?.media_id)).sort((a,b)=>Number(b.id===(primary?.value?.media_id||primary?.value?.id))-Number(a.id===(primary?.value?.media_id||primary?.value?.id))||a.id.localeCompare(b.id)).slice(0,5),version=digest([primary?.clock,photos.map(m=>[m.id,this.n.store.op('people/'+id+'/media/'+m.id)?.clock])]),key=id+':'+version,old=this.cache.get(key);if(old)return old;if(this.pending.has(key))return this.pending.get(key);const job=(async()=>{const inputs=[],ids=[];for(const m of photos)try{const owner=m.asset_owner_id;if(owner&&owner!==this.n.id&&!this.n.mesh.live().some(p=>p.id===owner)&&!this.n.memberReplicas?.has({memberId:id,kind:'media',id:m.id}))continue;const value=await this.n.domain.assetRead({memberId:id,kind:'media',id:m.id},true);if(value.data){inputs.push(value.data);ids.push(m.id)}}catch{}if(!inputs.length&&primary&&!primary.deleted&&primary.value?.data){inputs.push(primary.value.data);ids.push(primary.value.media_id||primary.value.id||'legacy-primary')}if(!inputs.length)throw Error('没有可读取的成员参考照片');const sheet=await this.sheet(inputs),result={...sheet,photo_ids:ids,version,partial:inputs.length<photos.length};this.cache.set(key,result,result.partial?30000:3600000);return result})().finally(()=>this.pending.delete(key));this.pending.set(key,job);return job}
- async build(camera){const references=[],members=[],unavailable=[];for(const[k,p]of observedMemberOrder(this.n.store,Object.entries(this.n.store.prefix('people/%/profile',200)),camera)){if(p.deleted)continue;const id=p.id||k.split('/')[1];if(!this.n.store.op('people/'+id+'/appearance')&&!this.n.domain.media(id).some(m=>m.type?.startsWith('image/')))continue;if(members.length>=8||(p.status==='observed'&&members.length>=6&&!camera)){unavailable.push({member_id:id,reason:'成员参考图数量上限'});continue}try{const sheet=await this.member(id),spouses=this.n.store.eventDb?.relations?.core('person',id).spouses||[];references.push({type:'text',text:'下面是同一成员的'+sheet.photo_count+'张不同角度参考照片拼图，不是当前现场。member_id=P'+(members.length+1)+'；类型='+p.kind+'；名称='+p.name+(p.status==='observed'?'；未登记档案，仅用于识别':'')+(spouses.length?'；家庭资料中的配偶：'+spouses.map(p=>p.name).join('、'):'')+'。仅在现场人物与参考确实匹配时标注姓名和member_id；不确定则unknown，不凭房间或历史猜测。'},{type:'image_url',image_url:{url:'data:image/jpeg;base64,'+sheet.data}});members.push({member_id:id,status:p.status||'family',kind:p.kind,name:p.name,photo_count:sheet.photo_count,photo_ids:sheet.photo_ids,version:sheet.version,reference_bytes:Math.floor(sheet.data.length*3/4),partial:sheet.partial})}catch(e){unavailable.push({member_id:id,reason:e.message})}}return{references,members,unavailable}}
+ async build(camera){
+  const references=[],members=[],unavailable=[];
+  const profiles=Object.entries(this.n.store.prefix('people/%/profile',200));
+  for(const [key,profile] of observedMemberOrder(this.n.store,profiles,camera)){
+   if(profile.deleted)continue;
+   const id=profile.id||key.split('/')[1];
+   if(!this.n.store.op('people/'+id+'/appearance')&&!this.n.domain.media(id).some(m=>m.type?.startsWith('image/')))continue;
+   if(members.length>=8||(profile.status==='observed'&&members.length>=6&&!camera)){
+    unavailable.push({member_id:id,reason:'成员参考图数量上限'});
+    continue;
+   }
+   try{
+    const sheet=await this.member(id);
+    const records=profile.status==='observed'?[]:
+     this.n.knowledge.read({kind:'person',id,name:profile.name,limit:16}).records;
+    const spouses=profile.kind==='person'?this.n.store.eventDb?.relations?.core('person',id).spouses||[]:[];
+    const reference=rules.visualMemberReference(profile,records,spouses,'P'+(members.length+1),sheet.photo_count);
+    references.push({type:'text',text:reference.text},{type:'image_url',image_url:{url:'data:image/jpeg;base64,'+sheet.data}});
+    members.push({member_id:id,status:profile.status||'family',kind:profile.kind,name:profile.name,
+     photo_count:sheet.photo_count,photo_ids:sheet.photo_ids,version:sheet.version,
+     reference_bytes:Math.floor(sheet.data.length*3/4),partial:sheet.partial,
+     basic_profile_attached:reference.has_basics,core_archive_records:reference.archive_count});
+   }catch(error){unavailable.push({member_id:id,reason:error.message})}
+  }
+  return {references,members,unavailable};
+ }
 }

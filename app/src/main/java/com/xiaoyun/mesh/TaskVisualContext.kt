@@ -8,7 +8,7 @@ import java.time.Instant
 internal class TaskVisualContext(private val node: MeshNode) {
     fun parts(camera: String, at: Long, jpeg: ByteArray? = null, members: Boolean = true): JSONArray {
         val parts = JSONArray()
-        if (members) node.appendMemberReferences(parts)
+        if (members) node.appendMemberReferences(parts, camera = camera)
         if (camera.isBlank() || at <= 0) return parts
 
         val knowledge = node.timeline.sceneKnowledge
