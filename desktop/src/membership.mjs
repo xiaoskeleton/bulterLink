@@ -23,16 +23,25 @@ export class Membership{
   };
   const consume=()=>{
    const {invite:current}=read();
+   const receipt=op=>{
+    if(!current.gateway_id)return {joined:true,op};
+    const assignment='room-assignments/'+b.id;
+    const assigned=this.n.store.value(assignment)?.room_id;
+    const roomIds=new Set([assigned,this.n.domain?.roomId?.(b.id)].filter(Boolean));
+    const keys=[assignment,'terminal-labels/'+b.id,'config/appearance','config/household','config/voice','config/pipeline','config/video','config/model_runtime'];
+    for(const id of roomIds)keys.push('rooms/'+id,'room-labels/'+id,'room-aliases/'+id);
+    return {joined:true,op,setup_ops:keys.map(key=>this.n.store.op(key)).filter(Boolean)};
+   };
    if(current.used_by){
     const op=this.n.store.op('mesh/members/'+b.id);
-    if(!this.removed(b.id)&&op?.value?.status==='active')return {joined:true,op};
+    if(!this.removed(b.id)&&op?.value?.status==='active')return receipt(op);
     throw Error('邀请已失效');
    }
    if(current.gateway_id)this.n.enrollment.linkLan(current.gateway_id,b.id);
    const op=this.n.store.put('mesh/members/'+b.id,{id:b.id,status:'active',joined_at:new Date().toISOString(),actor:this.n.id});
    this.n.store.put(key,{...current,used_by:b.id});
    this.n.mesh.members.add(b.id);this.n.mesh.rememberMembers([]);
-   return {joined:true,op};
+   return receipt(op);
   };
   if(read().approval==='issuer')return consume();
   return this.n.mesh.withLease('join:'+token,consume);

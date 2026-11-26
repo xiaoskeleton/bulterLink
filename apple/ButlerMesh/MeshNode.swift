@@ -1558,6 +1558,7 @@ final class MeshNode {
             }
             let addresses = preferred.map { [$0] } ?? Array(peers.keys.prefix(16))
             var accepted: Fields?
+            var setup: [Fields] = []
             var lastError: Error?
             for url in addresses {
                 do {
@@ -1565,6 +1566,7 @@ final class MeshNode {
                                                              family: secret, sender: id, timeout: 15)
                     if reply["joined"] as? Bool == true, let op = reply["op"] as? Fields {
                         accepted = op
+                        setup = reply["setup_ops"] as? [Fields] ?? []
                         break
                     }
                 } catch { lastError = error }
@@ -1572,7 +1574,7 @@ final class MeshNode {
             guard let accepted, accepted["key"] as? String == "mesh/members/" + id else {
                 throw lastError ?? MeshError("无法找到签发邀请的家庭终端")
             }
-            try store.merge([accepted])
+            try store.merge([accepted] + setup)
         }
         try store.put("terminal-labels/" + id, ["device_id": id, "name": name], node: id)
         try store.save("setup", ["step": guided ? "models" : "room"])

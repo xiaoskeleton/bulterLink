@@ -587,7 +587,7 @@ function weatherLocationSettings(){
  },'primary'));
 }
 function standbySettings(){
- const d=modal('待机与唤醒'),select=el('select'),config=cfg('standby'),stored=standbyPlaylistSettings();
+ const d=modal('待机与唤醒'),select=el('select'),config=standbyLocalSettings(),stored=standbyPlaylistSettings();
  const modes={black:'纯黑',eyes:'简约动态表情',thermometer:'温度计',camera:'摄像头画面',scenery:'风景照片',none:'不待机'};
  if(window.StandbyMediaHost)Object.assign(modes,{'local-photos':'本机照片','local-videos':'本机视频'});
  if(standbyMediaModeAvailable('scenic-videos'))modes['scenic-videos']='风景视频';
@@ -606,10 +606,8 @@ function standbySettings(){
  const save=async()=>{
   const mode=select.value,local=standbyMediaModeAvailable(mode);
   if(local&&!standbyPlaylistItems(mode,selection.scenes).length)throw Error('请先为待机选择至少一项媒体');
-  const value={mode:local?config.mode||'black':mode,seconds:Math.max(0,+delay.value),wakeOnAttention:wake};
-  await api('configure',{key:'standby',value});
-  if(state?.data)state.data['config/standby']=value;
-  localStorage.setItem('standby-playlist',JSON.stringify({...selection,mode:local?mode:null}));
+  saveStandbyLocalSettings({mode,seconds:Math.max(0,+delay.value),wakeOnAttention:wake});
+  localStorage.setItem('standby-playlist',JSON.stringify(selection));
  };
  d.append(toolbar(btn('立即待机',async()=>{await save();d.remove();standby()}),btn('保存',async()=>{await save();d.remove()},'primary')));
 }

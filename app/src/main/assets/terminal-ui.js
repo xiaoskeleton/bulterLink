@@ -124,17 +124,8 @@ async function terminalHome(main,s,knownDevices){
   item.setAttribute('aria-label',label+' '+(source?reading+' · '+source.room:'暂无读数'));
   metrics.append(item);
  }
- const local=(s.terminals||[]).find(t=>t.id===s.id)||{id:s.id,self:true,online:s.running!==false,resources:s.resources||{}};const captureIcons=el('div',undefined,'home-capture-icons');for(const key of ['audio','video','sound'])captureIcons.append(terminalCaptureIcon(s,local,key));metrics.append(captureIcons);
- const previewSlot=el('span',undefined,'home-room-preview-slot');
- let previewIds='';
- const updateRoomPreview=snapshot=>{
-  const cameras=(snapshot.terminals||[]).filter(terminal=>inRoom(terminal)&&terminalPreviewAvailable(snapshot,terminal));
-  const next=cameras.map(terminal=>terminal.id).join('|');
-  if(next===previewIds)return;
-  previewIds=next;previewSlot.replaceChildren();
-  if(cameras.length)previewSlot.append(homeRoomPreview(snapshot,cameras));
- };
- updateRoomPreview(s);bindTerminalCaptureView(previewSlot,'*',updateRoomPreview);metrics.append(previewSlot);top.append(metrics,el('span',new Date().toLocaleTimeString(window.interfaceLanguage.language(),{hour:'2-digit',minute:'2-digit',hour12:false}),'terminal-clock'));main.append(top);
+ const local=(s.terminals||[]).find(t=>t.id===s.id)||{id:s.id,self:true,online:s.running!==false,resources:s.resources||{}};const captureIcons=el('div',undefined,'home-capture-icons');for(const key of ['audio','video','sound'])captureIcons.append(terminalCaptureIcon(s,local,key));top.append(metrics,captureIcons,el('span',new Date().toLocaleTimeString(window.interfaceLanguage.language(),{hour:'2-digit',minute:'2-digit',hour12:false}),'terminal-clock'));
+ main.append(top);
  const layout=el('div',undefined,'control-layout'),primary=el('section',undefined,'control-primary'),grid=el('div',undefined,'control-devices');
  const mobile=isHandheldTerminal(s);
  if(mobile){layout.classList.add('home-mobile-layout');grid.classList.add('home-device-lane');}

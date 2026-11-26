@@ -5,7 +5,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** Private cloud grants travel only over authenticated household resources, never ops/Wiki. */
 class CloudCredentials(val node:MeshNode){
  private val refs=listOf("qwen","deepseek","mimo")
- private val busy=AtomicBoolean(false);private var nextAt=0L
+ private val busy=AtomicBoolean(false);@Volatile private var nextAt=0L
+ @Volatile private var joinUntil=0L
  fun token(ref:String):String=node.prefs.getString("modelCredential.$ref","")!!.ifBlank{if(ref=="mimo")node.prefs.getString("modelKey","")!! else ""}
  fun available(stage:String):Boolean=node.modelGateways.catalog().any{g->g.optJSONArray("stages")?.let{a->(0 until a.length()).any{a.optString(it)==stage}}==true}||(0 until node.modelPolicy.providers.length()).any{val p=node.modelPolicy.providers.getJSONObject(it);val stages=p.optJSONArray("stages");token(p.optString("credential")).isNotBlank()&&stages!=null&&(0 until stages.length()).any{j->stages.optString(j)==stage}}
  fun local(route:JSONObject):Boolean=if(route.optString("credential").startsWith("gateway-"))route.optString("kind")=="cloud"&&node.modelGateways.binding(route.optString("credential"),route.optString("url"))!=null else route.optString("kind")=="cloud"&&route.optString("credential") in refs&&token(route.optString("credential")).isNotBlank()
@@ -14,7 +15,9 @@ class CloudCredentials(val node:MeshNode){
   val grants=JSONObject();for(ref in refs)token(ref).takeIf{it.isNotBlank()}?.let{grants.put(ref,it)}
   val gateways=JSONObject();for(g in node.modelGateways.definitions())node.modelGateways.binding(g.getString("credential"),g.getString("url"))?.let{gateways.put(g.getString("credential"),it)};val data=JSONObject().put("credentials",grants).put("gateways",gateways);if(!node.prefs.getString("haToken","").isNullOrBlank()&&!node.prefs.getString("haUrl","").isNullOrBlank())data.put("home",JSONObject().put("url",node.prefs.getString("haUrl","")).put("token",node.prefs.getString("haToken","")));val version=ScheduledTasks.hash(data.toString());return if(payload.optString("known_version")==version)JSONObject().put("unchanged",true).put("version",version)else data.put("version",version)
  }
- fun tick(){if(System.currentTimeMillis()<nextAt||!busy.compareAndSet(false,true))return;nextAt=System.currentTimeMillis()+60000
+ fun inJoinWindow()=System.currentTimeMillis()<joinUntil
+ fun refreshOnJoin(){joinUntil=System.currentTimeMillis()+20000;nextAt=0;tick()}
+ fun tick(){if(System.currentTimeMillis()<nextAt||!busy.compareAndSet(false,true))return;nextAt=System.currentTimeMillis()+(if(inJoinWindow())3000 else 60000)
   node.pool.submit{try{for(peer in node.peers.values.filter{it.optBoolean("trusted")&&System.currentTimeMillis()-it.optLong("seenAt")<8000}){try{
    val saved=runCatching{JSONObject(node.prefs.getString("grantVersion."+peer.optString("id"),"{}")!!)}.getOrDefault(JSONObject());val savedRefs=saved.optJSONArray("refs")?:org.json.JSONArray();val savedGateways=saved.optJSONArray("gateways")?:org.json.JSONArray();val complete=(0 until savedRefs.length()).all{token(savedRefs.getString(it)).isNotBlank()}&&(0 until savedGateways.length()).all{val g=savedGateways.getJSONObject(it);node.modelGateways.binding(g.getString("credential"),g.getString("url"))!=null}&&(!saved.optBoolean("home")||!node.prefs.getString("haToken","").isNullOrBlank());val response=node.http(peer.getString("url")+"/resource",JSONObject().put("capability","model.credentials").put("payload",JSONObject().put("requester",node.id).put("known_version",if(complete)saved.optString("version")else "")),node.key());if(response.optBoolean("unchanged"))continue;val result=response.optJSONObject("credentials")?:JSONObject();val gateways=response.optJSONObject("gateways")?:JSONObject()
    val editor=node.prefs.edit();var changed=false

@@ -16,6 +16,14 @@ class ModelScheduler(val node:MeshNode){
    }catch(_:Exception){circuit.until=System.currentTimeMillis()+60000;publish(key,circuit)}finally{circuit.probing.set(false)}
   }}finally{healthBusy.set(false)}}}
  val selected=ConcurrentHashMap<String,JSONObject>();
+ fun awaitingInitialVision():Boolean{
+  if(!node.cloudCredentials.inJoinWindow()&&node.peers.values.none{it.optBoolean("trusted")&&it.optBoolean("syncing")&&it.optString("sync_phase")=="inventory"})return false
+  val pipeline=node.store.get("config/pipeline")?.optJSONObject("value")?:return true
+  val stages=pipeline.optJSONObject("stagesByNode")?.optJSONObject(node.id)
+  val choices=stages?.optJSONArray("vision")?:pipeline.optJSONObject("stages")?.optJSONArray("vision")?:return false
+  val routes=(0 until choices.length()).map{ModelIdentity.route(choices.getJSONObject(it))}
+  return routes.isNotEmpty()&&routes.all{ModelIdentity.cloud(it)&&it.optString("credential")!="default"&&!node.cloudCredentials.local(it)}
+ }
  fun loadStatus()=JSONObject().put("active",load[node.id]?.get()?:0)
  private fun peerCost(peer:JSONObject):Double{val r=peer.optJSONObject("resources")?:JSONObject();val c=r.optJSONObject("capacity")?:JSONObject();val cores=c.optInt("cpu_cores",1).coerceAtLeast(1);val memory=(c.optLong("total_memory",1000000000L)/1000000000.0).coerceAtLeast(1.0);val active=maxOf(load[peer.optString("id")]?.get()?:0,r.optJSONObject("model_load")?.optInt("active")?:0);return (active+1)*1000.0/kotlin.math.sqrt(cores*memory)+(latency[peer.optString("id")]?:0)*.05}
  fun selectedStatus():JSONObject{val out=JSONObject();for((key,v)in selected)out.put(key,v);return out}

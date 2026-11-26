@@ -309,18 +309,3 @@ function terminalLivePicture(s,t,large=false){
  feed.append(frame);
  return feed;
 }
-function homeRoomPreview(s,cameras){
- const button=btn('',()=>{
-  const dialog=modal('房间实时画面');dialog.classList.add('dashboard-preview-dialog');
-  const feed=el('div');
-  const show=id=>{const terminal=cameras.find(t=>t.id===id);if(terminal)feed.replaceChildren(terminalLivePicture(s,terminal,true))};
-  if(cameras.length>1){
-   const select=monitorSelect(dialog,'机位',cameras.map(t=>[t.id,terminalSourceLabel(s,t.id)]),cameras[0].id);
-   select.onchange=()=>show(select.value);
-  }
-  dialog.append(feed);show(cameras[0].id);
- },'home-room-preview');
- button.innerHTML=terminalIcon('camera');button.title='查看房间实时画面';button.setAttribute('aria-label',button.title);
- return button;
-}
-

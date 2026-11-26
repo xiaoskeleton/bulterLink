@@ -16,9 +16,26 @@ function standbyMediaModeAvailable(mode){
 function standbyPlaylistSettings(){
  try{return JSON.parse(localStorage.getItem('standby-playlist')||'{}')||{}}catch{return {}}
 }
+const standbySettingsKey='butlerlink.standby.local';
+function standbyLocalSettings(){
+ try{
+  const settings=localStorage.getItem(standbySettingsKey);
+  if(settings)return JSON.parse(settings);
+ }catch{}
+ const defaults={mode:'black',seconds:120,wakeOnAttention:false};
+ if(!state)return defaults;
+ const legacy=cfg('standby'),playlist=standbyPlaylistSettings();
+ // Only import the legacy profile on a terminal that previously saved standby settings.
+ const settings=localStorage.getItem('standby-playlist')?{...defaults,...legacy,mode:playlist.mode||legacy.mode||'black'}:defaults;
+ saveStandbyLocalSettings(settings);
+ return settings;
+}
+function saveStandbyLocalSettings(settings){
+ localStorage.setItem(standbySettingsKey,JSON.stringify(settings));
+}
 function standbyEffectiveMode(){
- const mode=standbyPlaylistSettings().mode;
- return standbyMediaModeAvailable(mode)?mode:cfg('standby').mode||'black';
+ const {mode}=standbyLocalSettings();
+ return standbyLocalModes.includes(mode)||mode==='scenic-videos'?standbyMediaModeAvailable(mode)?mode:'black':mode;
 }
 function standbyLocalItems(){
  try{return JSON.parse(window.StandbyMediaHost?.list()||'[]')}catch{return []}
@@ -181,6 +198,6 @@ window.homeEvent=event=>{previousHomeEvent(event);if(event.type==='voice_stage')
 
 let attentionAt=0,attentionBusy=false;
 setInterval(async()=>{
- const panel=$('#standby');if(panel.hidden||!cfg('standby').wakeOnAttention||attentionBusy||Date.now()-attentionAt<8000||!state?.resources?.camera)return;
+ const panel=$('#standby');if(panel.hidden||!standbyLocalSettings().wakeOnAttention||attentionBusy||Date.now()-attentionAt<8000||!state?.resources?.camera)return;
  attentionBusy=true;attentionAt=Date.now();try{const found=await api('attention.check');if(found.facing_terminal&&!panel.hidden){panel.hidden=true;lastTouch=Date.now()}}catch{}finally{attentionBusy=false}
 },2000);

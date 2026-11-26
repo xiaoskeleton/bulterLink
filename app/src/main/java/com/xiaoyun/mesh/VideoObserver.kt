@@ -90,6 +90,10 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
   val now=System.currentTimeMillis();val focuses=activeAttention(now)
   val scene=node.timeline.sceneKnowledge;val manualSince=scene.manualSince(feed.sourceId);val analysisEnabled=settings.optBoolean("enabled")||focuses.isNotEmpty()
   if(!analysisEnabled&&manualSince==0L){stillness.reset();personTrack.clear();gate.reset();exerciseGate.reset();queue.forEach{it.video?.cancel(true)};queue.clear();cursor=now;return}
+  if(node.modelScheduler.awaitingInitialVision()){
+   node.health["vision"]="启动中"
+   return
+  }
   val policy=JSONObject(settings.toString()).put("changeThreshold",settings.optDouble("changeThreshold",.02)*minOf(exerciseGate.thresholdScale(now),focuses.minOfOrNull{it.optDouble("thresholdScale",.5)}?:1.0))
   val screenRegion=node.timeline.effectiveScreenRegion(feed.sourceId,global.optJSONObject("cameras")?.optJSONObject(feed.sourceId))
   for(f in feed.window(maxOf(cursor+1,now-15000),now)){cursor=f.time;runCatching{baseline.sample(f,screenRegion,manualSince);if(if(manualSince>0)baseline.lastSavedAt==f.time else baseline.stableAt(f.time))scene.settlePose(feed.sourceId,f.time,manualSince>0)}.onFailure{android.util.Log.w("SceneBaseline","Local calibration failed",it)};if(!analysisEnabled)continue;initialInventory(f);if(!busy&&f.time%1000<350)node.timeline.sceneKnowledge.quietReview(feed.sourceId,f,baseline,previous,previousAt);val layout=motionZones.layout(f.time)

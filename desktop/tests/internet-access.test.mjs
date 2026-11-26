@@ -20,6 +20,7 @@ test('Internet access uses terminal admission and removal without joining the co
     crypto:{secret:'test family encryption secret'},emit:()=>{},
     mesh:{leader:'home',joined:true,members:new Set(['home']),rememberMembers:()=>{},live:()=>[],withLease:async(_key,work)=>work()},
     store:{put:(key,value)=>{values.set(key,value);return {key,value}},value:(key,fallback)=>values.get(key)??fallback,
+      op:key=>values.has(key)?{key,value:values.get(key)}:null,
       meta:()=>false,setMeta:()=>{},
       prefix:prefix=>Object.fromEntries([...values].filter(([key])=>key.startsWith(prefix))),
       statement:()=>({all:prefix=>[...values].filter(([key])=>key.startsWith(prefix)).map(([,value])=>({json:JSON.stringify({value})}))})},
@@ -145,6 +146,10 @@ test('Internet access uses terminal admission and removal without joining the co
     const [{id:gatewayId}]=node.enrollment.internetTerminals();
     assert.deepEqual([...node.mesh.members],['home']);
     values.set('room-assignments/'+gatewayId,{room_id:'study'});
+    values.set('rooms/study',{id:'study',name:'书房'});
+    values.set('config/appearance',{palette:'forest'});
+    values.set('config/pipeline',{stages:{vision:[]}});
+    values.set('events/example',{kind:'voice'});
     const id='native-mobile';
     assert.match((await exchange(packet('connect.lan.invitation',{native_id:id}))).error,/局域网/);
     assert.match((await exchange(packet('connect.lan.invitation',{native_id:id},'f'.repeat(64)),true)).error,/审批/);
@@ -153,7 +158,10 @@ test('Internet access uses terminal admission and removal without joining the co
     const grant=JSON.parse(invitation);
     assert.equal(grant.familyKey,node.crypto.secret);
     await assert.rejects(node.membership.join({id:'different-mobile',_sender:'different-mobile',token:grant.token}),/邀请已失效/);
-    assert.equal((await node.membership.join({id,_sender:id,token:grant.token})).joined,true);
+    const joined=await node.membership.join({id,_sender:id,token:grant.token});
+    assert.equal(joined.joined,true);
+    assert.deepEqual(new Set(joined.setup_ops.map(op=>op.key)),new Set(['room-assignments/'+id,'rooms/study','config/appearance','config/pipeline']));
+    assert.deepEqual((await node.membership.join({id,_sender:id,token:grant.token})).setup_ops,joined.setup_ops);
     assert.deepEqual(values.get('room-assignments/'+id),{room_id:'study'});
     assert.equal(node.enrollment.clientIdentity(proof).id,id);
     assert.deepEqual([...node.mesh.members],['home',id]);
