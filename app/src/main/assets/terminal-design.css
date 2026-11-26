@@ -117,7 +117,6 @@ main[data-page="设备"]{display:flex;flex-direction:column}main[data-page="设�
 .member-photo-footer p:empty {display:none}
 .terminal-camera-lens.compact {display:block}
 .terminal-camera-lens.compact select {font-size:12px; min-height:34px; margin:0}
-[data-terminal-video-content] {position:relative}
 .dashboard-preview-expanded > .terminal-camera-lens {
  position:absolute; z-index:2; top:6px; right:6px;
 }

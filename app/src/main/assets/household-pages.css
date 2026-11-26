@@ -48,6 +48,7 @@
 .terminal-card-heading small{display:block;font-size:9px;margin-top:4px;color:var(--muted)}
 .terminal-card-heading .terminal-status{flex:none;font-size:9px;background:var(--subtle);padding:4px 6px;border-radius:12px}
 .terminal-card .terminal-media{grid-column:1;grid-row:2!important;width:100%;height:auto;min-height:0;aspect-ratio:4/3;margin:0;border-radius:9px;overflow:hidden;position:relative;background:var(--page);display:grid;place-items:center}
+.terminal-card .terminal-media > [data-terminal-video-content]{position:absolute;inset:0;display:grid;place-items:center}
 .terminal-card .terminal-media :is(img,.external-live-video){width:100%;height:100%;object-fit:contain;display:block;cursor:zoom-in}
 .terminal-card .terminal-media p{padding:10px;font-size:9px;line-height:1.5;text-align:center;margin:0}
 .terminal-card .terminal-media .frame-stamp{position:absolute;right:4px;bottom:4px;background:#0008;color:#fff;font-size:7px;padding:2px 4px;border-radius:3px}
