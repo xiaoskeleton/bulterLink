@@ -540,6 +540,7 @@ class MeshNode(val app:android.content.Context):TextToSpeech.OnInitListener{
  "xiaomi.check"->MiioTransport.checks()
  "xiaomi.share"->xiaomi.enableSharing()
  "xiaomi.status"->xiaomi.status()
+ "xiaomi.cameras","xiaomi.camera.set"->externalInputs.cameraCommand(path,b)
  "xiaomi.refresh"->xiaomi.refreshHousehold()
  "xiaomi.logout"->xiaomi.logout()
  "miio.add"->miio.add(b)

@@ -221,6 +221,26 @@ export class Domain {
  }case 'archive':return this.n.agent.archive({maxBatches:b.maxBatches});case 'search':return this.n.search(b);case 'web.read':return this.n.webRead(b);
  case 'update.status':return{state:'current',installed_version:this.n.publisher.active?.version||0,ready:false,desktop:true};case 'update.check':return this.n.publisher.checkPeers(true);case 'update.install':throw Error('电脑节点请从发布中心更新；此操作只适用于安卓终端');
  case 'xiaomi.share':return this.n.xiaomi.enableSharing();case 'xiaomi.login':return this.n.xiaomi.openLogin(b.region);case 'xiaomi.logout':return this.n.xiaomi.logout();case 'xiaomi.status':return this.n.xiaomi.status();case 'xiaomi.refresh':{if(this.n.xiaomi.configured())return this.n.xiaomi.refresh();const peer=this.n.xiaomi.sharedProvider();if(!peer)throw Error('家庭中没有在线米家账号授权');await this.mesh.command(peer.id,'xiaomi.refresh',{},60000);this.inventoryAt=0;await this.devices(true);this.n.emit({type:'device_state_changed'});return this.n.xiaomi.status()};case 'xiaomi.check':case 'xiaomi.connect':return this.n.xiaomi.connect();case 'miio.add':return this.n.xiaomi.addLan(b);
+ case 'xiaomi.cameras':{
+  const configured=new Map(this.n.inputs.sources().filter(s=>s.xiaomiDid).map(s=>[s.xiaomiDid,s]));
+  return {can_ingest:this.n.inputs.xiaomiCamera.available(),cameras:this.n.xiaomi.list().filter(d=>/\.(camera|cateye)\./.test(d.model||'')).map(d=>{
+   const source=configured.get(String(d.did));
+   return {id:String(d.did),name:d.name,room:this.room(d.did,d.room),enabled:!!source&&source.enabled!==false};
+  })};
+ }
+ case 'xiaomi.camera.set':{
+  const did=String(b.device||'');
+  if(!/^[A-Za-z0-9_-]{1,66}$/.test(did)||typeof b.enabled!=='boolean')throw Error('无效的摄像头设置');
+  const camera=this.n.xiaomi.list().find(d=>String(d.did)===did&&/\.(camera|cateye)\./.test(d.model||''));
+  if(!camera)throw Error('当前米家账号没有此摄像头');
+  const current=this.s.value('config/inputs',{}),sources=[...(current.sources||[])];
+  const index=sources.findIndex(s=>s.xiaomiDid===did);
+  if(index>=0)sources[index]={...sources[index],enabled:b.enabled};
+  else if(b.enabled)sources.push({id:'xiaomi-camera-'+did,xiaomiDid:did,name:camera.name,room:this.room(did,camera.room),enabled:true,analyse:true,transcribe:false});
+  this.s.configure('inputs',{...current,sources},{});
+  this.n.emit({type:'changed',key:'config/inputs'});
+  return {enabled:b.enabled};
+ }
  case 'inputs.list':return{sources:this.n.inputs.status()};case 'system.stop':return this.n.stop();case 'system.start':return this.n.start({join:this.n.autoJoin??true});
  default:throw Error('暂未实现的节点接口：'+op)
  }}

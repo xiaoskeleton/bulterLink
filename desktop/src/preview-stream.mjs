@@ -7,6 +7,7 @@ export const clientViewerPath='/household-client/v1/preview';
 
 export function localPreview(node,device){
  if(device===node.id)return ()=>node.media.preview();
+ if(node.inputs?.source(device)?.xiaomiDid&&node.inputs.ownerId(device)!==node.id)return null;
  if(node.inputs?.source(device)?.enabled!==false&&node.inputs?.feeds.has(device)){
   return ()=>node.inputs.media(device).preview();
  }
@@ -53,7 +54,7 @@ async function* peerFrames(node,peer,source,signal){
 
 export function previewSource(node,device){
  const local=localPreview(node,device);
- if(local)return {frames:signal=>localFrames(local,signal)};
+ if(local)return {frames:signal=>localFrames(local,signal),available:()=>!node.inputs?.source(device)?.xiaomiDid||node.inputs.ownerId(device)===node.id};
  if(node.enrollment.isInternetClient(device)){
   node.enrollment.requestClientPreview(device);
   return {frames:signal=>localFrames(()=>node.enrollment.requestClientPreview(device),signal)};
@@ -63,10 +64,11 @@ export function previewSource(node,device){
  const owner=source?node.inputs.ownerId(device):device;
  const peer=node.mesh.peer(owner);
  if(peer.resources?.preview_stream!==1)throw Error('来源终端需要更新后才能查看实时流');
- return {frames:signal=>peerFrames(node,peer,device,signal)};
+ return {frames:signal=>peerFrames(node,peer,device,signal),available:()=>!source?.xiaomiDid||node.inputs.ownerId(device)===owner};
 }
 
-export async function pipePreview(res,stream,{format='mjpeg',encode,available=()=>true}={}){
+export async function pipePreview(res,stream,{format='mjpeg',encode,available:allowed=()=>true}={}){
+ const available=()=>allowed()&&stream.available?.()!==false;
  const controller=new AbortController();
  const stop=()=>controller.abort();
  const guard=setInterval(()=>{if(!available())stop()},500);
@@ -107,7 +109,8 @@ export async function serveMeshPreview(node,req,res,readBody){
   if(!node.mesh.members.has(sender)||node.membership.removed(sender))throw Error();
   const read=localPreview(node,source);
   if(!read){res.writeHead(404).end();return;}
-  await pipePreview(res,{frames:signal=>localFrames(read,signal)},{format:'sealed',
+  const isXiaomi=!!node.inputs?.source(source)?.xiaomiDid;
+  await pipePreview(res,{frames:signal=>localFrames(read,signal),available:()=>!isXiaomi||node.inputs.ownerId(source)===node.id},{format:'sealed',
    encode:frame=>box.seal({...frame,source},previewFrameContext),
    available:()=>node.running&&!node.networkEnvironment?.blocked&&node.crypto===box&&!node.membership.removed(sender)});
  }catch{if(!res.headersSent)res.writeHead(401).end();}

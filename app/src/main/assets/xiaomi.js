@@ -2,6 +2,7 @@ async function xiaomiPanel(options){
  const d=modal('米家账号与设备',options);
  d.classList.add('xiaomi-account-dialog');
  const banner=el('div',undefined,'xiaomi-account-status'),stateLabel=el('strong','正在查询'),status=el('small','','muted'),region=el('select');
+ const cameras=el('div',undefined,'input-source-list');
  banner.append(stateLabel,status);
  const regions={cn:'中国大陆',sg:'新加坡',de:'欧洲',us:'美国',ru:'俄罗斯',i2:'印度',tw:'中国台湾'};
  for(const [value,label]of Object.entries(regions)){const o=el('option',label);o.value=value;region.append(o)}
@@ -22,6 +23,23 @@ async function xiaomiPanel(options){
    },'danger')));
   },'settings-row'));
  });
+ async function updateCameras(){
+  const info=await api('xiaomi.cameras').catch(()=>null);
+  cameras.replaceChildren();
+  if(!info?.cameras?.length)return;
+  cameras.append(el('h3','摄像头接入'));
+  for(const camera of info.cameras){
+   const row=el('div',undefined,'input-source-row');
+   const action=btn(camera.enabled?'暂停接入':'接入画面',async()=>{
+    action.disabled=true;
+    try{await api('xiaomi.camera.set',{device:camera.id,enabled:!camera.enabled});await updateCameras();scheduleRefresh()}
+    catch(error){notify(error.message,false,'global','error');action.disabled=false;}
+   });
+   action.disabled=!info.can_ingest;
+   row.append(el('strong',camera.name),el('small',camera.room||'未设置房间'),action);
+   cameras.append(row);
+  }
+ }
  async function update(){
   let r;
   try{r=await api('xiaomi.status')}catch(e){
@@ -40,6 +58,6 @@ async function xiaomiPanel(options){
   login.hidden=connected;regionField.hidden=connected||expired;sync.hidden=!connected;manage.hidden=!r.logged_in;
  }
  regionField.hidden=true;login.hidden=true;sync.hidden=true;manage.hidden=true;
- d.append(banner,regionField,toolbar(login,sync,manage));
- await update();const timer=setInterval(()=>{if(!d.isConnected){clearInterval(timer);return}update().catch(()=>{})},3000);
+ d.append(banner,regionField,toolbar(login,sync,manage),cameras);
+ await update();await updateCameras();const timer=setInterval(()=>{if(!d.isConnected){clearInterval(timer);return}update().catch(()=>{})},3000);
 }

@@ -8,6 +8,20 @@
   }
 
   const rules = {
+    xiaomiCameraOwner(source, terminals) {
+      const ids = [...new Set(terminals.filter(t => t.id && t.online !== false &&
+        t.connection_transport !== 'internet' && t.resources?.xiaomi_camera_ingest === 1 &&
+        t.resources.service_running !== false).map(t => t.id))].sort();
+      if (ids.includes(source.processorNode)) return source.processorNode;
+      let owner = '', best = -1;
+      for (const id of ids) {
+        let score = 2166136261;
+        for (const ch of source.id + ':' + id) score = Math.imul(score ^ ch.charCodeAt(0), 16777619);
+        score >>>= 0;
+        if (score > best) { best = score; owner = id; }
+      }
+      return owner;
+    },
     publicIPRegionEndpoint(){return 'https://ipwho.is/?lang=zh-CN&fields=success,city,region,latitude,longitude'},
     publicIPRegion(reply){
       if(reply?.success!==true||typeof reply.city!=='string'||!reply.city.trim()||reply.city.length>60||

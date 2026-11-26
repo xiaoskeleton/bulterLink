@@ -42,6 +42,16 @@
 !/tools/
 /tools/*
 !/tools/codex-agent-worker.mjs
+!/tools/prepare-xiaomi-camera.mjs
+!/native/
+/native/*
+!/native/xiaomi-camera/
+/native/xiaomi-camera/*
+!/native/xiaomi-camera/go.mod
+!/native/xiaomi-camera/go.sum
+!/native/xiaomi-camera/main.go
+!/native/xiaomi-camera/LICENSE.go2rtc
+!/native/xiaomi-camera/README.md
 # Private config, credentials, generated files and binary payloads.
 .env
 .env.*

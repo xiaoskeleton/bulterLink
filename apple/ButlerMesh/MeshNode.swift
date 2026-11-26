@@ -444,12 +444,16 @@ final class MeshNode {
         }
         let config = try store.value("config/inputs")
         let sources = config?["sources"] as? [Fields] ?? []
-        let owner = sources.first(where:{ $0["id"] as? String == source })?["processorNode"] as? String ?? source
+        let configured = sources.first { $0["id"] as? String == source }
+        if configured?["enabled"] as? Bool == false { throw MeshError("音视频来源已暂停") }
+        let xiaomi = configured?["xiaomiDid"] is String
+        let owner = xiaomi ? rules.xiaomiCameraOwner(configured ?? [:], terminals: xiaomiCameraTerminals())
+                           : configured?["processorNode"] as? String ?? source
         guard let family, let peer = live.first(where: {
-            $0.1.id == owner || ($0.1.resources["external_inputs"] as? [Fields])?.contains(where: {
+            $0.1.id == owner || (!xiaomi && ($0.1.resources["external_inputs"] as? [Fields])?.contains(where: {
                 $0["id"] as? String == source && $0["online"] as? Bool == true
-            }) == true
-        }), peer.1.resources["preview_stream"] as? Int == 1 else { throw MeshError("来源终端需要更新后才能查看实时流") }
+            }) == true)
+        }), peer.1.resources["preview_stream"] as? Int == 1 else { throw MeshError("当前没有在线终端可提供此画面") }
         try await MeshTransport.preview(peer.0,path:"/preview/stream",crypto:MeshCrypto(family),
             selection:["_sender":id,"source":source],familyAuthorization:true,frame:frame)
     }
@@ -732,6 +736,10 @@ final class MeshNode {
         return result
     }
 
+    private func xiaomiCameraTerminals() -> [Fields] {
+        live.map { ["id": $0.1.id, "online": true, "resources": $0.1.resources] }
+    }
+
     private func terminals() -> [Fields] {
         let roomTitle: (String) -> String = { key in
             (try? self.store.value("room-labels/" + key)?["name"] as? String) ??
@@ -748,6 +756,20 @@ final class MeshNode {
                               "room_id":room, "room":roomTitle(room),
                               "self": false, "online": peer != nil, "trusted": true, "paired": true,
                               "resources": peer?.resources ?? [:]])
+        }
+        let sources = (try? store.value("config/inputs"))?["sources"] as? [Fields] ?? []
+        let cameraNodes = xiaomiCameraTerminals()
+        for source in sources where source["xiaomiDid"] is String {
+            guard let sourceID = source["id"] as? String else { continue }
+            let owner = rules.xiaomiCameraOwner(source, terminals: cameraNodes)
+            let inputs = online[owner]?.resources["external_inputs"] as? [Fields] ?? []
+            let remote = inputs.first { $0["id"] as? String == sourceID } ?? [:]
+            let enabled = source["enabled"] as? Bool != false
+            let room = source["room"] as? String ?? ""
+            let resources = remote.merging(["camera": true, "preview": true, "enabled": enabled]) { _, latest in latest }
+            terminals.append(["id": sourceID, "external": true, "owner_node_id": owner, "trusted": true,
+                              "online": enabled && remote["online"] as? Bool == true, "resources": resources,
+                              "name": source["name"] as? String ?? sourceID, "room": room])
         }
         return terminals
     }
@@ -1509,6 +1531,9 @@ final class MeshNode {
                 .sorted { ($0.1.resources["capacity"] as? Fields)?["score"] as? Double ?? 0 >
                           ($1.1.resources["capacity"] as? Fields)?["score"] as? Double ?? 0 }.first?.0
             if target == nil { throw MeshError("家庭 Wiki 需要在线的电脑或 Android 节点") }
+        } else if ["xiaomi.cameras", "xiaomi.camera.set"].contains(operation) {
+            target = candidates.filter { ($0.1.resources["xiaomi_camera_ingest"] as? Int) == 1 &&
+                $0.1.resources["service_running"] as? Bool != false }.sorted { $0.1.id < $1.1.id }.first?.0
         } else if operation == "agent" {
             target = candidates.first { $0.1.resources["agent"] as? Bool == true }?.0
         } else if let device = data["device"] as? String, device != id,

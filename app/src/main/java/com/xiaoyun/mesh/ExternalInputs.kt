@@ -36,14 +36,29 @@ class ExternalInputs(val node:MeshNode){
  fun all():List<JSONObject>{val sources=node.store.get("config/inputs")?.optJSONObject("value")?.optJSONArray("sources")?:JSONArray();return (0 until sources.length()).map{sources.getJSONObject(it)}}
  fun configured()=all().filter{it.optBoolean("enabled",true)}
  fun source(id:String)=all().firstOrNull{it.optString("id")==id}
- fun owner(source:JSONObject):String{val preferred=source.optString("processorNode");val loopback=listOf("videoUrl","audioUrl").any{key->runCatching{java.net.URI(source.optString(key)).host in listOf("127.0.0.1","localhost","[::1]")}.getOrDefault(false)};if(loopback&&preferred.isNotBlank())return preferred;return if(preferred.isNotBlank()&&node.cluster.candidates().any{it.first==preferred})preferred else node.cluster.assigned(source.getString("id"))}
+ fun xiaomiCameraNodes():List<JSONObject> = node.peers.values.filter{peer->
+  val resources=peer.optJSONObject("resources")
+  peer.optBoolean("trusted")&&System.currentTimeMillis()-peer.optLong("seenAt")<8000&&
+   resources?.optInt("xiaomi_camera_ingest")==1&&resources.optBoolean("service_running",true)&&
+   peer.optString("connection_transport")!="internet"
+ }
+ private fun xiaomiOwner(source:JSONObject):String{
+  val args=JSONArray().put(source).put(JSONArray(xiaomiCameraNodes()))
+  return JSONTokener(node.meshKernel.call("xiaomiCameraOwner",args.toString())).nextValue() as? String ?: ""
+ }
+ fun cameraCommand(operation:String,data:JSONObject):JSONObject{
+  val host=xiaomiCameraNodes().minByOrNull{it.optString("id")}
+   ?:if(operation=="xiaomi.cameras")return JSONObject().put("cameras",JSONArray()) else throw IllegalStateException("暂无可接入小米摄像头的在线终端")
+  return node.http(host.getString("url")+"/command",JSONObject().put("operation",operation).put("data",data),node.key())
+ }
+ fun owner(source:JSONObject):String{if(source.optString("xiaomiDid").isNotBlank())return xiaomiOwner(source);val preferred=source.optString("processorNode");val loopback=listOf("videoUrl","audioUrl").any{key->runCatching{java.net.URI(source.optString(key)).host in listOf("127.0.0.1","localhost","[::1]")}.getOrDefault(false)};if(loopback&&preferred.isNotBlank())return preferred;return if(preferred.isNotBlank()&&node.cluster.candidates().any{it.first==preferred})preferred else node.cluster.assigned(source.getString("id"))}
  fun tick(){val configs=configured();val mine=configs.filter{owner(it)==node.id}.associateBy{it.getString("id")};for((id,feed)in feeds)if(mine[id]?.toString()!=feed.config.toString()){feeds.remove(id);feed.close()};for((id,config)in mine){val feed=feeds.getOrPut(id){ExternalFeed(node,JSONObject(config.toString()))};feed.tick()}}
  fun credentials(id:String):JSONObject?{localCredentials(id)?.let{return it};for(peer in node.peers.values.filter{it.optBoolean("trusted")&&System.currentTimeMillis()-it.optLong("seenAt")<8000})try{val reply=node.http(peer.getString("url")+"/resource",JSONObject().put("capability","input.auth").put("payload",JSONObject().put("source",id)),node.key());if(reply.optBoolean("available")){val value=reply.getJSONObject("credentials");synchronized(node.prefs){val all=JSONObject(node.prefs.getString("inputCredentials","{}")!!).put(id,value);node.prefs.edit().putString("inputCredentials",all.toString()).apply()};return value}}catch(_:Exception){};return null}
  fun localCredentials(id:String)=JSONObject(node.prefs.getString("inputCredentials","{}")!!).optJSONObject(id)
  fun authorize(b:JSONObject):JSONObject{val id=b.getString("source");require(source(id)!=null){"音视频源未登记"};val value=localCredentials(id);return JSONObject().put("available",value!=null).apply{if(value!=null)put("credentials",value)}}
  fun ownerId(id:String):String{feeds[id]?.let{return node.id};val config=source(id)?:throw Exception("音视频源不存在或已停用");return owner(config)}
  fun snapshot(id:String,persist:Boolean):JSONObject{require(source(id)?.optBoolean("enabled",true)==true){"音视频源已暂停，可查阅历史记录"};feeds[id]?.let{return it.frame(persist)};val target=ownerId(id);require(target!=node.id){"该源正在连接，尚无可用画面"};val peer=node.peers.values.firstOrNull{it.optBoolean("trusted")&&it.optString("id")==target}?:throw Exception("音视频处理终端离线");return node.http(peer.getString("url")+"/resource",JSONObject().put("capability","input.frame").put("payload",JSONObject().put("source",id).put("persist",persist)),node.key())}
- fun status():JSONArray{val out=JSONArray();for(config in all()){val id=config.getString("id");val assigned=owner(config);val local=feeds[id]?.status();val peer=node.peers.values.firstOrNull{it.optBoolean("trusted")&&it.optString("id")==assigned};val remote=peer?.optJSONObject("resources")?.optJSONArray("external_inputs");val value=local?:(0 until (remote?.length()?:0)).map{remote!!.getJSONObject(it)}.firstOrNull{it.optString("id")==id}?:JSONObject().put("id",id).put("name",config.optString("name",id)).put("room",config.optString("room")).put("camera",config.optString("videoUrl").isNotBlank()).put("audio_input",config.optString("audioUrl").isNotBlank()).put("online",false);out.put(JSONObject(value.toString()).put("assigned_node_id",assigned).put("enabled",config.optBoolean("enabled",true)))};return out}
+ fun status():JSONArray{val out=JSONArray();for(config in all()){val id=config.getString("id");val assigned=owner(config);val local=feeds[id]?.status();val peer=node.peers.values.firstOrNull{it.optBoolean("trusted")&&it.optString("id")==assigned};val remote=peer?.optJSONObject("resources")?.optJSONArray("external_inputs");val value=local?:(0 until (remote?.length()?:0)).map{remote!!.getJSONObject(it)}.firstOrNull{it.optString("id")==id}?:JSONObject().put("id",id).put("name",config.optString("name",id)).put("room",config.optString("room")).put("camera",config.optString("videoUrl").isNotBlank()||config.optString("xiaomiDid").isNotBlank()).put("audio_input",config.optString("audioUrl").isNotBlank()).put("online",false);out.put(JSONObject(value.toString()).put("assigned_node_id",assigned).put("enabled",config.optBoolean("enabled",true)))};return out}
  fun localStatus()=JSONArray(feeds.values.map{it.status()})
  fun close(){for(feed in feeds.values)feed.close();feeds.clear()}
 }

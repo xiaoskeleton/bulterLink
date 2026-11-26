@@ -44,7 +44,9 @@ macOS：
 ./desktop/start-mac.sh
 ```
 
-两个桌面启动脚本默认打开本机管理台。也可以手动访问 [桌面管理台](http://127.0.0.1:18900/)。运行桌面开发环境时，可用独立数据目录启动：
+两个桌面启动脚本默认打开本机管理台。也可以手动访问 [桌面管理台](http://127.0.0.1:18900/)。从源码接入小米摄像头时，先[构建取流内核](native/xiaomi-camera/README.md)，再到「设备接入 → 米家」选择接入画面。
+
+运行桌面开发环境时，可用独立数据目录启动：
 
 ```sh
 node desktop/src/server.mjs --isolated --no-models --ui-port 18901 --mesh-port 18891

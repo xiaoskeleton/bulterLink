@@ -77,6 +77,10 @@ final class SharedMeshRules {
         return context.exception == nil && value?.toBool() == true
     }
 
+    func xiaomiCameraOwner(_ source: Fields, terminals: [Fields]) -> String {
+        rules.invokeMethod("xiaomiCameraOwner", withArguments: [source, terminals])?.toString() ?? ""
+    }
+
     func publicIPRegionEndpoint() -> URL? {
         guard let endpoint = rules.invokeMethod("publicIPRegionEndpoint", withArguments: [])?.toString() else { return nil }
         return URL(string: endpoint)
