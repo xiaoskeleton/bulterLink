@@ -9,7 +9,7 @@ test('one targeted review considers alternative members and distinguishes confir
  const node={store:{value(){}},models:{memberReferences:{async build(){return {references:refs,members:[{member_id:'a'},{member_id:'b'}]}}},
   async describe(_frames,prompt,options){
    calls++;assert.deepEqual(options.references,refs);assert.match(prompt,/object-1/);
-   return '{"matches":[{"index":1,"id":"P2","confidence":0.8},{"index":2,"id":"object-1","confidence":0.5}]}';
+   return '{"matches":[{"index":1,"id":"P2","confidence":0.8,"evidence":"face"},{"index":2,"id":"object-1","confidence":0.5}]}';
   }},log(_,message){throw Error(message)}};
  const analysis={sightings:[{kind:'person',member_id:'a',confidence:.85},{kind:'person',member_id:'a',confidence:.84,frame_no:1,person_bbox_2d:[120,150,340,730]},
   {kind:'object',name:'水杯',object_id:'object-1',identity:'existing',confidence:.7}]};
@@ -85,7 +85,7 @@ test('a high-confidence bed-region guess has no identifying evidence',()=>{
  assert.equal(items[0].probe,true);
  assert.deepEqual(rules.applyVideoIdentityReview('{"matches":[{"index":0,"id":"P1","confidence":0.92}]}',
   [adult],items,['adult'],[]),[]);
- assert.deepEqual(rules.applyVideoIdentityReview('{"matches":[{"index":0,"id":"P1","confidence":0.92,"direct_match":true}]}',
+ assert.deepEqual(rules.applyVideoIdentityReview('{"matches":[{"index":0,"id":"P1","confidence":0.92,"evidence":"clothing_pose"}]}',
   [adult],items,['adult'],[]),['adult']);
  assert.equal(rules.videoAppearanceCandidate(adult),true);
  assert.equal(rules.videoAppearanceCandidate({...adult,identity_basis:'event_continuity'}),false);

@@ -1,4 +1,5 @@
 import {readFileSync} from 'node:fs';
+import {box,crop} from './scene-knowledge.mjs';
 import rules from '../../app/src/main/assets/core/mesh-rules.js';
 
 const instructions=readFileSync(new URL('../../app/src/main/assets/video-identity-review-prompt.txt',import.meta.url),'utf8');
@@ -28,8 +29,17 @@ export async function reviewVideoIdentity(node,analysis,frames,camera,ongoing,ob
   personIds=bundle.members.map(member=>member.member_id);
   if(personIds.length||catalog.length){
    const sample=rules.portraitFrameIndices(frames.length).map(index=>frames[index]);
+   const targetImages=[];
+   for(const item of items.filter(item=>item.kind==='person').slice(0,2)){
+    const frame=frames[item.frame_no-1],region=box(item.box);
+    if(!node.project||!frame?.jpeg||!region)continue;
+    const jpeg=await crop(node.project,Buffer.from(frame.jpeg,'base64'),region);
+    if(jpeg)targetImages.push({type:'text',text:'当前片段原图 '+item.frame_no+' 的身份条目 index='+item.index+'。用于核对所框人物。'},
+     {type:'image_url',image_url:{url:'data:image/jpeg;base64,'+jpeg}});
+   }
    answer=await node.models.describe(sample,instructions+'\n'+JSON.stringify({items,object_candidates:catalog}),
-    {references:[...bundle.references,...(node.personAppearance?.recentReferences(personIds,camera,at)||[])],sceneReference:needObjects?objectAnalysis.references:[],maxTokens:340});
+    {references:[...bundle.references,...(node.personAppearance?.recentReferences(personIds,camera,at)||[])],
+     sceneReference:[...targetImages,...(needObjects?objectAnalysis.references||[]:[])],maxTokens:340});
   }
  }catch(error){node.log('video_identity_review',error.message)}
  return new Set([...confirmed,...rules.applyVideoIdentityReview(answer,rows,items,personIds,catalog.map(row=>row.id))]);

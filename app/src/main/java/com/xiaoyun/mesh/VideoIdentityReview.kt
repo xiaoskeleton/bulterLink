@@ -38,8 +38,18 @@ internal class VideoIdentityReview(private val node:MeshNode){
   val answer=runCatching{
    val indexes=JSONArray(node.meshKernel.call("portraitFrameIndices",JSONArray().put(frames.size).toString()))
    val sample=(0 until indexes.length()).map{frames[indexes.getInt(it)]}
+   val extra=JSONArray()
+   for(item in todo.filter{it.optString("kind")=="person"}.take(2)){
+    val number=item.optInt("frame_no")
+    val frame=frames.getOrNull(number-1)?:continue
+    val region=node.timeline.sceneKnowledge.box(item.optJSONArray("box"))?:continue
+    val jpeg=node.timeline.sceneKnowledge.crop(frame.jpeg,region)?:continue
+    extra.put(JSONObject().put("type","text").put("text","当前片段原图 $number 的身份条目 index="+item.optInt("index")+"。用于核对所框人物。"))
+    extra.put(JSONObject().put("type","image_url").put("image_url",JSONObject().put("url","data:image/jpeg;base64,$jpeg")))
+   }
+   if(objectsNeeded)for(i in 0 until references.length())extra.put(references.get(i))
    node.describeFrames(sample,instructions+"\n"+JSONObject().put("items",JSONArray(todo)).put("object_candidates",JSONArray(catalog)),
-    audit=audit,sceneReference=if(objectsNeeded)references else JSONArray(),attachMembers=peopleNeeded,maxTokens=340,referenceCamera=camera,appearanceAt=at)
+    audit=audit,sceneReference=extra,attachMembers=peopleNeeded,maxTokens=340,referenceCamera=camera,appearanceAt=at)
   }.getOrDefault("")
   val result=JSONObject(node.meshKernel.call("finishVideoIdentityReview",JSONArray().put(answer).put(revised).put(JSONArray(todo))
    .put(audit.optJSONArray("member_reference_ids")?:JSONArray()).put(JSONArray(catalog.map{it.getString("id")})).toString()))

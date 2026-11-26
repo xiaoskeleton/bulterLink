@@ -638,7 +638,7 @@
         const grounded=!!box&&Number.isInteger(row.frame_no);
         const extra=person&&row.confidence>=.85&&(!row.member_id||!head);
         if(person?(!grounded||row.confidence>=.85&&(!extra||!probe)):row.kind!=='object'||row.confidence>=.85)continue;
-        items.push({index,kind:row.kind,label:row.name,position:row.position,frame_offset_ms:row.frame_offset_ms,box,probe:extra||undefined});
+        items.push({index,kind:row.kind,label:row.name,position:row.position,frame_no:row.frame_no,frame_offset_ms:row.frame_offset_ms,box,probe:extra||undefined});
       }
       return items;
     },
@@ -657,14 +657,14 @@
         if(!Number.isFinite(confidence)||confidence<.5||confidence>1||typeof match.id!=='string')continue;
         const alias=/^P([1-9][0-9]*)$/.exec(match.id);
         const id=item.kind==='person'?(alias?personIds[Number(alias[1])-1]:''):(objectIds.includes(match.id)?match.id:'');
-        if(!id||item.probe&&match.direct_match!==true)continue;
+        if(!id||item.kind==='person'&&!['face','clothing_pose'].includes(match.evidence))continue;
         const same=matches.filter(other=>other&&other.id===match.id&&other.confidence>=.8);
         const claimed=rows.some((other,index)=>other&&index!==item.index&&other.kind===item.kind&&
           (other.identity_basis==='event_continuity'||other.confidence>=.85&&(item.kind!=='person'||rules.videoPersonHeadBox(other)))&&
           (item.kind==='person'?other.member_id:other.object_id)===id);
         if(confidence<.8||same.length!==1||claimed){row.possible_identity={id,confidence};continue}
         row.identity_basis='identity_review';row.identity_confidence=confidence;
-        if(item.kind==='person')row.identity_direct_match=match.direct_match===true;
+        if(item.kind==='person')row.identity_direct_match=true;
         if(item.kind==='person'){row.member_id=id;confirmed.push(id)}
         else{row.object_id=id;row.identity='existing';row.identity_evidence='单独视觉复核确认物品'}
       }
