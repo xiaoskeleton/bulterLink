@@ -4,6 +4,24 @@ function deviceValue(field){
  if(field.format==='bool')return field.value?'开启':'关闭';const named=(field.value_list||[]).find(v=>v.value===field.value),words={Auto:'自动',Automatic:'自动',Sleep:'睡眠',Silent:'静音',Favorite:'手动',Manual:'手动',Idle:'待机',Standby:'待机',Off:'关闭',On:'开启'};
  if(named)return named.description&&named.description!=='None'?(words[named.description]||named.description):(field.key==='mode'?'模式 '+field.value:String(field.value));const unit={percentage:'%',celsius:'℃','μg/m3':'μg/m³',none:''}[field.unit]??field.unit??'';return String(field.value)+(unit?' '+unit:'');
 }
+function protectDeviceCardTap(tile){
+ let gesture;
+ tile.addEventListener('pointerdown',event=>{
+  gesture=event.pointerType==='touch'||event.pointerType==='pen'?
+   {id:event.pointerId,x:event.clientX,y:event.clientY,swipe:false}:null;
+ },true);
+ const track=event=>{
+  if(gesture?.id!==event.pointerId)return;
+  const dx=Math.abs(event.clientX-gesture.x),dy=Math.abs(event.clientY-gesture.y);
+  if(event.type==='pointercancel'||dy>=8&&dy>=dx)gesture.swipe=true;
+ };
+ for(const name of ['pointermove','pointerup','pointercancel'])tile.addEventListener(name,track,true);
+ tile.addEventListener('click',event=>{
+  if(event.detail===0||!gesture?.swipe)return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+ },true);
+}
 function homeDeviceCard(device){
  const stateLabels={on:'已开启',off:'已关闭',unavailable:'暂不可用',unknown:'状态未知',idle:'待机',playing:'播放中',paused:'已暂停',standby:'待机',open:'已打开',closed:'已关闭',opening:'正在打开',closing:'正在关闭',cleaning:'清扫中',returning:'回充中',docked:'充电中',heat:'制热',cool:'制冷',auto:'自动',fan_only:'送风',dry:'除湿'};
  const offline=device.connectivity==='offline'||device.state==='unavailable';
@@ -15,6 +33,7 @@ function homeDeviceCard(device){
  const kind=terminal?'terminal':presentation.kind;
  const camera=terminal?null:deviceCameraSource(device,state);
  const tile=el('section',undefined,'card home-device');tile.dataset.kind=deviceLegacyKinds[kind]||kind;tile.dataset.deviceGroup=String(householdDeviceGroup(device));tile.dataset.online=String(!offline);tile.dataset.powered=String(powered);tile.title=device.name||device.id;
+ protectDeviceCardTap(tile);
  const heading=el('div',undefined,'device-heading'),title=el('h3');
  title.append(el('span',device.name||device.id,'device-card-title'));heading.append(title);
  const statusLine=el('p',terminal?meshTerminalStatus(terminal):status,'device-state');

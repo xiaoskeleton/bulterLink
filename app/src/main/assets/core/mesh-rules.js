@@ -203,15 +203,16 @@
         const op=pair.op,event=pair.event;
         if(!replacedPerson(op)&&people[event.member_id]){op.member_id=event.member_id;op.subject=people[event.member_id]}
       }
-      const identities=Array.from(new Set(continuing.filter(pair=>!replacedPerson(pair.op)).map(pair=>pair.event.member_id).filter(id=>people[id])));
+      const inView=continuing.filter(pair=>pair.event.camera===camera&&pair.op.action==='update');
+      const identities=Array.from(new Set(inView.filter(pair=>!replacedPerson(pair.op)).map(pair=>pair.event.member_id).filter(id=>people[id])));
       const confirmed=[];
-      if(persons.length===1&&identities.length===1&&!continuing.some(pair=>replacedPerson(pair.op))){
+      if(persons.length===1&&identities.length===1&&!inView.some(pair=>replacedPerson(pair.op))){
         const row=persons[0],id=identities[0];
         row.member_id=id;row.name=people[id];row.identity_basis='event_continuity';
         confirmed.push(id);
       }
       const normalize=text=>String(text||'').trim().toLowerCase().replace(/[\s，。]/g,'');
-      const objects=Array.from(new Map(continuing.flatMap(pair=>(pair.event.objects||[]).filter(item=>!rules.replacedVideoObject(pair.op,item.id)))
+      const objects=Array.from(new Map(inView.flatMap(pair=>(pair.event.objects||[]).filter(item=>!rules.replacedVideoObject(pair.op,item.id)))
         .filter(item=>item.id&&item.name).map(item=>[item.id,item])).values());
       for(let old of objects){
         const matches=rows.filter(row=>row&&row.kind==='object'&&row.visible===true&&normalize(row.name)===normalize(old.name));
@@ -222,6 +223,23 @@
         match.identity_basis='event_continuity';
       }
       return confirmed;
+    },
+
+    videoEventInView(op,event,camera,rows) {
+      if(event.camera===camera)return true;
+      if(op.action!=='update'||!Array.isArray(rows))return false;
+      const objects=event.event_objects||event.objects||[];
+      return rows.some(row=>row&&row.visible!==false&&row.person_track!=='left'&&
+        (row.confidence>=.85||row.identity_confidence>=.8)&&
+        (event.member_id ? ['person','pet'].includes(row.kind)&&row.member_id===event.member_id :
+          row.kind==='object'&&objects.some(object=>object.id===row.object_id)));
+    },
+
+    openVideoEventReview(events,camera,now,lastReview) {
+      const interval=600000;
+      if(now-lastReview<interval)return [];
+      return events.filter(event=>event.camera===camera&&
+        now-(event.last_seen_ms||event.started_ms)>=interval).map(event=>event.id);
     },
 
     replacedVideoObject(op,id) {
@@ -253,7 +271,7 @@
 
     splitVideoContext(value) {
       const privateTaskKeys=new Set(['guidance','temporary','rules','active_stillness','stillness_review','screen_calibration_requested',
-        'night_lighting_rooms','controllable_lights','household_followups','corrections','activity_settled_check']);
+        'night_lighting_rooms','controllable_lights','household_followups','corrections','activity_settled_check','open_event_review']);
       const evidence={},task={};
       for(let key of Object.keys(value||{}))(privateTaskKeys.has(key)?task:evidence)[key]=value[key];
       return {evidence,task};
@@ -482,7 +500,9 @@
 
     motionZoneThresholds(base, tail) {
       const scale=Math.max(.25,Math.min(5,base/.02));
-      return {global:.030*scale,activity:(tail ? .07 : .10)*scale,event:(tail ? .18 : .22)*scale};
+      if(tail)return {global:Math.min(.32,Math.max(.18,base*4)),activity:Math.min(.88,Math.max(.64,.26*scale)),
+        event:Math.min(.94,Math.max(.62,.34*scale)),minGlobal:.075};
+      return {global:.030*scale,activity:.10*scale,event:.22*scale};
     },
 
     validateVideoGeometry(analysis, offsets, pending = []) {

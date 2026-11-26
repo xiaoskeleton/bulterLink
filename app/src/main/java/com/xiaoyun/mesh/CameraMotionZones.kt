@@ -13,7 +13,7 @@ internal class CameraMotionZones(private val node: MeshNode, private val camera:
 
  internal data class Area(val event:Boolean,val cells:IntArray)
  internal data class Layout(val weights:IntArray,val areas:List<Area>)
- internal data class Thresholds(val global:Double,val activity:Double,val event:Double)
+ internal data class Thresholds(val global:Double,val activity:Double,val event:Double,val minGlobal:Double)
 
  private fun value(key:String)=node.store.get(key)?.takeUnless{it.optBoolean("deleted")}?.optJSONObject("value")
  private fun JSONArray.rows()=(0 until length()).mapNotNull(::optJSONObject)
@@ -56,7 +56,7 @@ internal class CameraMotionZones(private val node: MeshNode, private val camera:
   return thresholdsCache.getOrPut(key){
    if(thresholdsCache.size>=12)thresholdsCache.clear()
    val raw=JSONObject(node.meshKernel.call("motionZoneThresholds",JSONArray().put(base).put(tail).toString()))
-   Thresholds(raw.getDouble("global"),raw.getDouble("activity"),raw.getDouble("event"))
+   Thresholds(raw.getDouble("global"),raw.getDouble("activity"),raw.getDouble("event"),raw.optDouble("minGlobal",0.0))
   }
  }
 
@@ -66,6 +66,7 @@ internal class CameraMotionZones(private val node: MeshNode, private val camera:
   var mass=0
   for(i in changed.indices)if(changed[i]>0)mass+=layout.weights[i]
   var score=mass/(4.0*changed.size)
+  if(score<thresholds.minGlobal)return score
   for(area in layout.areas){
    var count=0;var visible=0
    for(i in area.cells)if(mask?.get(i)!=true){visible++;count+=changed[i]}

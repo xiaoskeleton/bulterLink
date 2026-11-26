@@ -53,7 +53,11 @@ class IosCapture(private val node: MeshNode) {
             }))
         }
         val accepted = end > camera.end && camera.observer.receiveRemote(
-            VideoClipGate.Clip(frames, start, end, if(payload.optString("reason")=="stable_change_since_review")"ios_tail_review" else "ios_foreground")
+            VideoClipGate.Clip(frames, start, end, when(payload.optString("reason")){
+                "stable_change_since_review"->"ios_tail_review"
+                "open_event_review"->"open_event_review"
+                else->"ios_foreground"
+            })
         )
         if (accepted || camera.end == 0L) camera.end = end
         return JSONObject().put("accepted", accepted)

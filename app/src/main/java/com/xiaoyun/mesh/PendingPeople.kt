@@ -58,7 +58,7 @@ internal class PendingPeople(private val node:MeshNode,private val camera:String
    (analysis.optJSONObject("lens_obstruction")?.optDouble("coverage")?:0.0)>=.5
   val prior=lookup(at)
   val updates=items(analysis.optJSONArray("event_operations")).filter{op->op.optString("action") in listOf("update","end")&&
-   offeredEvents.any{it.optString("id")==op.optString("event_id")}}
+   offeredEvents.any{it.optString("id")==op.optString("event_id")&&it.optString("camera")==camera}}
   val replaced=updates.filter{node.meshKernel.call("replacedVideoPerson",JSONArray().put(it).toString())=="true"}.map{it.getString("event_id")}.toSet()
   val eventIds=updates.map{it.getString("event_id")}.filter{it !in replaced}
   val plan=JSONObject(node.meshKernel.call("pendingPersonPlan",JSONArray().put(JSONArray(prior.filter{row->strings(row.optJSONArray("events")).none{it in replaced}})).put(rows)

@@ -22,14 +22,14 @@ internal class ReviewedFrameGate {
   return true
  }
 
- fun score(at:Long,luma:ByteArray,motion:Double,threshold:Double,mask:BooleanArray?,measure:((ByteArray,ByteArray)->Double)?=null):Double{
+ fun score(at:Long,luma:ByteArray,motion:Double,threshold:Double,mask:BooleanArray?,measure:((ByteArray,ByteArray)->Double)?=null,settleThreshold:Double=threshold):Double{
   val old=reference?:return 0.0
   if(at<=referenceAt)return 0.0
   val difference=measure?.invoke(old,luma)?:visualGate.difference(old,luma,mask,width=64)
   if(difference<threshold){clearCandidate();return 0.0}
   val start=candidate
-  if(start==null||at-lastCandidate>1500||motion>=threshold||
-   (measure?.invoke(start,luma)?:visualGate.difference(start,luma,mask,width=64))>=threshold){
+  if(start==null||at-lastCandidate>1500||motion>=settleThreshold||
+   visualGate.difference(start,luma,mask,width=64)>=settleThreshold){
    candidate=luma
    candidateSince=at
    lastCandidate=at

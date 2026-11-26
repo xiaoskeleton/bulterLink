@@ -105,9 +105,24 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
    val gatePolicy=if(thresholds!=null)JSONObject(policy.toString()).put("changeThreshold",thresholds.global)else policy
    motionEarlier=previous?.second
    motionFrame=luma?.let{f.time to it}
-   val watch=stillnessClip(f);val clip=watch?:reviewedFrameClip(f,settings.optDouble("changeThreshold",.02),screenRegion,layout,luma)?:gate.push(scored,gatePolicy,focuses.isNotEmpty())?:(if(!reviewedFrameGate.hasReference)activitySettledClip(f.time)else null)?:continue
+   val watch=stillnessClip(f);val clip=watch?:reviewedFrameClip(f,settings.optDouble("changeThreshold",.02),screenRegion,layout,luma)?:openEventReviewClip(f.time)?:gate.push(scored,gatePolicy,focuses.isNotEmpty())?:(if(!reviewedFrameGate.hasReference)activitySettledClip(f.time)else null)?:continue
    if(queue.size>=2){val discarded=queue.removeFirst();discarded.video?.cancel(true);val skipped=discarded.clip;node.record("video_gate_deferred",JSONObject().put("camera",feed.sourceId).put("started_ms",skipped.start).put("ended_ms",skipped.end).put("reason","analysis_backpressure").put("original_recording_retained",true))};val audio=if(settings.optBoolean("audioAnalysis",true))node.audioWindows.window(feed.sourceId,clip.start,clip.end)else JSONObject().put("audio_present",false).put("reason","disabled");val video=if(node.modelPolicy.needsVideo())node.pool.submit<JSONObject>{rawClip(clip)}else null;if(watch!=null)queue.addFirst(Job(clip,focuses,audio,video))else queue.add(Job(clip,focuses,audio,video))
   };stillness.expire(now);drain()
+ }
+ private var openReviewCheckedAt=0L
+ private fun openEventReviewClip(end:Long):VideoClipGate.Clip?{
+  if(busy||queue.isNotEmpty()||end-openReviewCheckedAt<15000)return null
+  openReviewCheckedAt=end
+  val key="open-event-review:"+feed.sourceId
+  val args=JSONArray().put(JSONArray(eventLifecycle.context(feed.sourceId,end))).put(feed.sourceId).put(end).put(node.prefs.getLong(key,0))
+  val due=JSONArray(node.meshKernel.call("openVideoEventReview",args.toString()))
+  if(due.length()==0)return null
+  val frames=feed.window(end-4000,end)
+  if(frames.isEmpty())return null
+  val start=if(frames.first().time==end)end-4000 else frames.first().time
+  node.prefs.edit().putLong(key,end).apply()
+  gate.reset()
+  return VideoClipGate.Clip(frames,start,end,"open_event_review",openEvents=due)
  }
  private fun stillnessClip(frame:ContinuousCamera.Frame):VideoClipGate.Clip?{
   if(!stillness.hasActive()||node.store.get("config/model_runtime")?.optJSONObject("value")?.optBoolean("paused")==true)return null
@@ -155,10 +170,10 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
   if(!reviewedFrameGate.hasReference)return null
   val luma=sample?:ReviewedFrameGate.luma(frame.jpeg)?:return null
   val mask=reviewedFrameMask.forFrame(region,0,64,36)
-  val zone=layout?.let{motionZones.thresholds(threshold,true)}
-  val global=zone?.global?:threshold
-  val measure:((ByteArray,ByteArray)->Double)?=if(layout!=null&&zone!=null) { a,b->motionZones.score(a,b,layout,zone,mask) } else null
-  val change=reviewedFrameGate.score(frame.time,luma,frame.score,global,mask,measure)
+  val zone=motionZones.thresholds(threshold,true)
+  val global=zone.global
+  val measure:((ByteArray,ByteArray)->Double)?=if(layout!=null) { a,b->motionZones.score(a,b,layout,zone,mask) } else null
+  val change=reviewedFrameGate.score(frame.time,luma,frame.score,global,mask,measure,settleThreshold=.035)
   if(change<=0||busy||queue.isNotEmpty()||frame.time-lastStableChangeReview<12000)return null
   val frames=feed.window(frame.time-4000,frame.time)
   if(frames.size<2)return null
@@ -226,7 +241,7 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
   val screenProbe=node.timeline.requestScreen(feed.sourceId,clip.end)
   val currentAttention=focuses.isEmpty()&&activeAttention(System.currentTimeMillis()).isNotEmpty()
   if(clip.stillness!=null&&System.currentTimeMillis()-clip.end>90000){capturedVideo?.cancel(false);return}
-  val needsEveryClip=clip.reason in listOf("stillness_review","activity_settled","stable_change_since_review","ios_tail_review")||screenProbe||focuses.isNotEmpty()||currentAttention||reoriented||
+  val needsEveryClip=clip.reason in listOf("stillness_review","activity_settled","stable_change_since_review","ios_tail_review","open_event_review")||screenProbe||focuses.isNotEmpty()||currentAttention||reoriented||
    node.timeline.sceneKnowledge.manualSince(feed.sourceId)>0
   if(!exerciseGate.shouldAnalyze(clip.start,clip.end,peak,needsEveryClip)){
    capturedVideo?.cancel(false)
@@ -236,7 +251,7 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
   node.record("video_gate",JSONObject().put("camera",feed.sourceId).put("started_ms",clip.start).put("ended_ms",clip.end).put("reason",clip.reason).put("frames",selected.size).put("peak_change",peak).put("reference_change",clip.referenceChange).put("reference_at_ms",clip.referenceAt).put("change_threshold",clip.threshold).put("required_motion_frames",2))
   val synced=node.store.get("observations/latest/"+feed.sourceId)?.optJSONObject("value")?.takeIf{it.optString("camera")==feed.sourceId};val syncedAt=runCatching{Instant.parse(synced?.optString("at")).toEpochMilli()}.getOrDefault(0L);if(syncedAt>previousAt){previous=synced;previousAt=syncedAt}
   val audio=capturedAudio;val audioMeta=JSONObject(audio.toString()).apply{remove("wav")}
-  val compact=exerciseGate.compactReview
+  val compact=exerciseGate.compactReview&&!needsEveryClip
   val pose=node.store.get("scene/pose/"+feed.sourceId)?.optJSONObject("value")?.optLong("revision")?:0L
   if(reoriented)personTrack.clear()
   val personAnchors=personTrack.candidates(clip.start,pose){id->
@@ -255,6 +270,11 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
   context.put("first_frame_objects",objectAnalysis.hints)
   node.householdAssist.context(feed.sourceId).takeIf{it.length()>0}?.let{context.put("household_followups",it)}
   node.householdAssist.lightContext(feed.sourceId).takeIf{it.length()>0}?.let{context.put("controllable_lights",it)}
+  if(clip.reason=="open_event_review"){
+   val due=clip.openEvents?:JSONArray(node.meshKernel.call("openVideoEventReview",JSONArray().put(JSONArray(ongoingEvents)).put(feed.sourceId).put(clip.end).put(0).toString()))
+   if(due.length()==0)return
+   context.put("open_event_review",due)
+  }
   if(clip.reason in listOf("activity_settled","stable_change_since_review","ios_tail_review"))context.put("activity_settled_check",true)
   clip.stillness?.let{context.put("stillness_review",it)}
   stillness.context().takeIf{it.length()>0}?.let{context.put("active_stillness",it)}

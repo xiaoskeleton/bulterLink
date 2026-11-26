@@ -15,21 +15,36 @@ test('the local weighted gate filters screen motion and preserves a concentrated
  const baseline=Buffer.alloc(2304,100);
  const layout=rules.buildMotionLayout(zones,[{bbox_2d:body},{bbox_2d:zones[1].bbox_2d}]);
  const tail=rules.motionZoneThresholds(.02,true);
- assert.equal(tail.global,.03);
- assert.equal(tail.event,.18);
+ assert.equal(tail.global,.18);
+ assert.equal(tail.event,.62);
  assert.equal(rules.motionZoneThresholds(.02,false).event,.22);
- const tv=Buffer.from(baseline),person=Buffer.from(baseline);
+ const tv=Buffer.from(baseline),person=Buffer.from(baseline),movement=Buffer.from(baseline);
  for(let y=4;y<14;y++)for(let x=6;x<19;x++)tv[y*64+x]=160;
  const actor=layout.areas.find(area=>area.role==='event');
  for(const pixel of actor.cells.slice(0,Math.ceil(actor.cells.length*.20)))person[pixel]=160;
  assert.ok(measureMotionZones(baseline,tv,layout,tail).score<tail.global);
- assert.ok(measureMotionZones(baseline,person,layout,tail).score>=tail.global);
+ assert.ok(measureMotionZones(baseline,person,layout,tail).score<tail.global);
+ for(const pixel of actor.cells)movement[pixel]=160;
+ for(let y=14;y<27;y++)for(let x=28;x<55;x++)movement[y*64+x]=160;
+ assert.ok(measureMotionZones(baseline,movement,layout,tail).score>=tail.global);
  assert.ok(measureMotionZones(baseline,person,layout,rules.motionZoneThresholds(.02,false)).score<tail.global);
  const guard=new ReviewedFrameGate();
  guard.remember({time:1000,luma:baseline});
  const zoneMeasure=(old,now)=>measureMotionZones(old,now,layout,tail);
- for(const time of [1100,2100,3100])assert.equal(guard.score({time,luma:person,score:0},tail.global,null,{zoneMeasure}),0);
- assert.ok(guard.score({time:4100,luma:person,score:0},tail.global,null,{zoneMeasure})>=tail.global);
+ for(const time of [1100,2100,3100])assert.equal(guard.score({time,luma:movement,score:0},tail.global,null,{zoneMeasure}),0);
+ assert.ok(guard.score({time:4100,luma:movement,score:0},tail.global,null,{zoneMeasure})>=tail.global);
+});
+
+test('a stale open event gets a ten minute review only on its current camera',()=>{
+ const now=2_000_000;
+ const events=[
+  {id:'ongoing',camera:'study',last_seen_ms:now-600_000},
+  {id:'recent',camera:'study',last_seen_ms:now-599_999},
+  {id:'transferred',camera:'hall',last_seen_ms:now-900_000},
+ ];
+ assert.deepEqual(rules.openVideoEventReview(events,'study',now,0),['ongoing']);
+ assert.deepEqual(rules.openVideoEventReview(events,'study',now,now-599_999),[]);
+ assert.deepEqual(rules.openVideoEventReview(events,'study',now,now-600_000),['ongoing']);
 });
 
 test('refresh tracks from each reviewed frame, retain last verified location briefly and clear on end or camera move',()=>{

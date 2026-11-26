@@ -59,6 +59,9 @@
  .center-dialog.standard-device-dialog>.dialog-heading .drawer-close{grid-column:2}
  .center-dialog.standard-device-dialog>.dialog-heading>.terminal-detail-tabs{grid-row:2;grid-column:1/-1}
  .device-detail-fields .range-control{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 8px}
- .device-detail-fields .range-control input[type=range]{grid-row:2;grid-column:1/-1;width:100%}
+ .device-detail-fields .range-control .device-range-track{grid-row:2;grid-column:1/-1;width:100%}
  .device-detail-fields .range-control output{grid-row:1;grid-column:2}
 }
+
+.device-range-track{display:flex;align-items:center;flex:1;min-width:0;touch-action:pan-y}
+.device-range-track input[type=range]{pointer-events:none;flex:1;width:100%;margin:0}

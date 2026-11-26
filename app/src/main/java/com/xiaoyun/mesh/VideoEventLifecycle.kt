@@ -108,6 +108,7 @@ class VideoEventLifecycle(private val node:MeshNode){
     (if(fresh)title.isEmpty() else old==null||id !in permitted||id in seen)){
     lowUpdatesOnly=false;continue
    }
+   if(old!=null&&old.optString("camera")!=camera&&node.meshKernel.call("videoEventInView",JSONArray().put(op).put(old).put(camera).put(analysis.optJSONArray("sightings")).toString())!="true"){lowUpdatesOnly=false;continue}
    seen.add(id)
    val offset=op.optDouble("offset_ms").takeIf{it.isFinite()}?.coerceIn(0.0,(clip.end-clip.start).toDouble())
    val observed=offset?.let{clip.start+kotlin.math.round(it).toLong()}?:clip.end

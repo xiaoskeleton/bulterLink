@@ -83,6 +83,7 @@ export function applyVideoEvents(node,analysis,clip,observationKey,offered,objec
   const title=text(op?.title,80),detail=text(op?.detail,300);
   if(!['create','instant','update','end'].includes(action)||!priorities.includes(op?.importance)||!detail||
     (fresh?!title:!old||!permitted.has(id)||seen.has(id))){lowUpdatesOnly=false;continue;}
+  if(old&&!rules.videoEventInView(op,old,clip.camera,analysis.sightings)){lowUpdatesOnly=false;continue;}
   seen.add(id);
   const observed_ms=Number.isFinite(op.offset_ms)?Math.round(clip.start+Math.max(0,Math.min(clip.end-clip.start,op.offset_ms))):clip.end;
   if(old&&observed_ms<old.observed_ms){lowUpdatesOnly=false;continue;}

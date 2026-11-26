@@ -195,6 +195,53 @@ function devicePowerButton(device,power,perform){
  }
  control.append(button,status);paint();return control;
 }
+function touchDeviceRange(input){
+ const track=el('span',undefined,'device-range-track');
+ input.before(track);
+ track.append(input);
+ let drag;
+ function preview(x){
+  const bounds=input.getBoundingClientRect();
+  const fraction=Math.min(1,Math.max(0,(x-bounds.left)/bounds.width));
+  const step=Number(input.step),min=Number(input.min),max=Number(input.max);
+  const value=min+Math.round((max-min)*fraction/step)*step;
+  input.value=String(Math.min(max,value));
+  input.dispatchEvent(new Event('input',{bubbles:true}));
+ }
+ track.addEventListener('pointerdown',event=>{
+  if(event.button!==0||input.disabled||drag)return;
+  event.preventDefault();
+  drag={id:event.pointerId,x:event.clientX,y:event.clientY,value:input.value,direction:null};
+  if(event.pointerType==='mouse')input.focus({preventScroll:true});
+  track.setPointerCapture(event.pointerId);
+ });
+ function direction(event){
+  if(drag.direction)return drag.direction;
+  const dx=Math.abs(event.clientX-drag.x),dy=Math.abs(event.clientY-drag.y);
+  if(Math.max(dx,dy)>=8)drag.direction=dy>=dx?'vertical':'horizontal';
+  return drag.direction;
+ }
+ track.addEventListener('pointermove',event=>{
+  if(drag?.id===event.pointerId&&direction(event)==='horizontal')preview(event.clientX);
+ });
+ track.addEventListener('pointerup',event=>{
+  if(drag?.id!==event.pointerId)return;
+  const old=drag.value,vertical=direction(event)==='vertical';
+  drag=null;
+  if(vertical)return;
+  preview(event.clientX);
+  if(input.value!==old)input.dispatchEvent(new Event('change',{bubbles:true}));
+ });
+ const cancel=event=>{
+  if(drag?.id!==event.pointerId)return;
+  input.value=drag.value;
+  drag=null;
+  input.dispatchEvent(new Event('input',{bubbles:true}));
+ };
+ track.addEventListener('pointercancel',cancel);
+ track.addEventListener('lostpointercapture',cancel);
+ track.addEventListener('click',event=>event.preventDefault());
+}
 function addDeviceControl(parent,device,control,{compact=false,perform,allowWrites=true}={}){
  const label=control.label||control.key;
  if(control.kind==='reading'||!allowWrites||!control.available){
@@ -217,6 +264,7 @@ function addDeviceControl(parent,device,control,{compact=false,perform,allowWrit
  }
  if(control.kind==='range'){
   const slider=appendRange(parent,label,control.value,control.range,v=>change(slider,v),control.unit);
+  touchDeviceRange(slider);
   return;
  }
  if(control.kind==='enum'){

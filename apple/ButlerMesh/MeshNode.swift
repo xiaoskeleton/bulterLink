@@ -158,6 +158,7 @@ final class MeshNode {
         }
         media.gateConfig = { [weak self] in self?.videoConfig() ?? [:] }
         media.onSpeech = { [weak self] pieces, pcm, at in await self?.processSpeech(pieces, pcm: pcm, start: at) }
+        media.openEventReviewDue = { [weak self] at in self?.openEventReviewDue(at) ?? false }
         media.onClip = { [weak self] frames, from, to, reason in await self?.sendClip(frames, from: from, to: to, reason: reason) ?? false }
         media.saveVoice = { [weak self] member, embedding, pcm, at in try self?.saveVoice(member, embedding, pcm: pcm, at: at) }
         media.onRecording = { [weak self] segment in self?.indexRecording(segment) }
@@ -1400,6 +1401,31 @@ final class MeshNode {
             ?? live.first { $0.1.resources["household_assist_host"] as? String == "android" }?.0
     }
 
+    private func openEventReviewDue(_ at: Int64) -> Bool {
+        do {
+            let last = try store.metadata("open-event-review")?["at"] as? NSNumber
+            guard at - (last?.int64Value ?? 0) >= 600_000 else { return false }
+            let current = try store.prefix("life/event-current/", limit: 256)
+            var latest: [String: Fields] = [:]
+            for case let row as Fields in current.values {
+                guard let event = row["id"] as? String, let camera = row["camera"] as? String,
+                      let observed = (row["observed_ms"] as? NSNumber)?.int64Value,
+                      observed <= at, at - observed <= 86_400_000 else { continue }
+                let previous = latest[event]
+                let previousAt = (previous?["observed_ms"] as? NSNumber)?.int64Value ?? 0
+                if observed > previousAt || (observed == previousAt && camera > (previous?["camera"] as? String ?? "")) {
+                    latest[event] = row
+                }
+            }
+            for (event, row) in latest where row["camera"] as? String == id {
+                guard let observed = (row["observed_ms"] as? NSNumber)?.int64Value,
+                      at - observed >= 600_000, try store.value("life/event-ended/" + event) == nil else { continue }
+                return true
+            }
+        } catch { return false }
+        return false
+    }
+
     private func sendClip(_ frames: [CaptureFrame], from: Int64, to: Int64, reason: String) async -> Bool {
         guard running, let peer = live.first(where: {
             $0.1.resources["ios_capture_analysis"] as? Bool == true && $0.1.resources["vision"] as? Bool == true
@@ -1409,7 +1435,9 @@ final class MeshNode {
         }]
         do {
             let reply = try await call(peer.0, "/resource", ["capability":"capture.ios.clip","payload":payload], timeout:6)
-            return reply["accepted"] as? Bool == true
+            let accepted = reply["accepted"] as? Bool == true
+            if accepted && reason == "open_event_review" { try? store.save("open-event-review", ["at": to]) }
+            return accepted
         } catch {
             if running { try? writeEvent("ios_video_error",["error":error.localizedDescription,"camera":id]) }
             return false

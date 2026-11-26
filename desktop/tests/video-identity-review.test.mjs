@@ -23,7 +23,7 @@ test('one targeted review considers alternative members and distinguishes confir
 });
 
 test('a continuing event preserves its unique people and objects unless a change is evidenced',()=>{
- const offered=[{id:'event-a',camera:'previous-camera',member_id:'known',objects:[{id:'cup-a',name:'水杯'}]}];
+ const offered=[{id:'event-a',camera:'next-camera',member_id:'known',objects:[{id:'cup-a',name:'水杯'}]}];
  const base={sightings:[{kind:'person',member_id:'different',confidence:.91},
   {kind:'object',name:'水杯',visible:true,identity:'new',confidence:.94}],event_operations:[{action:'update',event_id:'event-a'}]};
  const people={known:'原人员'};
@@ -37,6 +37,19 @@ test('a continuing event preserves its unique people and objects unless a change
  assert.deepEqual(rules.applyVideoEventContinuity(changed,offered,'next-camera',people),[]);
  assert.equal(changed.sightings[1].object_id,undefined);
  assert.deepEqual(rules.continuingVideoObjects(changed.event_operations[0],offered[0].objects,[{id:'cup-b',name:'水杯'}]),[{id:'cup-b',name:'水杯'}]);
+});
+
+test('a remote event cannot rename a local person or close from an unrelated view',()=>{
+ const event={id:'event-a',camera:'living-room',member_id:'other'};
+ const op={action:'update',event_id:event.id};
+ const local={kind:'person',member_id:'resident',confidence:.91};
+ const analysis={sightings:[local],event_operations:[op]};
+ assert.deepEqual(rules.applyVideoEventContinuity(analysis,[event],'study',{other:'其他成员'}),[]);
+ assert.equal(local.member_id,'resident');
+ assert.equal(rules.videoEventInView(op,event,'study',[local]),false);
+ const arrival={kind:'person',member_id:'other',confidence:.91,person_track:'entered'};
+ assert.equal(rules.videoEventInView(op,event,'study',[arrival]),true);
+ assert.equal(rules.videoEventInView({...op,action:'end'},event,'study',[arrival]),false);
 });
 
 test('ambiguous head boxes and off-frame object boxes are removed without discarding identity',()=>{

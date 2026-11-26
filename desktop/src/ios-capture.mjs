@@ -1,5 +1,6 @@
 import rules from '../../app/src/main/assets/core/mesh-rules.js';
 import {Media} from './media.mjs';
+import {activeVideoEvents} from './video-event-lifecycle.mjs';
 
 export async function receiveIOSClip(node, payload, sender) {
  const peer=node.mesh.live().find(peer=>peer.id===sender);
@@ -29,8 +30,11 @@ export async function receiveIOSClip(node, payload, sender) {
   node.iosCapture.set(sender,entry);
  }
  if(entry.job||end<=entry.end)return {accepted:false};
+ const reason=['stable_change_since_review','open_event_review'].includes(payload.reason)?payload.reason:'ios_foreground';
+ const openEvents=reason==='open_event_review'?rules.openVideoEventReview(activeVideoEvents(node.store,sender,end),sender,end,0):undefined;
+ if(openEvents&&!openEvents.length)return {accepted:false};
  entry.end=end;
- entry.job=entry.media.analyze(attention,{frames,start,end,reason:payload.reason==='stable_change_since_review'?'stable_change_since_review':'ios_foreground',remoteKeyframes:true},
+ entry.job=entry.media.analyze(attention,{frames,start,end,reason,openEvents,remoteKeyframes:true},
   {meta:{audio_present:false,reason:'not_attached'}})
   .catch(error=>{if(node.running)node.record('video_error',{camera:sender,error:error.message})})
   .finally(()=>{entry.job=null});

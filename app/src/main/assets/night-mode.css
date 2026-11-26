@@ -1,3 +1,4 @@
+#standby:not([hidden]){z-index:70;touch-action:none}
 #standby.night-white{background:#fff!important;display:block}
 #standby.night-black{background:#000!important;display:block}
 #standby.night-white[hidden],#standby.night-black[hidden]{display:none!important}

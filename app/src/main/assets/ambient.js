@@ -208,6 +208,20 @@ setInterval(async()=>{
  if(standbyMode==='thermometer'&&Date.now()-standbyEnvironmentAt>=15000){const surface=panel.querySelector('.ambient-environment');if(surface)void refreshStandbyEnvironment(surface)}
  if(standbyMode==='eyes'&&!['thinking','speaking','listening'].includes(document.body?.dataset?.voice)&&Date.now()>=faceNext){panel.dataset.mood=faceActions[faceAction++%faceActions.length];faceNext=Date.now()+4000+(faceAction%3)*1200}
 },700);
+const standbyScreen=$('#standby');
+let wakeGesture=false;
+window.addEventListener('pointerdown',event=>{
+ wakeGesture=!standbyScreen.hidden;
+ if(wakeGesture)event.stopImmediatePropagation();
+},true);
+window.addEventListener('click',event=>{
+ if(!wakeGesture&&standbyScreen.hidden)return;
+ wakeGesture=false;
+ event.stopImmediatePropagation();
+ event.preventDefault();
+ if(!standbyScreen.hidden)standbyScreen.onclick?.();
+},true);
+
 const previousHomeEvent=window.homeEvent;
 window.homeEvent=event=>{previousHomeEvent(event);if(event.type==='voice_stage'){document.body.dataset.voice=event.stage;$('#standby').dataset.mood=event.stage==='thinking'?'focused':event.stage==='speaking'?'laugh':'calm'}if(event.type==='listening'){document.body.dataset.voice=Number(event.until)>Date.now()?'listening':'idle';$('#standby').dataset.mood='curious'}};
 

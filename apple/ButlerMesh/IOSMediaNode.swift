@@ -60,6 +60,8 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
     private var requestedAudio = false
     private(set) var error: String?
     var changed: (() -> Void)?
+    var openEventReviewDue: ((Int64) -> Bool)?
+    private var lastOpenEventCheck: Int64 = 0
     var onClip: (([CaptureFrame], Int64, Int64, String) async -> Bool)?
     var onSpeech: (([SpeechPiece], Data, Int64) async -> Void)?
     var saveVoice: ((String, [Float], Data, Int64) throws -> Void)?
@@ -243,29 +245,40 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
                 score = zoneScore(previous, frame, layout, thresholds)
                 policy["changeThreshold"] = thresholds.forProperty("global")?.toDouble()
             }
-            if let reference = reviewedFrame,
-               let thresholds = sensors?.invokeMethod("motionZoneThresholds", withArguments: [base, true]) {
-                let threshold = thresholds.forProperty("global")?.toDouble() ?? 0.03
-                if zoneScore(reference, frame, layout, thresholds) >= threshold {
-                    if let candidate = settleCandidate, frame.time - lastSettleSample <= 1500,
-                       score < threshold, zoneScore(candidate, frame, layout, thresholds) < threshold {
-                        tailReview = frame.time - candidate.time >= 3000 && frame.time - lastTailReview >= 12000
-                    } else {
-                        settleCandidate = frame
-                    }
-                    lastSettleSample = frame.time
+        }
+        if let reference = reviewedFrame,
+           let thresholds = sensors?.invokeMethod("motionZoneThresholds", withArguments: [base, true]) {
+            let threshold = thresholds.forProperty("global")?.toDouble() ?? 0.18
+            func unweightedDifference(_ old: CaptureFrame) -> Double {
+                js.objectForKeyedSubscript("MotionVision")?.invokeMethod("visualScore",
+                    withArguments: [old.luma.map { Int($0) }, frame.luma.map { Int($0) }, 64])?.toDouble() ?? 0
+            }
+            let distance = zoneLayout.map { zoneScore(reference, frame, $0, thresholds) } ?? unweightedDifference(reference)
+            if distance >= threshold {
+                if let candidate = settleCandidate, frame.time - lastSettleSample <= 1500,
+                   frame.difference < 0.035, unweightedDifference(candidate) < 0.035 {
+                    tailReview = frame.time - candidate.time >= 3000 && frame.time - lastTailReview >= 12000
                 } else {
-                    settleCandidate = nil
+                    settleCandidate = frame
                 }
+                lastSettleSample = frame.time
+            } else {
+                settleCandidate = nil
             }
         }
         let clip = gate.invokeMethod("push", withArguments: [["time": frame.time, "score": score], policy, false])?.toDictionary() as? Fields
         let firstObservation = !bootstrapped && frameRing.count >= 5 && frame.time >= nextClipAt
-        let periodic = zoneLayout == nil && bootstrapped && frame.time >= nextClipAt
-        guard !analysing, tailReview || clip != nil || firstObservation || periodic, let onClip else { return }
-        let to = tailReview ? frame.time : ((clip?["end"] as? NSNumber)?.int64Value ?? frame.time)
-        let from = tailReview ? to - 4000 : ((clip?["start"] as? NSNumber)?.int64Value ?? to - 2000)
-        if tailReview { lastTailReview = frame.time; resetGate() }
+        guard !analysing, let onClip else { return }
+        var openReview = false
+        if !tailReview && frame.time - lastOpenEventCheck >= 15_000 {
+            lastOpenEventCheck = frame.time
+            openReview = openEventReviewDue?(frame.time) == true
+        }
+        guard tailReview || openReview || clip != nil || firstObservation else { return }
+        let to = tailReview || openReview ? frame.time : ((clip?["end"] as? NSNumber)?.int64Value ?? frame.time)
+        let from = tailReview || openReview ? to - 4000 : ((clip?["start"] as? NSNumber)?.int64Value ?? to - 2000)
+        if tailReview { lastTailReview = frame.time }
+        if tailReview || openReview { resetGate() }
         let candidate = frames(from: from, to: to, limit: 6)
         guard !candidate.isEmpty else { return }
         analysing = true
@@ -273,7 +286,7 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
         Task {
             defer { analysing = false }
             let accepted = await onClip(candidate, max(from, candidate.first?.time ?? from), to,
-                                        tailReview ? "stable_change_since_review" : "visual_change")
+                                        tailReview ? "stable_change_since_review" : openReview ? "open_event_review" : "visual_change")
             guard revision == captureRevision else { return }
             if accepted {
                 reviewedFrame = candidate.last

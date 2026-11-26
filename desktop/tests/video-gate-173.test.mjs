@@ -156,12 +156,16 @@ test('one clip maintains multiple events across cameras and retains every eviden
   assert(!offered.some(row=>row.id===instant.id));
   assert.equal(offered.length,2);assert(offered.every(row=>row.camera==='study'));
   const study=offered.find(row=>row.title==='学习').id,cat=offered.find(row=>row.title==='猫活动').id;
-  assert(applyVideoEvents(n,{event_operations:[action('update','','继续阅读',study),action('update','','走过走廊',cat)]},other,'events/video/two',offered).lowUpdatesOnly);
+  const observations={sightings:[{kind:'object',object_id:'tracked-book',confidence:.93}],
+   event_operations:[action('update','','带书来到走廊继续阅读',study),action('update','','走过走廊',cat)]};
+  assert.equal(applyVideoEvents(n,observations,other,'events/video/two',offered).lowUpdatesOnly,false);
+  assert.equal(activeVideoEvents(n.store,'hall',10000).find(row=>row.id===study).camera,'hall');
+  assert.equal(activeVideoEvents(n.store,'hall',10000).find(row=>row.id===cat).camera,'study');
   const last={camera:'hall',start:11000,end:15000};
-  assert.equal(applyVideoEvents(n,{event_operations:[action('end','','离开桌前并收起书本',study),action('update','','在门边停留',cat,'normal')]},last,'events/video/three',activeVideoEvents(n.store,last.camera,last.end)).lowUpdatesOnly,false);
-  assert.deepEqual(activeVideoEvents(n.store,'study',16000).map(row=>[row.id,row.importance]),[[cat,'normal']]);
-  n.store.put('events/video/three',{kind:'video_observation',started_ms:last.start,ended_ms:last.end,analysis:{event_operations:[{action:'end',event_id:study},{action:'update',event_id:cat}]}});
-  assert.deepEqual(videoObservationEvents(n.store,'events/video/three').nodes.map(row=>[row.phase,row.importance]),[['end','low'],['update','normal']]);
+  assert.equal(applyVideoEvents(n,{event_operations:[action('end','','离开桌前并收起书本',study),action('create','猫活动','在门边停留',undefined,'normal')]},last,'events/video/three',activeVideoEvents(n.store,last.camera,last.end)).lowUpdatesOnly,false);
+  assert.deepEqual(activeVideoEvents(n.store,'study',16000).map(row=>row.importance),['low','normal']);
+  n.store.put('events/video/three',{kind:'video_observation',started_ms:last.start,ended_ms:last.end,analysis:{event_operations:[{action:'end',event_id:study},{action:'create'}]}});
+  assert.deepEqual(videoObservationEvents(n.store,'events/video/three').nodes.map(row=>[row.phase,row.importance]),[['end','low'],['start','normal']]);
   const page=readVideoEvent(n.store,{id:study,limit:2});
   assert.deepEqual(page.nodes.map(row=>[row.phase,row.camera,row.started_ms]),[['end','hall',5000],['update','hall',5000]]);
   assert.equal(readVideoEvent(n.store,{id:study,before:page.before}).nodes[0].evidence.event_key,'events/video/one');
@@ -239,7 +243,7 @@ test('external snapshots can confirm persistent change across a slow sample gap'
  const {Media}=await import('../src/media.mjs');
  const {ReviewedFrameGate}=await import('../src/video-gate.mjs');
  const camera='sparse-camera',at=60000,original=Buffer.alloc(2304,100),changed=Buffer.from(original);
- for(let y=8;y<20;y++)for(let x=44;x<52;x++)changed[y*64+x]=180;
+ for(let y=5;y<27;y++)for(let x=22;x<51;x++)changed[y*64+x]=180;
  const gate=new ReviewedFrameGate();
  gate.remember({time:1000,luma:original});
  const media={sourceId:camera,n:{inputs:{source:id=>id===camera?{}:null}},reviewedFrameGate:gate,

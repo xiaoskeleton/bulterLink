@@ -2,7 +2,7 @@ package com.xiaoyun.mesh
 import org.json.*
 /** Local gate, independent of cloud latency. Idle scenes do not create model requests. */
 class VideoClipGate internal constructor(private val kernel:MeshKernel){
- data class Clip(val frames:List<ContinuousCamera.Frame>,val start:Long,val end:Long,val reason:String,val threshold:Double=.02,val endedByQuiet:Boolean=false,val referenceChange:Double?=null,val referenceAt:Long?=null,val referenceJpeg:ByteArray?=null,val stillness:JSONArray?=null)
+ data class Clip(val frames:List<ContinuousCamera.Frame>,val start:Long,val end:Long,val reason:String,val threshold:Double=.02,val endedByQuiet:Boolean=false,val referenceChange:Double?=null,val referenceAt:Long?=null,val referenceJpeg:ByteArray?=null,val stillness:JSONArray?=null,val openEvents:JSONArray?=null)
  private val gate=kernel.newVideoGate()
  private var last=0L
  private val frames=LinkedHashMap<Long,ContinuousCamera.Frame>()

@@ -12,14 +12,14 @@ export class ReviewedFrameGate {
   this.candidate=null;
   return true;
  }
- score(frame,threshold,mask,{maxSampleGap=1500,zoneMeasure}={}){
+ score(frame,threshold,mask,{maxSampleGap=1500,zoneMeasure,settleThreshold=threshold}={}){
   if(!this.reference||frame.luma?.length!==2304||frame.time<=this.reference.time)return 0;
   const measure=(a,b)=>zoneMeasure?zoneMeasure(a,b).score:visualScore(a,b,64,mask);
   const difference=measure(this.reference.luma,frame.luma);
   if(difference<threshold){this.candidate=null;return 0}
   const candidate=this.candidate;
-  if(!candidate||frame.time-candidate.last>maxSampleGap||(maxSampleGap===1500&&(zoneMeasure?(frame.rawScore??frame.score):frame.score)>=threshold)||
-    measure(candidate.frame.luma,frame.luma)>=threshold){
+  if(!candidate||frame.time-candidate.last>maxSampleGap||(maxSampleGap===1500&&(zoneMeasure?(frame.rawScore??frame.score):frame.score)>=settleThreshold)||
+    visualScore(candidate.frame.luma,frame.luma,64,mask)>=settleThreshold){
    this.candidate={frame,last:frame.time};
    return 0;
   }

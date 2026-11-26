@@ -48,7 +48,7 @@ export class PendingPeople{
   const interrupted=analysis.occupancy==='empty'||analysis.invalid_frame===true||
    ['camera_repositioned','camera_rotated'].includes(analysis.scene_comparison?.type)||analysis.lens_obstruction?.coverage>=.5;
   const prior=this.lookup(at);
-  const validOps=(analysis.event_operations||[]).filter(op=>op&&['update','end'].includes(op.action)&&offeredEvents.some(event=>event.id===op.event_id));
+  const validOps=(analysis.event_operations||[]).filter(op=>op&&['update','end'].includes(op.action)&&offeredEvents.some(event=>event.id===op.event_id&&event.camera===this.camera));
   const replaced=validOps.filter(rules.replacedVideoPerson).map(op=>op.event_id);
   const plan=rules.pendingPersonPlan(prior.filter(track=>!track.events?.some(id=>replaced.includes(id))),rows,at,pose,interrupted,this.camera,
    offeredImages,validOps.filter(op=>!replaced.includes(op.event_id)).map(op=>op.event_id));

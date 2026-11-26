@@ -76,7 +76,7 @@ function measureMotionZones(old,current,layout,thresholds,mask,earlier){
  }
  // The existing clip state machine compares against one threshold. Map each score
  // to the same scale without applying the pixel weights a second time.
- const score=Math.max(global,activity/thresholds.activity*thresholds.global,event/thresholds.event*thresholds.global);
+ const score=global<(thresholds.minGlobal||0)?global:Math.max(global,activity/thresholds.activity*thresholds.global,event/thresholds.event*thresholds.global);
  return {score,global,activity,event};
 }
 
