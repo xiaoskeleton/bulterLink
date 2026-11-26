@@ -3,8 +3,8 @@ function terminalSourceLabel(s,id){const t=(s.terminals||[]).find(t=>t.id===id)|
 function terminalNameEditor(t={id:state.id,name:state.name}){const d=modal('终端名称'),input=field(d,'设备名称',terminalDisplayName(state,t));input.maxLength=40;d.append(el('p','用于区分同一房间中的设备，名称会同步到其他终端。','muted'),btn('保存',async()=>{await api('terminal.rename',{device:t.id,name:input.value.trim()});d.remove();await render()},'primary'));input.focus()}
 function meshTerminalStatus(t,s=state){if(!t.external&&t.online&&s.cluster?.leader===t.id)return '在线·主设备';if(t.external)return t.resources?.enabled===false?'已暂停':t.online?'持续接入':'来源未连接';return t.self?(t.online?'本机在线':'本机已停止'):t.online?'在线':t.paired||t.trusted?'离线':'等待家庭认证'}
 function renderMeshPanel(main,s){
- const listed=(s.terminals||[{id:s.id,self:true,online:s.running!==false,trusted:true,room:s.room,resources:s.resources},...(s.peers||[])]).filter(t=>t.self||t.external||t.trusted||t.paired);
- const items=[...listed,...(s.internet_terminals||[]).filter(t=>!listed.some(item=>item.id===t.id))
+ const listed=(s.terminals||[{id:s.id,self:true,online:s.running!==false,trusted:true,room:s.room,resources:s.resources},...(s.peers||[])]).filter(t=>!t.external&&(t.self||t.trusted||t.paired));
+ const items=[...listed,...(s.internet_terminals||[]).filter(t=>!t.external&&!listed.some(item=>item.id===t.id))
   .map(t=>({...t,paired:true,self:t.id===s.id,resources:t.resources||{}}))];
  const bar=main.querySelector(':scope > .section-tabs')||el('div',undefined,'section-tabs');
  if(!bar.parentNode)main.append(bar);
@@ -31,27 +31,33 @@ function renderMeshPanel(main,s){
  else list.append(el('p','暂无家庭终端','muted'));
  main.append(list);
 }
-function meshTerminalCard(s,t){const r=t.resources||{},desired=terminalCaptureState(s,t),section=el('section',undefined,'terminal-card');const head=el('div',undefined,'terminal-card-heading'),symbol=el('span',undefined,'terminal-symbol');symbol.innerHTML=terminalIcon('terminal');const title=el('div');const name=el('h3',terminalDisplayName(s,t));if(!t.external){name.classList.add('terminal-editable-name');name.title='点击修改终端名称';name.setAttribute('role','button');name.tabIndex=0;name.onclick=()=>terminalNameEditor(t);name.onkeydown=e=>{if(['Enter',' '].includes(e.key))terminalNameEditor(t)}}title.append(name,el('small',(t.room||'未设置房间')+(t.self?' · 当前终端':'')));head.append(symbol,title,el('span',meshTerminalStatus(t,s),'terminal-status '+(t.online?'online':'offline')));if(t.connection_transport==='internet')title.append(el('span','互联网','terminal-internet-tag'));section.dataset.online=String(t.online===true);section.dataset.leader=String(s.cluster?.leader===t.id);section.dataset.self=String(t.id===s.id);section.title=s.cluster?.leader===t.id?'当前协商选出的主终端':'';section.setAttribute('aria-label',(t.name||t.room||'家庭终端')+(s.cluster?.leader===t.id?'，当前主终端':''));section.append(head);const media=el('div',undefined,'terminal-media');
- bindTerminalVideo(media,s,t,(host,snapshot,terminal,available)=>{
-  const r=terminal.resources||{};
-  const desired=terminalCaptureState(snapshot,terminal);
-  if(available){
-   const image=dashboardPreviewImage(snapshot,terminal,false,true);
-   image.onclick=()=>{
-    const d=drawer(terminalSourceLabel(snapshot,terminal.id)||'终端画面');
-    d.classList.add('terminal-video-dialog');
-    bindTerminalVideo(d,snapshot,terminal,(target,value,current,ready)=>{
-     if(ready)target.append(terminalLivePicture(value,current,true));
-     else target.append(el('p','视频监控已关闭','muted'));
-    });
-   };
-   host.append(image,el('span','正在连接画面','frame-stamp'));
-  }else{
-   const message=!terminal.online?'终端离线，无法获取当前画面':
-    desired.video===false?'视频监控已关闭':r.capture?.error||'等待摄像头连接';
-   host.append(el('p',message,'muted'));
+function meshTerminalCard(s,t){
+ const section=el('section',undefined,'terminal-card terminal-video-card terminal-detail-trigger');
+ section.dataset.online=String(t.online===true);section.dataset.leader=String(s.cluster?.leader===t.id);section.dataset.self=String(t.id===s.id);
+ const head=el('div',undefined,'terminal-card-heading'),title=el('div'),name=el('h3',terminalDisplayName(s,t));
+ const rename=btn('',()=>terminalNameEditor(t),'terminal-editable-name');rename.append(name);rename.setAttribute('aria-label','修改终端名称 · '+name.textContent);
+ title.append(rename);
+ head.append(title,el('span',meshTerminalStatus(t,s),'terminal-status '+(t.online?'online':'offline')));
+ const media=el('div',undefined,'terminal-media');
+ bindTerminalVideo(media,s,t,(host,snapshot,terminal,ready)=>{
+  section.dataset.liveCamera=String(ready);
+  if(ready)host.append(dashboardPreviewImage(snapshot,terminal,false,true));
+  else{
+   const placeholder=el('div',undefined,'terminal-video-placeholder'),icon=el('span');
+   icon.innerHTML=terminalIcon('camera');
+   placeholder.append(icon,el('span',!terminal.online?'终端离线':terminalCaptureState(snapshot,terminal).video?'正在连接画面':'视频监控已关闭'));
+   host.append(placeholder);
   }
- });const feed=el('div',undefined,'terminal-feed');feed.append(media);section.append(feed);const info=el('div',undefined,'terminal-info');for(const [label,value]of [['收音',!t.online?'离线':r.voice_presence?.speaking?'正在播报':r.voice_presence?.processing?'正在处理':r.voice_presence?.listening?'等待接话':r.microphone_active===true?'持续转写':r.microphone_active===false?'已暂停':'未知'],['录像',r.capture?.state==='异常'?'异常：'+r.capture.error:r.recording?(t.external&&!r.audio_input?'持续录像 · 仅画面':'持续录像 · 含音轨'):'未在录像'],['分析',r.video_enabled&&desired.video!==false?'变化触发 · 4秒窗口':'已关闭'],['文字模型',r.agent_model||'未配置'],['视觉',r.vision_status||'未配置']]){const line=el('div');const output=el('span',value);line.append(el('small',label),output);info.append(line);if(['收音','录像','分析'].includes(label))bindTerminalCaptureView(output,t.id,snapshot=>{output.textContent=terminalCaptureMetric(label,snapshot,terminalForCapture(snapshot,t))})}section.append(info);if(!t.external){const controls=el('div',undefined,'terminal-capture-controls');for(const key of ['audio','video','sound'])controls.append(terminalCaptureIcon(s,t,key));section.append(controls)}const identity=el('small',t.id,'terminal-id');identity.title=t.id;section.append(identity);if(r.camera||r.recording||r.capture)section.append(btn('录像记录',async()=>{const q=await api('recordings.list',{device:t.id});const d=drawer(t.self?'本机录像':'来源终端录像');d.append(el('p',(q.bytes/1e9).toFixed(2)+(q.federated?' GB · 多存储节点':' / '+q.storage_gb+' GB')+' · 最多'+q.retention_days+'天'));for(const row of q.segments||[]){const entry=el('div',undefined,'recording-entry');entry.append(btn(new Date(row.started_ms).toLocaleString(window.interfaceLanguage.language())+' · '+((row.ended_ms-row.started_ms)/1000).toFixed(0)+'秒 · '+(row.bytes/1e6).toFixed(1)+'MB',async()=>{const result=await api('recordings.open',{device:row.owner_node_id||t.id,file:row.file});if(result.native_playback)return;const player=el('video');player.controls=true;player.autoplay=true;player.src=result.url;player.style.width='100%';d.prepend(recordingCaptionPlayer(player,row.device||t.id,row.started_ms))}),(()=>{const markButton=btn(row.protected?'★ 重要片段':'☆ 标记重要',async()=>{const mark=!row.protected;await api('recordings.protect',{device:row.owner_node_id||t.id,file:row.file,protected:mark});row.protected=mark;markButton.textContent=mark?'★ 重要片段':'☆ 标记重要'});return markButton})());d.append(entry)}d.append(el('small','重要片段优先保留，但仍受天数和空间上限限制，请及时导出。','muted'))}));section.classList.add('terminal-detail-trigger');section.tabIndex=0;section.setAttribute('role','group');const openDetails=()=>terminalDeviceDetails({id:t.id,name:terminalDisplayName(s,t),room:t.room,room_id:t.room_id,terminal:t});section.onclick=e=>{if(e.target.closest('button,a,input,select,video,img,.terminal-editable-name'))return;openDetails()};section.onkeydown=e=>{if(e.target===section&&['Enter',' '].includes(e.key)){e.preventDefault();openDetails()}};return section}
+ });
+ const controls=el('div',undefined,'terminal-capture-controls');
+ for(const key of ['audio','video','sound'])controls.append(terminalCaptureIcon(s,t,key));
+ section.append(media,head,controls);
+ section.tabIndex=0;section.setAttribute('role','group');section.setAttribute('aria-label',terminalDisplayName(s,t));
+ const openDetails=()=>terminalDeviceDetails({id:t.id,name:terminalDisplayName(s,t),room:t.room,room_id:t.room_id,terminal:terminalForCapture(state,t)});
+ section.onclick=e=>{if(!e.target.closest('button,a,input,select'))openDetails()};
+ section.onkeydown=e=>{if(e.target===section&&['Enter',' '].includes(e.key)){e.preventDefault();openDetails()}};
+ return section;
+}
 
 async function terminalRemoveDialog(t){const confirmation=await api('terminal.remove.preview',{device:t.id}),d=modal('确认移除终端');d.classList.add('terminal-remove-dialog');const icon=el('div','!','remove-warning-icon'),title=el('h2','将「'+confirmation.name+'」从家庭移除？'),detail=el('p',(confirmation.room?confirmation.room+' · ':'')+(confirmation.self?'这是当前终端。':'')+'移除后将停止家庭组网、语音和视频服务，且不会因自动发现再次加入。重新加入需要家庭内终端提供新的邀请。','muted'),check=el('input'),label=el('label',undefined,'remove-confirm-check');check.type='checkbox';check.setAttribute('aria-label','我确认移除这个终端');label.append(check,el('span','我确认将此终端从家庭组网中移除'));const action=btn('确认移除终端',async()=>{await api('terminal.remove',{device:t.id,token:confirmation.token,confirmed:true});d.remove();scheduleRefresh();notify('终端已从家庭组网中移除')},'danger');action.disabled=true;check.onchange=()=>action.disabled=!check.checked;d.append(icon,title,detail,el('p','家庭中已有的历史记录和资料将继续保留。','remove-history-note'),label,toolbar(btn('取消',()=>d.remove()),action));return d}
 function removedHouseholdPage(main,s){document.body.classList.add('household-removed');document.querySelectorAll('.modal-layer').forEach(n=>n.remove());const dialog=el('section',undefined,'removed-family-dialog');dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label','已从家庭组网中移出');const mark=el('i');mark.innerHTML=terminalIcon('terminal');dialog.append(mark,el('h1','已从家庭组网中移出'),el('p','此终端已停止家庭服务。原家庭资料会隔离备份，不会带入新的家庭。','muted'));for(const [mode,label]of [['create','初始化新的家庭'],['join','重新加入组网']])dialog.append(btn(label,async()=>{await api('household.reset',{mode});current='总览';await render({snapshot:await api('state'),force:true})},mode==='join'?'primary':''));main.append(dialog)}
@@ -80,6 +86,7 @@ function clearTerminalPreview(image){
   previewReaders.delete(image);
  }
  image.removeAttribute('src');
+ image.removeAttribute('data-preview-ready');
 }
 function attachTerminalPreview(image,source){
  clearTerminalPreview(image);
@@ -206,7 +213,7 @@ function dashboardPreviewImage(s,t,large=false,lazy=false){
    terminalCardPreviewObserver.observe(image);
   }else attachTerminalPreview(image,source);
  }
- image.onload=()=>{const stamp=image.parentElement?.querySelector('.frame-stamp');if(stamp)stamp.textContent='实时画面'};
+ image.onload=()=>{image.dataset.previewReady='true';const stamp=image.parentElement?.querySelector('.frame-stamp');if(stamp)stamp.textContent='实时画面'};
  return image;
 }
 

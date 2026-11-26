@@ -99,6 +99,7 @@ internal class InternetClient(activity: Activity, private val node: MeshNode) {
         check(profile.contains("approved")) { "家庭终端尚未通过授权" }
         val active = MeshService.node ?: node
         check(active.running) { "请先启动本机管家服务" }
+        active.localModels.prepareSpeechDefaults()
         if (operation == "device.capture.preview") return active.capture.frame(false)
         if (operation == "device.capture.set") {
             if (change.optBoolean("video")) check(active.app.checkSelfPermission(android.Manifest.permission.CAMERA) ==

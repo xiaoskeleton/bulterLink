@@ -218,13 +218,13 @@ function householdRoomNavigation(quick,list,groups,key){
  list.addEventListener('scroll',update,{passive:true});
 }
 async function devicesPage(main,s,known){
- const [inventory,catalog]=await Promise.all([known||api('devices'),api('rooms.list')]);
- const devices=(inventory.devices||[]).filter(d=>d.source!=='mesh-terminal'&&!d.terminal);
+ const inventory=(!known&&cachedDeviceInventory(s))||await readDashboardInventory(s,known);
+ const devices=householdDeviceInventory(inventory,s).filter(d=>d.source!=='mesh-terminal'&&!d.terminal);
  const quick=el('div',undefined,'room-quick-nav'),list=el('div',undefined,'device-room-list'),bar=el('div',undefined,'devices-toolbar');
  list.dataset.scrollKey='devices-rooms';
  const account=btn('',deviceAccessPanel,'device-account-button');
  account.innerHTML=terminalIcon('connect');account.append(el('span','设备接入'));account.setAttribute('aria-label','设备接入');bar.append(quick,account);
- const sections=householdRoomGroups(devices,catalog.rooms||[],{includeEmpty:true}).map(room=>{
+ const sections=householdRoomGroups(devices,inventory.rooms||[],{includeEmpty:true}).map(room=>{
   const {section,title}=householdRoomSection(room);
   title.append(btn('管理房间',()=>terminalGo('房间')));
   const grid=el('div',undefined,'room-device-grid');

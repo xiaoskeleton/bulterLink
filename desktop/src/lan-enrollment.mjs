@@ -223,7 +223,9 @@ export class LanEnrollment {
   const reverse=this.n.store.value('mesh/internet-links/'+id);
   const member=this.n.store.value('mesh/members/'+(reverse?.gateway_id||id));
   if(member?.access!=='internet'||member.status!=='active')return false;
-  return reverse?this.clientPresence.has(id)&&!this.n.membership.removed(id)&&!this.n.mesh.live().some(peer=>peer.id===id):!member.lan_node;
+  const recent=this.clientPresence.get(id);
+  return !!recent&&Date.now()-recent.seen<25000&&!this.n.membership.removed(id)&&
+    !this.n.mesh.live().some(peer=>peer.id===id);
  }
  pollClientCapture(proof,query){
   const id=this.clientIdentity(proof).id, row=this.clientPresence.get(id), now=Date.now();
@@ -299,8 +301,10 @@ export class LanEnrollment {
   return {id,name:this.n.store.value('terminal-labels/'+id)?.name||member?.name||'家庭终端'};
  }
  internetTerminals(){
+  const lan=new Set(this.n.mesh.live().map(peer=>peer.id));
   return Object.values(this.n.store.prefix('mesh/members/',500))
-      .filter(row=>row.access==='internet'&&row.status==='active'&&(!row.lan_node||!this.n.membership.removed(row.lan_node))).map(({id:gatewayId,name,lan_node})=>{
+      .filter(row=>row.access==='internet'&&row.status==='active'&&!lan.has(row.lan_node||row.id)&&
+        (!row.lan_node||!this.n.membership.removed(row.lan_node))).map(({id:gatewayId,name,lan_node})=>{
     const id=lan_node||gatewayId;
     const recent=this.clientPresence.get(id);
     const online=!!recent&&Date.now()-recent.seen<25000;

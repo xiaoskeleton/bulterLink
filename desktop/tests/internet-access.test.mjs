@@ -167,6 +167,14 @@ test('Internet access uses terminal admission and removal without joining the co
     assert.deepEqual([...node.mesh.members],['home',id]);
     assert.equal((await exchange(packet('connect.status'))).status,'joined');
     assert.equal(node.enrollment.internetTerminals()[0].id,id);
+    const originalLive=node.mesh.live;
+    node.mesh.live=()=>[{id}];
+    assert.equal(node.enrollment.isInternetClient(id),false);
+    assert.equal(node.enrollment.internetTerminals().some(row=>row.id===id),false);
+    node.mesh.live=originalLive;
+    node.enrollment.clientPresence.get(id).seen=Date.now()-26000;
+    assert.equal(node.enrollment.isInternetClient(id),false);
+    assert.equal(node.enrollment.internetTerminals()[0].connection_transport,undefined);
     const {token}=node.membership.preview({device:id});
     await node.membership.remove({device:id,token,confirmed:true});
     assert.equal((await request('/api',{session,data:{operation:'overview'}})).status,401);

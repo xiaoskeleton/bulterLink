@@ -243,16 +243,25 @@ function addDeviceControl(parent,device,control,{compact=false,perform,allowWrit
  parent.append(button);
 }
 
-function deviceCameraLiveSection(device,snapshot){
+function deviceCameraSource(device,snapshot){
+ if(device.cameraSource){
+  return {id:device.cameraSource,name:device.name,external:true,online:false,resources:{camera:true}};
+ }
  const did=String(device.did||device.id),xiaomi=deviceIsMiot(device);
  const inputs=snapshot.data?.['config/inputs']?.sources||[];
  const configured=inputs.find(source=>xiaomi?String(source.xiaomiDid||'')===did:source.id===did);
  const id=configured?.id||(xiaomi?'xiaomi-camera-'+did:did);
  const known=snapshot.terminals?.find(terminal=>terminal.external&&terminal.id===id);
  if(!known&&!configured&&devicePresentation(device).kind!=='camera')return null;
- const fallback={id,name:device.name,external:true,online:false,resources:{camera:true}};
- return terminalLiveSection(snapshot,fallback,(target,current,terminal)=>{
-  const registered=current.terminals?.some(item=>item.external&&item.id===id);
+ return {id,name:device.name,external:true,online:false,resources:{camera:true}};
+}
+
+function deviceCameraLiveSection(device,snapshot){
+ const source=deviceCameraSource(device,snapshot);
+ if(!source)return null;
+ const did=String(device.did||device.id),xiaomi=deviceIsMiot(device);
+ return terminalLiveSection(snapshot,source,(target,current,terminal)=>{
+  const registered=current.terminals?.some(item=>item.external&&item.id===source.id);
   const paused=terminal.resources?.enabled===false;
   const message=el('p',paused?'监控画面已暂停。':registered?'正在等待取流终端提供画面。':'监控画面尚未接入。','muted');
   target.append(message);

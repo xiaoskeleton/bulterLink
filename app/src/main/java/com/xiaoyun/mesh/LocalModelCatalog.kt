@@ -18,6 +18,7 @@ class LocalModelCatalog(private val node: MeshNode) {
   (0 until data.length()).map { data.getJSONObject(it) }
  }
  private val jobs = ConcurrentHashMap<String, JSONObject>()
+ @Volatile private var nextSpeechPreparation = 0L
  private val memory by lazy {
   ActivityManager.MemoryInfo().also { node.app.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }.totalMem
  }
@@ -83,6 +84,29 @@ class LocalModelCatalog(private val node: MeshNode) {
   else -> node.speech.asrModelId == id
  }
 
+ fun prepareSpeechDefaults() {
+  val now = android.os.SystemClock.elapsedRealtime()
+  if (!node.running || now < nextSpeechPreparation ||
+      !node.app.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_MICROPHONE)) return
+  nextSpeechPreparation = now + 120_000
+  for (id in listOf("vad-builtin", "sensevoice-builtin", "speakers-builtin")) {
+   if (released(id)) continue
+   val entry = catalog.firstOrNull { it.optString("id") == id } ?: continue
+   if (installed(entry) && (id != "sensevoice-builtin" || node.speech.asr != null ||
+       node.prefs.getString("activeAsrPack", "").orEmpty().isNotBlank())) continue
+   runCatching { submit(JSONObject().put("id", id).put("adjust", false)
+     .put("prepareOnly", id == "sensevoice-builtin" && node.prefs.getString("activeAsrPack", "").orEmpty().isNotBlank()), true) }
+  }
+ }
+
+ fun speechCaptureReady(): Boolean {
+  val voice = node.store.get("config/voice")?.optJSONObject("value")
+  val vad = voice?.optString("vadEngine", "silero") == "rms" || released("vad-builtin") ||
+      File(root, "vad/silero_vad.onnx").isFile
+  val asr = node.prefs.getString("activeAsrPack", "").orEmpty().ifBlank { "sensevoice-builtin" }
+  return vad && (node.speech.asr != null || released(asr))
+ }
+
  fun list(): JSONObject = JSONObject().put("platform", "android").put("entries", JSONArray(catalog.map { entry ->
   val id = entry.getString("id")
   val installed = installed(entry)
@@ -117,7 +141,7 @@ class LocalModelCatalog(private val node: MeshNode) {
      check(node.running) { "管家已停止" }
      val wasReleased = released(id)
      markReleased(id, false)
-     try { activate(entry, input) }
+     try { if (!input.optBoolean("prepareOnly")) activate(entry, input) }
      catch (error: Exception) { markReleased(id, wasReleased); throw error }
     }
     jobs.remove(id)
@@ -210,6 +234,7 @@ class LocalModelCatalog(private val node: MeshNode) {
     val former = node.prefs.getString("activeAsrPack", "").orEmpty()
     try {
      node.modelPacks.activate(JSONObject().put("id", id))
+     node.health.remove("asr")
     } catch (error: Exception) {
      if (node.speech.asr == null && (former.isNotBlank() || id != "sensevoice-builtin")) runCatching { node.speech.loadAsr(former) }
      throw error

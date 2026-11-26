@@ -312,7 +312,7 @@ async function entityRelationPanel(parent,anchor){
    const d=modal(name.textContent+' · '+title,{stack:true});
    const stage=el('figure',undefined,'relation-photo-stage'),picture=el('img',undefined,'relation-photo-full');
    const status=el('p','','muted');status.hidden=true;
-   picture.alt=title;stage.append(picture);d.append(stage,status);
+   picture.alt=title;watchMediaLoading(stage,picture);stage.append(picture);d.append(stage,status);
    try{
     const {src,box,at_ms}=await loadOriginal();
     if(!d.isConnected)return;
@@ -327,14 +327,15 @@ async function entityRelationPanel(parent,anchor){
     else status.remove();
    }catch{
     status.hidden=false;
-    if(preview){picture.src=preview;status.textContent='本机暂无原图，显示缩略图';}
-    else status.textContent='原图暂不可用';
+    if(preview){stage.setAttribute('data-media-loading','');picture.src=preview;status.textContent='本机暂无原图，显示缩略图';}
+    else{stage.removeAttribute('data-media-loading');picture.setAttribute('data-media-failed','');status.textContent='原图暂不可用';}
    }
   }
   function addPhoto(title,loadPreview,loadOriginal){
    const photo=el('img');photo.alt=title;photo.loading='lazy';
    const tile=btn('',()=>viewPhoto(title,loadOriginal,photo.src),'relation-photo-tile');
    tile.setAttribute('aria-label',title);
+   watchMediaLoading(tile,photo);
    tile.append(photo);gallery.append(tile);
    photo.onerror=()=>tile.remove();
    return async()=>{try{if(tile.isConnected)photo.src=await loadPreview()}catch{tile.remove()}};

@@ -87,8 +87,12 @@ function terminalEnvironment(devices,rooms,s){
  });
 }
 let dashboardInventoryCache;
+function cachedDeviceInventory(s){
+ return dashboardInventoryCache?.id===s.id&&Date.now()-dashboardInventoryCache.at<30000?dashboardInventoryCache.data:null;
+}
 async function readDashboardInventory(s,known){
  let result=known?.rooms?known:null;
+ if(!result&&known&&cachedDeviceInventory(s))result={...known,rooms:cachedDeviceInventory(s).rooms};
  if(!result&&s.desktop){
   try{result=await api('dashboard.snapshot')}catch(error){if(!/未实现|未知|unsupported/i.test(error.message))throw error}
  }
@@ -134,7 +138,7 @@ async function terminalHome(main,s,knownDevices){
  const candidates=devices.filter(device=>!inRoom(device)&&householdRoomId(device,rooms));
  const arrange=view.id&&(shown.length||candidates.length)?homeDashboardLayoutButton(view,ordered,hidden,extras,candidates,rooms,inRoom):null;
  const visible=ordered.filter(device=>!hidden.has(homeDashboardDeviceId(device)));
- if(arrange)homeDashboardDrag(grid,view,ordered,hidden,extras,inRoom,visible,arrange);
+ if(arrange)homeDashboardDrag(grid,view,ordered,hidden,extras,inRoom,visible);
  else for(const device of visible)grid.append(homeDeviceCard(device));
  if(shown.length&&!visible.length){
   const empty=el('div',undefined,'dashboard-layout-empty');
@@ -193,12 +197,28 @@ function homeDashboardThumbnails(grid,devices,roomId){
  queue();return strip;
 }
 function homeDashboardInventory(inventory,s){
- const devices=[...(inventory.devices||[])], ids=new Set(devices.map(homeDashboardDeviceId));
+ const devices=householdDeviceInventory(inventory,s), ids=new Set(devices.map(homeDashboardDeviceId));
  for(const terminal of s.internet_terminals||[]){
   if(ids.has(terminal.id))continue;
   devices.push({id:terminal.id,name:terminal.name,room:terminal.room,room_id:terminal.room_id,
    source:'mesh-terminal',state:terminal.online?'在线':'unavailable',connectivity:terminal.online?'online':'offline',
    terminal:{...terminal,resources:terminal.resources||{capture_supported:false}}});
+ }
+ return devices;
+}
+function householdDeviceInventory(inventory,s){
+ const external=(s.terminals||[]).filter(t=>t.external);
+ const ids=new Set(external.map(t=>t.id));
+ const devices=(inventory.devices||[]).filter(d=>!d.terminal?.external&&!(d.source==='mesh-terminal'&&ids.has(d.id)));
+ const xiaomi=new Map(devices.filter(deviceIsMiot).map(d=>['xiaomi-camera-'+String(d.did||d.id),d]));
+ const inputs=new Map((s.data?.['config/inputs']?.sources||[]).map(source=>[source.id,source]));
+ for(const t of external){
+  const linked=xiaomi.get(t.id)||xiaomi.get('xiaomi-camera-'+inputs.get(t.id)?.xiaomiDid);
+  if(linked)continue;
+  const camera=t.resources?.camera||t.resources?.preview;
+  devices.push({id:t.id,name:t.name,room:t.room,room_id:t.room_id,source:'external-input',
+   device_type:camera?'camera':undefined,cameraSource:camera?t.id:undefined,
+   state:t.online?'在线':'unavailable',connectivity:t.online?'online':'offline'});
  }
  return devices;
 }
@@ -239,7 +259,7 @@ async function saveHomeDashboardLayout(view,order,hidden,extras){
  state.dashboard_layout=result.value;
 }
 let homeDashboardDragBusy=false;
-function homeDashboardDrag(grid,view,ordered,hidden,extras,inRoom,visible,arrange){
+function homeDashboardDrag(grid,view,ordered,hidden,extras,inRoom,visible){
  const cards=new Map();
  const trash=el('div',undefined,'dashboard-drag-trash'),trashLabel=el('span');
  trash.append(trashLabel);
@@ -247,20 +267,15 @@ function homeDashboardDrag(grid,view,ordered,hidden,extras,inRoom,visible,arrang
  const ghost=el('div',undefined,'dashboard-drag-ghost');
  let drag=null,ignoreClick=false,scrollFrame=0;
  for(const device of visible){
-  const tile=homeDeviceCard(device),grip=btn('',()=>arrange.click(),'dashboard-drag-grip');
-  grip.type='button';grip.title='拖动排布';grip.setAttribute('aria-label','排布 '+(device.name||homeDashboardDeviceId(device)));
-  grip.innerHTML=icon('M9 5h.01 M15 5h.01 M9 12h.01 M15 12h.01 M9 19h.01 M15 19h.01');
-  const heading=tile.querySelector('.device-heading');
-  heading.insertBefore(grip,heading.lastElementChild);
+  const tile=homeDeviceCard(device);
   cards.set(tile,device);grid.append(tile);
  }
  grid.addEventListener('pointerdown',event=>{
   ignoreClick=false;
   if(!event.isPrimary||event.button!==0||homeDashboardDragBusy)return;
-  const grip=event.target.closest('.dashboard-drag-grip'),tile=event.target.closest('.home-device');
-  if(!cards.has(tile)||(!grip&&(event.pointerType!=='mouse'||event.target.closest('button,input,select,label,a'))))return;
-  const capture=grip||event.target;
-  capture.setPointerCapture(event.pointerId);
+  const tile=event.target.closest('.home-device');
+  if(!cards.has(tile)||event.pointerType!=='mouse'||event.target.closest('button,input,select,label,a'))return;
+  event.target.setPointerCapture(event.pointerId);
   drag={tile,pointerId:event.pointerId,x:event.clientX,y:event.clientY,active:false,target:null};
   homeDashboardDragBusy=true;
  });

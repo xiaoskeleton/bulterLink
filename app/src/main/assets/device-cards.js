@@ -13,12 +13,14 @@ function homeDeviceCard(device){
  const powered=typeof power?.value==='boolean'?power.value:['on','已开启','playing','cool','heat'].includes(device.power_state||device.state);
  const status=offline?'离线':stateLabels[device.state]||(device.state?.startsWith('在线 ·')?'在线':device.state)||stateLabels[device.power_state]||'状态未知';
  const kind=terminal?'terminal':presentation.kind;
+ const camera=terminal?null:deviceCameraSource(device,state);
  const tile=el('section',undefined,'card home-device');tile.dataset.kind=deviceLegacyKinds[kind]||kind;tile.dataset.deviceGroup=String(householdDeviceGroup(device));tile.dataset.online=String(!offline);tile.dataset.powered=String(powered);tile.title=device.name||device.id;
- const heading=el('div',undefined,'device-heading');heading.append(el('h3',device.name||device.id));
+ const heading=el('div',undefined,'device-heading'),title=el('h3');
+ title.append(el('span',device.name||device.id,'device-card-title'));heading.append(title);
  const statusLine=el('p',status,'device-state');
  if(terminal?.connection_transport==='internet')statusLine.append(el('span','互联网','terminal-internet-tag'));
  async function perform(control,action){if(tile.dataset.busy==='true')return;tile.dataset.busy='true';tile.setAttribute('aria-busy','true');control.disabled=true;const previous=statusLine.textContent;statusLine.textContent='正在执行…';try{await action();statusLine.textContent='正在确认状态…';scheduleRefresh()}catch(e){statusLine.textContent=previous;notify(e.message);throw e}finally{control.disabled=false;delete tile.dataset.busy;tile.removeAttribute('aria-busy')}}
- if(!deviceIsOffline(device)&&power)heading.append(devicePowerButton(device,power,perform));
+ if(!camera&&!deviceIsOffline(device)&&power)heading.append(devicePowerButton(device,power,perform));
  else{const dot=el('span',undefined,'device-state-dot');dot.title=offline?'设备离线':'已接入';heading.append(dot)}
  tile.append(heading);
  const body=el('div',undefined,'device-body'),art=el('div',undefined,'device-art'),detail=el('div',undefined,'device-detail');
@@ -31,10 +33,20 @@ function homeDeviceCard(device){
  }else detail.append(el('small',terminal?'家庭智能终端':DevicePresentation.types[kind][0],'device-category'));
  body.append(detail);tile.append(body);const controls=el('div',undefined,'device-controls');
  if(presentation&&!deviceIsOffline(device)){
-  for(const control of presentation.quick)if(control!==power&&control.kind!=='reading')addDeviceControl(controls,device,control,{compact:true,perform});
+  if(!camera)for(const control of presentation.quick)if(control!==power&&control.kind!=='reading')addDeviceControl(controls,device,control,{compact:true,perform});
   if(presentation.needsAdaptation&&(!deviceIsMiot(device)||device.spec_type))
    adaptDevicePresentation(presentation).then(changed=>{if(changed)scheduleRefresh()}).catch(()=>{});
  }
  if(terminal){const signals=el('div',undefined,'device-signals terminal-capture-controls');for(const key of terminal.external?['audio','video']:['audio','video','sound'])signals.append(terminalCaptureIcon(state,terminal,key));controls.append(signals)}
+ const previewSource=terminal||camera;
+ if(previewSource){
+  tile.dataset.videoCard='true';
+  const view=el('div',undefined,'device-live-card');
+  tile.prepend(view);
+  bindTerminalVideo(view,state,previewSource,(target,snapshot,source,ready)=>{
+   tile.dataset.liveCamera=String(ready);
+   if(ready)target.append(dashboardPreviewImage(snapshot,source,false,true));
+  });
+ }
  tile.tabIndex=0;tile.setAttribute('aria-label',(device.name||'设备')+'详情');tile.onclick=e=>{if(e.target.closest('button,input,select,label'))return;deviceDetails(device).catch(e=>notify(e.message))};tile.onkeydown=e=>{if(e.target===tile&&['Enter',' '].includes(e.key)){e.preventDefault();deviceDetails(device).catch(e=>notify(e.message))}};if(controls.childNodes.length)tile.append(controls);return tile;
 }
