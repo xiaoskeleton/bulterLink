@@ -101,10 +101,10 @@ test('full archive request that exceeds context is withheld and the journal rema
 test('batch reading is on demand, bounded and carries versions; unread docs are explicit',async()=>{let reads=0;const r=await readWikiMany(['人物/甲.md','房间/书房.md','房间/卧室.md'],async p=>{reads++;return{path:p,text:'字'.repeat(20000),clock:'version',exists:true}});assert.equal(reads,2);assert.equal(r.documents[0].text.length,20000);assert.equal(r.documents[1].text.length,16000);assert(r.documents[1].truncated);assert.equal(r.documents[1].clock,'version');assert(r.documents[2].not_loaded);await assert.rejects(readWikiMany(Array(9).fill('a'),()=>{}));});
 const summary=(keys,body='晚饭后常在书房阅读')=>({kind:'household',entity_id:'family',type:'summary',title:'晚饭后的阅读习惯',body,evidence:[keys].flat()});
 function observations(node){return [2,0].map(day=>node.record('life_activity',{at:new Date(Date.now()-day*86400000).toISOString(),phase:'instant',subject:'住户',activity_label:'阅读',activity_context:'晚饭后在书房阅读'}));}
-test('archive submission rejects an unadvertised read without executing it',async()=>{
+test('archive submission rejects unadvertised reads and collects all evidence for the last step',async()=>{
  const n=make();n.running=true;
  try{
-  observations(n);
+  const events=observations(n);
   let rounds=0,reads=0;
   const original=n.agent.callTool.bind(n.agent);
   n.agent.callTool=(ctx,name,...args)=>{
@@ -112,20 +112,23 @@ test('archive submission rejects an unadvertised read without executing it',asyn
    return original(ctx,name,...args);
   };
   n.models.run=async(_,b)=>{
-   if(++rounds<=22)return calls(['read_events',{prefix:'events/',limit:1}]);
+   if(++rounds<=22)return calls(['read_events',{prefix:'events/',limit:2}]);
    assert.deepEqual(b.request.tools.map(t=>t.function.name),['finish_archive']);
    assert.deepEqual(b._agentTools.map(t=>t.function.name),['finish_archive']);
    assert.equal(b.request.tool_choice.function.name,'finish_archive');
-   if(rounds===23){
+   if(rounds<=24){
     const reply=await b._agentTool('read_events',{},'unadvertised');
     assert(reply.error);
     return calls(['read_events',{prefix:'events/',limit:1}]);
    }
-   assert.match(b.request.messages.at(-1).content,/已停止扩展阅读/);
+   assert(b.request.messages.some(message=>message.role==='system'&&message.content.includes('第 25 轮')));
+   assert(!b.request.messages.some(message=>message.role==='assistant'));
+   const evidence=JSON.parse(b.request.messages.at(-1).content).already_read_evidence;
+   assert.deepEqual(evidence.map(entry=>entry.receipt.key).sort(),events.map(event=>event.key).sort());
    return calls(['finish_archive',{no_changes:true}]);
   };
   assert.equal((await n.agent.archive({maxBatches:1})).batches,1);
-  assert.equal(rounds,24);
+  assert.equal(rounds,25);
   assert.equal(reads,22);
  }finally{n.running=false;n.store.close()}
 });

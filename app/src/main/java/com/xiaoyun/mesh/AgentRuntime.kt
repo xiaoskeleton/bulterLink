@@ -283,6 +283,7 @@ class AgentRuntime(val node:MeshNode){
  val reviewBudget=if(objectReview)JSONObject(node.meshKernel.call("objectArchiveBudget","[]"))else null
  val stepLimit=reviewBudget?.getInt("steps")?:if(mode=="wiki_merge")3 else if(mode=="archive")25 else 12
  val submitAt=reviewBudget?.getInt("submitAt")?:22
+ val initialArchiveMessages=if(mode=="archive")JSONArray(messages.toString())else null
  for(step in 0 until stepLimit){val submitting=mode=="archive"&&step>=submitAt;if(submitting&&step==submitAt)messages.put(JSONObject().put("role","system").put("content",if(archiveBatch?.has("object_job")==true)"即将结束本批。提交 finish_archive.object_organization。" else if(archiveBatch?.has("object_review")==true)"用 finish_archive 提交 object_merges、object_corrections，或 no_changes=true。" else if(archiveBatch!=null)"即将结束本批。用 finish_archive 提交有依据的 records 或 relationships。空批次用 no_changes=true。" else "即将结束本批。停止扩展阅读，调用 finish_archive 提交数据库结果或确认无变化。"));require(node.running){"管家已停止"};val activeTools=JSONArray();val gatewayTools=JSONArray()
  for(t in 0 until tools.length()){
   val name=tools.getJSONObject(t).getJSONObject("function").getString("name")
@@ -298,7 +299,10 @@ class AgentRuntime(val node:MeshNode){
  }
  val finalSummary=fastQueryFinished&&!deep||finalReadFailure
  val modelMessages=if(finalSummary)JSONArray(messages.toString()).put(JSONObject().put("role","system").put("content","本轮查询工具已经返回。保留并结合完整多人对话上下文、实际说话人和本轮工具证据作答；此步骤不执行新工具。证据缺失或工具失败时明确说没有查到，不虚构成功。只输出JSON对象，唯一字段reply，值为一两句自然口语。禁止输出工具参数、XML、代码或内部思考。"))else messages
- val wireMessages=if(pendingMedia.isEmpty())modelMessages else JSONArray(modelMessages.toString()).apply{pendingMedia.forEach{put(it)}}
+ val wireMessages=if(submitting&&step==stepLimit-1){
+  val evidence=JSONArray().put(initialArchiveMessages).put(receipts).put(messages).put(wikiStaged?.isNotEmpty()==true)
+  JSONArray(node.meshKernel.call("archiveFinalMessages",evidence.toString()))
+ }else if(pendingMedia.isEmpty())modelMessages else JSONArray(modelMessages.toString()).apply{pendingMedia.forEach{put(it)}}
  pendingMedia.clear()
  val request=JSONObject().put("messages",wireMessages).apply{if(!finalSummary)put("tools",activeTools)}.put("max_tokens",if(archiveBatch!=null)4096 else if(deep)1600 else 450).put("temperature",.2).apply{if(finalSummary)put("tool_choice","none");if(mode=="archive")put("tool_choice",if(submitting)JSONObject().put("type","function").put("function",JSONObject().put("name","finish_archive"))else "required")}
  if(archiveBatch!=null){
