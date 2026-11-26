@@ -31,7 +31,8 @@ main{padding:24px 27px}h1{font-size:27px;letter-spacing:0;font-weight:600;color:
  box-shadow:0 24px 70px #020a1366,inset 0 1px #def4ff17;
  user-select:none;
 }
-.ambient-environment-status {margin:0;text-align:center;color:#bfd6df;font-size:clamp(14px,4vmin,20px)}
+.ambient-environment-status {margin:10px 0 0;color:#bfd6df;font-size:clamp(11px,3vmin,15px)}
+.ambient-reading[data-available="false"] .ambient-reading-value {color:#b5cbd6}
 .terminal-camera-lens {display:grid; grid-template-columns:minmax(0,auto) minmax(7rem,1fr); align-items:center; gap:8px; min-width:0}
 .terminal-camera-lens select {width:100%; min-width:0; margin:0}
 .ambient-environment-room {
