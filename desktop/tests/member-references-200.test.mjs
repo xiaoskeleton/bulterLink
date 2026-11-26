@@ -65,19 +65,19 @@ test('complete side profiles register a stranger and can continue across a turn 
   const later={...side,member_id:side.member_id,confidence:.94};
   delete later.member_identity;
   await verifyVideoPeople(n,{sightings:[later]},[next],next.time_ms,[side.member_id],{track,pose,prior:[]});
-  assert.equal(later.identity_basis,'model_reference');
+  assert.equal(later.identity_basis,'observed_head');
  }finally{n.store.close()}
 });
 
-test('a high-confidence attached identity remains usable with a bad crop',async()=>{
+test('a high-confidence name without localized identity evidence stays unconfirmed',async()=>{
  const {verifyVideoPeople}=await import('../src/observed-members.mjs');
  const n=make(),id='fixture-known';
  try{
   n.store.put('people/'+id+'/profile',{id,kind:'person',status:'family',name:'家庭成员'});
   const sighting={kind:'person',name:'家庭成员',member_id:id,confidence:.85,bbox_2d:[470,190,580,330]};
   await verifyVideoPeople(n,{sightings:[sighting]},[],Date.now(),[id]);
-  assert.equal(sighting.member_id,id);
-  assert.equal(sighting.identity_basis,'model_reference');
+  assert.equal(sighting.member_id,'');
+  assert.equal(sighting.identity_basis,undefined);
   const uncertain={...sighting,confidence:.84};
   await verifyVideoPeople(n,{sightings:[uncertain]},[],Date.now(),[id]);
   assert.equal(uncertain.member_id,'');

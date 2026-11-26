@@ -117,19 +117,17 @@ internal class ObservedMembers(private val node: MeshNode) {
    val profile=value(profileKey(id))
    if(id in reviewed){if(profile!=null)row.put("name",profile.optString("name"));continue}
    if(row.optDouble("confidence") !in .85..1.0)continue
-   if(profile?.optString("kind")=="person"&&profile.optString("status") !in setOf("removed","merged")&&analysis.optString("occupancy")!="empty"&&
-    id in roster&&node.meshKernel.call("trustedVideoPerson",JSONArray().put(row).put(occurrences[id]?:0).put(JSONArray(roster)).toString())=="true"){
-    confirmed.add(id);row.put("identity_basis","model_reference");continue
-   }
+   val direct=profile?.optString("kind")=="person"&&profile.optString("status") !in setOf("removed","merged")&&analysis.optString("occupancy")!="empty"&&
+    id in roster&&node.meshKernel.call("trustedVideoPerson",JSONArray().put(row).put(occurrences[id]?:0).put(JSONArray(roster)).toString())=="true"
    val observedHead=if(profile?.optString("status")=="observed")observedHeadBox(row) else null
-   val box=observedHead?:node.timeline.sceneKnowledge.box(row.optJSONArray("bbox_2d"))?:continue
+   val box=observedHead?:(if(direct)node.timeline.sceneKnowledge.box(row.optJSONArray("bbox_2d")) else null)?:continue
    val offset=row.optLong("frame_offset_ms",-1)
    if(offset<0)continue
    val frame=frames.minByOrNull{abs(it.time-start-offset)}?:continue
    if(abs(frame.time-start-offset)>400)continue
    val crop=node.timeline.sceneKnowledge.crop(frame.jpeg,box)?:continue
    if(observedHead!=null)observedHeads.add(id)
-   else if(facePortrait(crop)!=null){faces.add(id);confirmed.add(id)}
+   else if(facePortrait(crop)!=null){faces.add(id);confirmed.add(id);row.put("identity_basis","face")}
   }
   tracking?.update(analysis,frames,start,pose,prior,faces,reidentified,observedHeads)?.let(confirmed::addAll)
   confirmed.addAll(observedHeads)

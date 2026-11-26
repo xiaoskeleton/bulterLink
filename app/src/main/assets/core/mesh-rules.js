@@ -189,7 +189,20 @@
 
     trustedVideoPerson(row, count, references) {
       return !!row&&row.kind==='person'&&row.visible!==false&&row.person_track!=='left'&&
-        row.confidence>=.85&&row.confidence<=1&&count===1&&references.includes(row.member_id);
+        row.confidence>=.85&&row.confidence<=1&&count===1&&references.includes(row.member_id)&&!!rules.videoPersonHeadBox(row);
+    },
+
+    videoPersonHeadBox(row) {
+      return Number.isInteger(row.frame_no)&&
+        ['front','three_quarter','side','rear_oblique'].includes(row.head_view)&&Array.isArray(row.bbox_2d)?row.bbox_2d:null;
+    },
+
+    videoAppearanceCandidate(row) {
+      if(row.kind!=='person'||row.visible===false||row.person_track==='left'||!row.member_id||
+        !['side','rear'].includes(row.view_angle)||!Number.isInteger(row.frame_no))return false;
+      return (row.identity_basis==='continuous_visual_track'&&row.face_anchored===true)||
+        (row.identity_basis==='identity_review'&&row.identity_confidence>=.85)||
+        (row.identity_basis==='resolved_pending_track'&&row.confidence>=.9);
     },
 
     applyVideoEventContinuity(analysis, offered, camera, people) {
@@ -589,11 +602,21 @@
       return analysis;
     },
 
-    videoIdentityReviewItems(rows, confirmed=[]) {
-      return rows.map((row,index)=>({row,index})).filter(({row})=>row&&row.visible!==false&&
-        ['person','object'].includes(row.kind)&&row.person_track!=='left'&&Number.isFinite(row.confidence)&&row.confidence<.85&&row.confidence>=0&&
-        !confirmed.includes(row.member_id)&&row.identity_basis!=='event_continuity'&&!(row.member_identity==='new'&&!row.member_id))
-        .slice(0,8).map(({row,index})=>({index,kind:row.kind,label:row.name,position:row.position,frame_offset_ms:row.frame_offset_ms,box:row.person_bbox_2d||row.bbox_2d}));
+    videoIdentityReviewItems(rows, confirmed=[], probe=false) {
+      const items=[];
+      for(let index=0;index<rows.length&&items.length<8;index++){
+        const row=rows[index];
+        if(!row||row.visible===false||row.person_track==='left'||!Number.isFinite(row.confidence)||
+          row.confidence<0||row.confidence>1||confirmed.includes(row.member_id)||
+          row.identity_basis==='event_continuity'||row.member_identity==='new'&&!row.member_id)continue;
+        const person=row.kind==='person',head=person&&rules.videoPersonHeadBox(row);
+        const box=person?(row.person_bbox_2d||head):row.bbox_2d;
+        const grounded=!!box&&Number.isInteger(row.frame_no);
+        const extra=person&&row.confidence>=.85&&(!row.member_id||!head);
+        if(person?(!grounded||row.confidence>=.85&&(!extra||!probe)):row.kind!=='object'||row.confidence>=.85)continue;
+        items.push({index,kind:row.kind,label:row.name,position:row.position,frame_offset_ms:row.frame_offset_ms,box,probe:extra||undefined});
+      }
+      return items;
     },
 
     applyVideoIdentityReview(answer,rows,items,personIds,objectIds) {
@@ -610,10 +633,11 @@
         if(!Number.isFinite(confidence)||confidence<.5||confidence>1||typeof match.id!=='string')continue;
         const alias=/^P([1-9][0-9]*)$/.exec(match.id);
         const id=item.kind==='person'?(alias?personIds[Number(alias[1])-1]:''):(objectIds.includes(match.id)?match.id:'');
-        if(!id)continue;
+        if(!id||item.probe&&match.direct_match!==true)continue;
         const same=matches.filter(other=>other&&other.id===match.id&&other.confidence>=.8);
         const claimed=rows.some((other,index)=>other&&index!==item.index&&other.kind===item.kind&&
-          (other.confidence>=.85||other.identity_basis==='event_continuity')&&(item.kind==='person'?other.member_id:other.object_id)===id);
+          (other.identity_basis==='event_continuity'||other.confidence>=.85&&(item.kind!=='person'||rules.videoPersonHeadBox(other)))&&
+          (item.kind==='person'?other.member_id:other.object_id)===id);
         if(confidence<.8||same.length!==1||claimed){row.possible_identity={id,confidence};continue}
         row.identity_basis='identity_review';row.identity_confidence=confidence;
         if(item.kind==='person'){row.member_id=id;confirmed.push(id)}
@@ -622,9 +646,9 @@
       return confirmed;
     },
 
-    prepareVideoIdentityReview(analysis,offered,camera,people) {
+    prepareVideoIdentityReview(analysis,offered,camera,people,probe) {
       const confirmed=rules.applyVideoEventContinuity(analysis,offered,camera,people);
-      return {analysis,confirmed,items:rules.videoIdentityReviewItems(analysis.sightings||[],confirmed)};
+      return {analysis,confirmed,items:rules.videoIdentityReviewItems(analysis.sightings||[],confirmed,probe)};
     },
 
     finishVideoIdentityReview(answer,rows,items,personIds,objectIds) {

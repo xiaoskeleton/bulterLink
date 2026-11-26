@@ -11,7 +11,7 @@ test('one targeted review considers alternative members and distinguishes confir
    calls++;assert.deepEqual(options.references,refs);assert.match(prompt,/object-1/);
    return '{"matches":[{"index":1,"id":"P2","confidence":0.8},{"index":2,"id":"object-1","confidence":0.5}]}';
   }},log(_,message){throw Error(message)}};
- const analysis={sightings:[{kind:'person',member_id:'a',confidence:.85},{kind:'person',member_id:'a',confidence:.84},
+ const analysis={sightings:[{kind:'person',member_id:'a',confidence:.85},{kind:'person',member_id:'a',confidence:.84,frame_no:1,person_bbox_2d:[120,150,340,730]},
   {kind:'object',name:'水杯',object_id:'object-1',identity:'existing',confidence:.7}]};
  const confirmed=await reviewVideoIdentity(node,analysis,[{jpeg:'frame'}],'camera',[],{hints:{nearby_catalog:[{id:'object-1',name:'水杯'}]}});
  assert.equal(calls,1);
@@ -71,4 +71,23 @@ test('video geometry binds frames by number and derives the exact timestamp',()=
  assert.deepEqual(analysis.sightings[0].bbox_2d,bounds);
  assert.equal(analysis.sightings[0].frame_offset_ms,620);
  assert.equal(analysis.sightings[1].bbox_2d,undefined);
+});
+
+test('a high-confidence bed-region guess has no identifying evidence',()=>{
+ const row={kind:'person',member_id:'infant',visible:true,confidence:.95,frame_no:1,
+  view_angle:'side',bbox_2d:[390,440,720,650]};
+ assert.equal(rules.trustedVideoPerson(row,1,['infant']),false);
+ assert.deepEqual(rules.videoIdentityReviewItems([row],[],true),[]);
+ const adult={kind:'person',visible:true,confidence:.95,frame_no:3,view_angle:'side',
+  person_bbox_2d:[625,10,838,950]};
+ assert.deepEqual(rules.videoIdentityReviewItems([adult]),[]);
+ const items=rules.videoIdentityReviewItems([adult],[],true);
+ assert.equal(items[0].probe,true);
+ assert.deepEqual(rules.applyVideoIdentityReview('{"matches":[{"index":0,"id":"P1","confidence":0.92}]}',
+  [adult],items,['adult'],[]),[]);
+ assert.deepEqual(rules.applyVideoIdentityReview('{"matches":[{"index":0,"id":"P1","confidence":0.92,"direct_match":true}]}',
+  [adult],items,['adult'],[]),['adult']);
+ assert.equal(rules.videoAppearanceCandidate(adult),true);
+ assert.equal(rules.videoAppearanceCandidate({...adult,identity_basis:'event_continuity'}),false);
+ assert.equal(rules.videoAppearanceCandidate({...adult,identity_basis:'resolved_pending_track'}),true);
 });

@@ -26,13 +26,17 @@ class LocalSpeech(val context:Context){
  fun pack(id:String):Pair<File,JSONObject>{require(id.matches(Regex("[A-Za-z0-9_-]{1,80}")));val dir=File(root,"packs/$id");val manifest=File(dir,"pack.json");require(manifest.isFile){"模型包尚未安装：$id"};return dir to JSONObject(manifest.readText())}
  fun path(dir:File,config:JSONObject,key:String,optional:Boolean=false):String{val value=config.optString(key);if(value.isBlank()&&optional)return "";require(value.isNotBlank());val file=File(dir,value).canonicalFile;require(file.path.startsWith(dir.canonicalPath+File.separator)&&file.exists()){ "模型文件缺失：$key" };return file.path}
  val asrModelId:String get()=if(asr==null)""else loadedAsrId.ifBlank{"sensevoice-builtin"}
+ fun hasBuiltinAsr():Boolean{
+  val dir=File(root,"sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17")
+  return listOf("model.int8.onnx","tokens.txt").all{File(dir,it).let{file->file.isFile&&file.length()>0}}
+ }
  fun loadAsr(id:String=""){synchronized(asrLock){
   if(asr!=null&&loadedAsrId==id)return
   var asrKind="asr-sensevoice"
   val c=OfflineRecognizerConfig();c.modelConfig=OfflineModelConfig().apply{
    numThreads=2;provider="cpu"
    if(id.isBlank()){
-    val base=File(root,"sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17");require(File(base,"model.int8.onnx").isFile){"缺少SenseVoice模型"};tokens=File(base,"tokens.txt").path
+    val base=File(root,"sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17");require(hasBuiltinAsr()){"SenseVoice 模型文件未下载完整"};tokens=File(base,"tokens.txt").path
     senseVoice=OfflineSenseVoiceModelConfig().apply{model=File(base,"model.int8.onnx").path;language="auto";useInverseTextNormalization=true}
    }else{
     val(dir,m)=pack(id);val kind=m.getString("kind");require(kind in listOf("asr-sensevoice","asr-paraformer"));asrKind=kind;val cfg=m.getJSONObject("config");tokens=path(dir,cfg,"tokens")
@@ -55,7 +59,8 @@ class LocalSpeech(val context:Context){
   }catch(e:Throwable){unloadTts();ttsStage="异常：${e.message}";throw e}
  }}
  fun activateCloud(){if(cloudTts!=null&&loadedTtsId=="mimo-cloud-tts")return;unloadTts();val c=CloudTts(context,{v->onCloudUsage?.invoke(v)},{body->beforeCloudCall?.invoke(body)?:{_:JSONObject->Unit}},{id,body->cloudTrace?.invoke(id,body)});require(c.configured()){"尚未配置MiMo密钥"};cloudTts=c;loadedTtsId="mimo-cloud-tts";ttsStage="正常";prefs.edit().putString("ttsEngine","mimo").putString("activeTtsPack","").commit()}
- fun load():JSONObject{val at=System.nanoTime();val activeAsr=prefs.getString("activeAsrPack","").orEmpty();if(!prefs.getBoolean("localReleased."+activeAsr.ifBlank{"sensevoice-builtin"},false))loadAsr(activeAsr);val desired=prefs.getString("activeTtsPack","")!!;if(prefs.getString("ttsEngine","")=="mimo")activateCloud()else if(desired.isNotBlank()&&!prefs.getBoolean("localReleased.$desired",false)&&File(root,"packs/$desired/pack.json").isFile)loadTts(desired);return JSONObject().put("asr",asr!=null).put("tts",hasTts).put("tts_pack",loadedTtsId).put("load_ms",(System.nanoTime()-at)/1000000)}
+ fun load(skipMissingAsr:Boolean=false):JSONObject{val at=System.nanoTime();val activeAsr=prefs.getString("activeAsrPack","").orEmpty();if(!prefs.getBoolean("localReleased."+activeAsr.ifBlank{"sensevoice-builtin"},false)&&
+    (!skipMissingAsr||if(activeAsr.isBlank())hasBuiltinAsr() else File(root,"packs/$activeAsr/pack.json").isFile))loadAsr(activeAsr);val desired=prefs.getString("activeTtsPack","")!!;if(prefs.getString("ttsEngine","")=="mimo")activateCloud()else if(desired.isNotBlank()&&!prefs.getBoolean("localReleased.$desired",false)&&File(root,"packs/$desired/pack.json").isFile)loadTts(desired);return JSONObject().put("asr",asr!=null).put("tts",hasTts).put("tts_pack",loadedTtsId).put("load_ms",(System.nanoTime()-at)/1000000)}
  fun recognize(samples:FloatArray,rate:Int=16000):String=synchronized(asrLock){val model=asr?:throw Exception("ASR未加载");val stream=model.createStream();try{stream.acceptWaveform(samples,rate);model.decode(stream);model.getResult(stream).text}finally{stream.release()}}
  fun synthesize(text:String,sid:Int=0,speed:Float=1f,useCache:Boolean=true):com.k2fsa.sherpa.onnx.GeneratedAudio=synchronized(ttsLock){try{
   check(hasTts){"尚未选择本地TTS模型，请在模型管理中安装并激活"}

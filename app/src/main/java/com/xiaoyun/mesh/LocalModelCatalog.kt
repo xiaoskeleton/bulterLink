@@ -53,6 +53,8 @@ class LocalModelCatalog(private val node: MeshNode) {
   return (0 until files.length()).map { files.getJSONObject(it) }
  }
 
+ fun builtinInstalled(id:String):Boolean=catalog.firstOrNull { it.optString("id")==id&&!it.has("pack") }?.let(::installed)==true
+
  private fun installed(entry: JSONObject): Boolean {
   if (entry.optJSONObject("requirements")?.optJSONObject("android") == null) return false
   val packed = entry.has("pack")
@@ -234,6 +236,7 @@ class LocalModelCatalog(private val node: MeshNode) {
     val former = node.prefs.getString("activeAsrPack", "").orEmpty()
     try {
      node.modelPacks.activate(JSONObject().put("id", id))
+     node.modelStage="正常"
      node.health.remove("asr")
     } catch (error: Exception) {
      if (node.speech.asr == null && (former.isNotBlank() || id != "sensevoice-builtin")) runCatching { node.speech.loadAsr(former) }

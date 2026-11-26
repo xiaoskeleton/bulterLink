@@ -88,11 +88,11 @@ internal class PersonAppearance(private val node:MeshNode){
   require(action=="get"&&asset!=null&&(!b.has("at")||asset.optLong("at")==b.optLong("at"))){"补充档案样本不存在"}
   return JSONObject().put("data",asset.getString("jpeg")).put("type","image/jpeg")
  }
- @Synchronized fun save(analysis:JSONObject,frames:List<ContinuousCamera.Frame>,start:Long){
+ @Synchronized fun save(analysis:JSONObject,frames:List<ContinuousCamera.Frame>,start:Long,camera:String){
   for(row in rows(analysis)){
    val id=row.optString("member_id")
    val pose=row.optString("view_angle")
-   if(!validId.matches(id)||row.optString("kind")!="person"||row.optString("identity_basis")!="continuous_visual_track"||!row.optBoolean("face_anchored")||pose !in poses||!row.optBoolean("visible",true))continue
+   if(!validId.matches(id)||node.meshKernel.call("videoAppearanceCandidate",JSONArray().put(row).toString())!="true")continue
    if(profile(id)?.optString("status") in setOf("observed","merged","removed"))continue
    val image=frame(row,frames,start)?:continue
    if(image.time<=removed(id,pose))continue
@@ -107,13 +107,24 @@ internal class PersonAppearance(private val node:MeshNode){
    val pending=samples(id,pose,true)
    val duplicate=pending.firstOrNull{AppearanceSimilarity.distance(signature(it.value).orEmpty(),signature)<=12}
    if(duplicate!=null&&image.time-duplicate.value.optLong("at")<3600000)continue
-   saveKey(key(id,pose,true)+"/"+image.time,JSONObject().put("at",image.time).put("clothing",clothing).put("jpeg",jpeg).put("pose",pose).put("signature",JSONArray(signature))
+   saveKey(key(id,pose,true)+"/"+image.time,JSONObject().put("at",image.time).put("clothing",clothing).put("jpeg",jpeg).put("pose",pose).put("signature",JSONArray(signature)).put("input_device_id",camera)
     .put("original_jpeg",image.jpeg.takeIf{it.size<=180000}?.let{android.util.Base64.encodeToString(it,android.util.Base64.NO_WRAP)}))
    for(item in (pending.drop(1)+listOfNotNull(duplicate)).distinctBy{it.key})saveKey(item.key,null)
    if(clothing.isNotBlank()&&(clothingChanged||old==null||image.time-old.optLong("at")>=43200000)){
     val changes=analysis.optJSONArray("changes")?:JSONArray().also{analysis.put("changes",it)}
     changes.put(JSONObject().put("subject",profile(id)?.optString("name")).put("member_id",id).put("change","衣着观察：$clothing"))
    }
+  }
+ }
+ @Synchronized fun recentReferences(memberIds:JSONArray,camera:String,at:Long,content:JSONArray){
+  val recent=(0 until memberIds.length()).mapNotNull{i->
+   poses.mapNotNull{currentSample(memberIds.getString(i),it,at)?.value}
+    .filter{it.optString("input_device_id")==camera&&at-it.optLong("at")<=8*3600000L}
+    .maxByOrNull{it.optLong("at")}?.let{i to it}
+  }.sortedByDescending{it.second.optLong("at")}.take(3)
+  for((i,row) in recent){
+   content.put(text("P"+(i+1)+" 曾在同一机位被核实的历史侧影或背影，拍摄于 "+Instant.ofEpochMilli(row.optLong("at"))+"，仅作外观对照。"))
+   content.put(image(row.getString("jpeg")))
   }
  }
  private fun text(s:String)=JSONObject().put("type","text").put("text",s)

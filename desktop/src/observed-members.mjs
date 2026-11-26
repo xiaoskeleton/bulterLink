@@ -241,19 +241,17 @@ export async function verifyVideoPeople(node,analysis,frames,start,references,tr
   const profile=node.store.value(key(row.member_id));
   if(reviewed.has(row.member_id)){if(profile)row.name=profile.name;continue}
   if(!Number.isFinite(row.confidence)||row.confidence<.85||row.confidence>1)continue;
-  if(profile?.kind==='person'&&!['removed','merged'].includes(profile.status)&&analysis.occupancy!=='empty'&&
-   rules.trustedVideoPerson(row,counts.get(row.member_id),references)){
-   confirmed.add(row.member_id);row.identity_basis='model_reference';continue;
-  }
   const observedHead=profile?.status==='observed'&&observedHeadBox(row);
-  const region=observedHead||box(row.bbox_2d);
+  const direct=profile?.kind==='person'&&!['removed','merged'].includes(profile.status)&&analysis.occupancy!=='empty'&&
+   rules.trustedVideoPerson(row,counts.get(row.member_id),references);
+  const region=observedHead||(direct?box(row.bbox_2d):null);
   if(!region||!Number.isFinite(row.frame_offset_ms)||row.frame_offset_ms<0)continue;
   const target=start+row.frame_offset_ms;
   const frame=frames.reduce((best,f)=>!best||Math.abs(f.time_ms-target)<Math.abs(best.time_ms-target)?f:best,null);
   if(!frame||Math.abs(frame.time_ms-target)>400)continue;
   const candidate=await crop(node.project,Buffer.from(frame.jpeg,'base64'),region);
   if(candidate&&observedHead)observedHeads.add(row.member_id);
-  else if(candidate&&await facePortrait(node.project,candidate)){faces.add(row.member_id);confirmed.add(row.member_id)}
+  else if(candidate&&await facePortrait(node.project,candidate)){faces.add(row.member_id);confirmed.add(row.member_id);row.identity_basis='face'}
  }
  if(tracking){
   for(const id of tracking.track.update(analysis,frames,start,tracking.pose,tracking.prior,faces,tracking.reidentified||new Set(),observedHeads))confirmed.add(id);

@@ -1,3 +1,4 @@
+import rules from '../../app/src/main/assets/core/mesh-rules.js';
 import {appearanceSignature,appearanceDistance} from './appearance-similarity.mjs';
 import {crop} from './scene-knowledge.mjs';
 import {personBounds} from './video-person-track.mjs';
@@ -86,11 +87,21 @@ export class PersonAppearance {
   }
   throw Error('补充档案样本不存在');
  }
- async save(analysis,frames,start){
+ recentReferences(memberIds,camera,at){
+  const recent=memberIds.map((id,index)=>{
+   const candidates=poses.map(pose=>this.currentSample(id,pose,at))
+    .filter(sample=>sample?.input_device_id===camera&&at-sample.at<=8*3600000);
+   return {index,sample:candidates.sort((a,b)=>b.at-a.at)[0]};
+  }).filter(entry=>entry.sample).sort((a,b)=>b.sample.at-a.sample.at).slice(0,3);
+  return recent.flatMap(({index,sample})=>[
+   text('P'+(index+1)+' 曾在同一机位被核实的历史侧影或背影，拍摄于 '+new Date(sample.at).toISOString()+'，仅作外观对照。'),
+   image(sample.jpeg)]);
+ }
+ async save(analysis,frames,start,camera){
   for(const row of analysis.sightings||[]){
-   const id=row.member_id,pose=row.person_track;
-   if(row.kind!=='person'||row.visible===false||row.identity_basis!=='continuous_visual_track'||row.face_anchored!==true||!poses.includes(row.view_angle||pose)||!validId(id))continue;
-   const angle=row.view_angle||pose,rect=personBounds(row.person_bbox_2d),frame=frameAt(row,frames,start);
+   const id=row.member_id;
+   if(!rules.videoAppearanceCandidate(row)||!validId(id))continue;
+   const angle=row.view_angle,rect=personBounds(row.person_bbox_2d),frame=frameAt(row,frames,start);
    if(!rect||!frame||frame.time_ms<=(this.n.store.value('person-appearance/removed/'+id+'/'+angle)?.at||0)||nodeProfileInactive(this.n.store.value('people/'+id+'/profile')))continue;
    const key=this.key(id,angle,true)+'/'+frame.time_ms,old=this.currentSample(id,angle);
    const clothing=String(row.clothing||'').trim().slice(0,80);
@@ -104,7 +115,7 @@ export class PersonAppearance {
    const duplicate=pending.find(s=>appearanceDistance(s.signature,signature)<=12);
    if(duplicate&&frame.time_ms-duplicate.at<3600000)continue;
    if(frame.time_ms<=(this.currentSample(id,angle)?.at||0)||frame.time_ms<=(this.n.store.value('person-appearance/removed/'+id+'/'+angle)?.at||0))continue;
-   this.n.store.put(key,{at:frame.time_ms,clothing,jpeg,pose:angle,signature,original_jpeg:frame.jpeg.length<=240000?frame.jpeg:undefined});
+   this.n.store.put(key,{at:frame.time_ms,clothing,jpeg,pose:angle,signature,input_device_id:camera,original_jpeg:frame.jpeg.length<=240000?frame.jpeg:undefined});
    const discard=new Set([...pending.slice(1).map(s=>s.key),...(duplicate?[duplicate.key]:[])]);
    for(const source of discard)this.n.store.put(source,null,{deleted:true});
    if(clothing&&(clothingChanged||!old||frame.time_ms-old.at>=43200000)){

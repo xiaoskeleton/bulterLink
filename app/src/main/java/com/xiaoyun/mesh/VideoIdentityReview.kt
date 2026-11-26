@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal class VideoIdentityReview(private val node:MeshNode){
+ private val probeAt=java.util.concurrent.ConcurrentHashMap<String,Long>()
  private val instructions by lazy{node.app.assets.open("video-identity-review-prompt.txt").bufferedReader().use{it.readText()}}
  private fun items(rows:JSONArray?)=(0 until (rows?.length()?:0)).mapNotNull{rows?.optJSONObject(it)}
  fun run(analysis:JSONObject,frames:List<ContinuousCamera.Frame>,camera:String,ongoing:List<JSONObject>,hints:JSONObject,references:JSONArray):Set<String>{
@@ -15,13 +16,16 @@ internal class VideoIdentityReview(private val node:MeshNode){
    val p=node.store.get("people/$id/profile")?.takeUnless{it.optBoolean("deleted")}?.optJSONObject("value")?:continue
    if(p.optString("kind")=="person"&&p.optString("status") !in setOf("removed","merged"))people.put(id,p.optString("name"))
   }
-  val prepared=JSONObject(node.meshKernel.call("prepareVideoIdentityReview",JSONArray().put(analysis).put(JSONArray(ongoing)).put(camera).put(people).toString()))
+  val at=frames.firstOrNull()?.time?:System.currentTimeMillis()
+  val probe=at-(probeAt[camera]?:0L)>=60000
+  val prepared=JSONObject(node.meshKernel.call("prepareVideoIdentityReview",JSONArray().put(analysis).put(JSONArray(ongoing)).put(camera).put(people).put(probe).toString()))
   val inherited=prepared.getJSONArray("confirmed")
   val updated=prepared.getJSONObject("analysis")
   val revised=updated.optJSONArray("sightings")?:rows
   analysis.put("sightings",revised)
   updated.optJSONArray("event_operations")?.let{analysis.put("event_operations",it)}
   val todo=items(prepared.optJSONArray("items"))
+  if(todo.any{it.optBoolean("probe")})probeAt[camera]=at
   val confirmed=(0 until inherited.length()).map(inherited::getString).toMutableSet()
   if(todo.isEmpty()||frames.isEmpty())return confirmed
   val peopleNeeded=todo.any{it.optString("kind")=="person"}
@@ -35,7 +39,7 @@ internal class VideoIdentityReview(private val node:MeshNode){
    val indexes=JSONArray(node.meshKernel.call("portraitFrameIndices",JSONArray().put(frames.size).toString()))
    val sample=(0 until indexes.length()).map{frames[indexes.getInt(it)]}
    node.describeFrames(sample,instructions+"\n"+JSONObject().put("items",JSONArray(todo)).put("object_candidates",JSONArray(catalog)),
-    audit=audit,sceneReference=if(objectsNeeded)references else JSONArray(),attachMembers=peopleNeeded,maxTokens=340,referenceCamera=camera)
+    audit=audit,sceneReference=if(objectsNeeded)references else JSONArray(),attachMembers=peopleNeeded,maxTokens=340,referenceCamera=camera,appearanceAt=at)
   }.getOrDefault("")
   val result=JSONObject(node.meshKernel.call("finishVideoIdentityReview",JSONArray().put(answer).put(revised).put(JSONArray(todo))
    .put(audit.optJSONArray("member_reference_ids")?:JSONArray()).put(JSONArray(catalog.map{it.getString("id")})).toString()))
