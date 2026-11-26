@@ -124,7 +124,7 @@ async function terminalHome(main,s,knownDevices){
   const reading=value===null?'—':(key==='pm2.5-density'?'PM2.5 ':'')+value+unit;
   item.append(el('span',reading));
   if(source&&source.room!==room)item.append(el('small',source.room||'其他房间','metric-source-room'));
-  item.title=source?[(source.room||'未分配房间'),source.name,label].join(' · '):label+' · 暂无读数';
+  item.title=source?[(source.room||'未分配'),source.name,label].join(' · '):label+' · 暂无读数';
   item.setAttribute('aria-label',label+' '+(source?reading+' · '+source.room:'暂无读数'));
   metrics.append(item);
  }

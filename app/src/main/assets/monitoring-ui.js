@@ -254,7 +254,7 @@ async function householdObjectsPage(main,s){
  }
  function roomOptions(available=[],unassigned=false,selected=''){
   const choices=[['','全部房间'],...available.map(room=>[room.id,room.name])];
-  if(unassigned)choices.push(['__unassigned__','未分配房间']);
+  if(unassigned)choices.push(['__unassigned__','未分配']);
   rooms.replaceChildren(...choices.map(([value,label])=>{const option=el('option',label);option.value=value;return option}));
   rooms.value=selected;
  }
@@ -302,7 +302,7 @@ async function householdObjectsPage(main,s){
     card.type='button';img.alt=item.name;img.loading='lazy';img.src='data:image/jpeg;base64,'+item.jpeg;
     const desc=[item.color,item.feature].filter(Boolean).join(' · ');
     const title=el('div',undefined,'object-card-heading');
-    title.append(el('strong',item.name),el('span',item.room||'未分配房间','object-room-badge'+(item.room?'':' is-unassigned')));
+    title.append(el('strong',item.name),el('span',item.room||'未分配','object-room-badge'+(item.room?'':' is-unassigned')));
     card.append(img,title);
     if(item.organization_pending)card.append(el('small','待整理','object-pending'));
     if(desc)card.append(el('small',desc));

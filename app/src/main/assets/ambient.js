@@ -111,6 +111,20 @@ function standbyPlaylistEditor(panel,select,selection,rerender){
 }
 let standbyEnvironmentBusy=false;
 let standbyEnvironmentAt=0;
+const ambientReadingBands={
+ temperature:[
+  [v=>v<16,'寒冷','cold'],[v=>v<20,'偏冷','cool'],[v=>v<=26,'舒适','balanced'],
+  [v=>v<30,'偏热','warm'],[()=>true,'炎热','hot']
+ ],
+ 'relative-humidity':[
+  [v=>v<30,'干燥','warm'],[v=>v<40,'较干','warm'],[v=>v<=60,'适宜','balanced'],
+  [v=>v<=70,'较湿','cool'],[()=>true,'潮湿','cold']
+ ],
+ 'pm2.5-density':[
+  [v=>v<=35,'空气清新','balanced'],[v=>v<=60,'空气良好','balanced'],[v=>v<=115,'轻度污染','warm'],
+  [v=>v<=150,'中度污染','hot'],[()=>true,'严重污染','severe']
+ ]
+};
 function paintStandbyEnvironment(panel,snapshot,measurements,status=''){
  const signature=JSON.stringify([snapshot.room,status,measurements.map(row=>[row.key,row.value,row.local,row.sourceRoom])]);
  if(signature===panel.dataset.signature)return;
@@ -126,20 +140,19 @@ function paintStandbyEnvironment(panel,snapshot,measurements,status=''){
   const title=el('div',undefined,'ambient-reading-label');
   title.innerHTML=terminalIcon(icon);
   title.append(el('span',label));
-  if(value!==null&&!local)title.append(el('small',sourceRoom||'未分配房间','ambient-reading-source'));
+  if(value!==null&&!local)title.append(el('small',sourceRoom||'未分配','ambient-reading-source'));
   const number=el('div',undefined,'ambient-reading-value');
-  number.append(el('strong',value===null?'--':formatter.format(value)),el('span',unit));
-  tile.append(title,number);
-  if(key==='temperature'&&value!==null){
-   const gauge=el('div',undefined,'ambient-temperature-scale');
-   gauge.setAttribute('aria-hidden','true');
-   gauge.style.setProperty('--temperature-position',Math.max(0,Math.min(100,(value+10)*2))+'%');
-   gauge.innerHTML='<i></i><b></b>';
-   const endpoints=el('div',undefined,'ambient-temperature-endpoints');
-   for(const degrees of ['−10°','0°','10°','20°','30°','40°'])endpoints.append(el('span',degrees));
-   gauge.append(endpoints);
-   tile.append(gauge);
+  const amount=el('div',undefined,'ambient-reading-amount');
+  amount.append(el('strong',value===null?'--':formatter.format(value)),el('span',unit));
+  number.append(amount);
+  if(value!==null){
+   const band=ambientReadingBands[key]?.find(([matches])=>matches(value));
+   if(band){
+    tile.dataset.band=band[2];
+    number.append(el('span',band[1],'ambient-reading-grade'));
+   }
   }
+  tile.append(title,number);
   grid.append(tile);
  }
  panel.replaceChildren();

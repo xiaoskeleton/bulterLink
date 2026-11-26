@@ -284,7 +284,7 @@ async function standardDevicePanel(device){
  const panel=entityDetailShell(dialog,'device',device.did||device.id,device.name,'设备控制',true);
  const live=deviceCameraLiveSection(device,state);
  const hero=el('div',undefined,'device-dialog-hero');
- const header=el('div'),name=el('strong'),room=el('small',device.room||'未分配房间','muted');
+ const header=el('div'),name=el('strong'),room=el('small',device.room||'未分配','muted');
  const art=el('span',undefined,'device-detail-art');
  header.append(name,room);hero.append(art,header);panel.append(hero);
  if(live)panel.append(live);
