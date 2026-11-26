@@ -71,7 +71,7 @@ export class PendingPeople{
     const useId=track?.id||'U'+randomUUID().replaceAll('-','').slice(0,12);
     const old=this.store.value(statePrefix+useId+'/'+this.suffix);
     track={...old,id:useId,camera:this.camera,at,pose,box,label:label(row),closed:false,
-     spatial,clothing:String(row.clothing||'').slice(0,80),offset:row.frame_offset_ms,expires:Date.now()+idleMs,
+     spatial,angle:row.view_angle,clothing:String(row.clothing||'').slice(0,80),offset:row.frame_offset_ms,expires:Date.now()+idleMs,
      links:new Map(),events:new Set([...(old?.events||[]),...(previous?.events||[])])};
     this.current.push({index,track,labels:[originalLabels[index],track.label]});
    }
@@ -130,7 +130,8 @@ export class PendingPeople{
    const region=box(track.box);
    if(!region||!frame||Math.abs(frame.time_ms-target)>1200)continue;
    const jpeg=await crop(this.node.project,Buffer.from(frame.jpeg,'base64'),region);
-   if(jpeg&&jpeg.length<=40000)this.store.put(sample,{id:track.id,at:track.at,jpeg,expires:track.expires+60000});
+   if(jpeg&&jpeg.length<=40000)this.store.put(sample,{id:track.id,at:track.at,captured_at:frame.time_ms,jpeg,
+    angle:track.angle,clothing:track.clothing,input_device_id:this.camera,expires:track.expires+60000});
   }
   if(this.current.some(entry=>entry.profile))PendingPeople.maintain(this.store);
  }
@@ -148,6 +149,11 @@ export class PendingPeople{
    if(!expired&&!profile)continue;
    const linked=Object.entries(store.prefix(linkPrefix+id+'/',50000));
    if(profile?.kind==='person'&&!['removed','merged'].includes(profile.status)){
+    if(profile.status!=='observed')for(const sample of Object.values(store.prefix(samplePrefix+id+'/',16))){
+     if(!['side','rear'].includes(sample.angle)||!sample.jpeg||!Number.isSafeInteger(sample.captured_at))continue;
+     const key='person-appearance/pending/'+profile.id+'/'+sample.angle+'/'+sample.captured_at;
+     if(!store.op?.(key))store.put(key,{at:sample.captured_at,pose:sample.angle,jpeg:sample.jpeg,clothing:sample.clothing,input_device_id:sample.input_device_id});
+    }
     for(const [key,row] of linked)if((row.links||[]).map(link=>PendingPeople.attribute(store,link,profile)).every(Boolean)){
      store.put(key,null,{deleted:true});
     }

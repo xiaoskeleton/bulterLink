@@ -16,7 +16,7 @@ test('synced pending history survives a restart and resolves across camera posit
  const n=make(),peer=make(),at=Date.now(),camera=n.id;
  const pending=new PendingPeople(n,camera);
  const op={action:'create',importance:'low',title:'阅读',subject:'沙发旁的人',detail:'正在阅读',offset_ms:0};
- const analysis={sightings:[person(op.subject,box)],event_operations:[op]};
+ const analysis={sightings:[{...person(op.subject,box),view_angle:'side',frame_no:1,frame_offset_ms:0}],event_operations:[op]};
  try{
   pending.advance(analysis,at,1);
   assert.equal(Object.values(n.store.prefix('people/')).length,0);
@@ -53,6 +53,9 @@ test('synced pending history survives a restart and resolves across camera posit
   n.store.merge(peer.store.page().ops);
   assert.equal(n.store.value(eventKey).member_id,'person-1');
   assert.equal(n.store.value(observation.key).analysis.sightings[0].member_id,'person-1');
+  const sample=n.store.value('person-appearance/pending/person-1/side/'+at);
+  assert.ok(sample?.jpeg);
+  assert.equal(sample.input_device_id,camera);
   assert.equal(Object.values(n.store.prefix('life/event-current/'))[0].subject,'确认人员');
   assert.equal(pending.context(at+5000,1).tracks.length,0);
  }finally{n.store.close();peer.store.close()}

@@ -73,9 +73,10 @@ object VideoAnalysis{
   is JSONArray->value.length()==0
   else->false
  }
- fun briefPrevious(event:JSONObject?):JSONObject?{
+ internal fun briefPrevious(event:JSONObject?,kernel:MeshKernel?=null):JSONObject?{
   if(event==null)return null
-  val input=event.optJSONObject("analysis")
+  val raw=event.optJSONObject("analysis")
+  val input=if(raw==null||kernel==null)raw else JSONObject(kernel.call("videoPreviousIdentitySafe",JSONArray().put(raw).toString()))
   val caption=input?.let{it.optString("caption").ifBlank{it.optString("summary")}}?:event.optString("observation")
   val analysis=JSONObject().put("caption",caption.take(280))
   fun project(key:String,fields:List<String>,limit:Int){

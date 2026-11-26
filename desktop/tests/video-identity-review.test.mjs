@@ -91,3 +91,17 @@ test('a high-confidence bed-region guess has no identifying evidence',()=>{
  assert.equal(rules.videoAppearanceCandidate({...adult,identity_basis:'event_continuity'}),false);
  assert.equal(rules.videoAppearanceCandidate({...adult,identity_basis:'resolved_pending_track'}),true);
 });
+
+test('previous context preserves scene history without feeding back an ungrounded name',async()=>{
+ const {briefPreviousAnalysis}=await import('../src/video-analysis.mjs');
+ const previous=briefPreviousAnalysis({caption:'婴幼儿甲躺在床上，乙坐在桌前。',
+  sightings:[{name:'婴幼儿甲',member_id:'unsafe',kind:'person',position:'床上',identity_basis:'identity_review'},
+   {name:'乙',member_id:'valid',kind:'person',position:'桌前',identity_basis:'face'}]});
+ assert.equal(previous.caption,'身份未确认人员躺在床上，乙坐在桌前。');
+ assert.equal(previous.sightings[0].member_id,undefined);
+ assert.equal(previous.sightings[1].member_id,'valid');
+ const row={kind:'person',member_id:'valid',identity_basis:'event_continuity',person_track:'continued',
+  confidence:.94,view_angle:'side',frame_no:1,person_bbox_2d:[100,150,350,680]};
+ assert.equal(rules.videoAppearanceCandidate(row),true);
+ assert.equal(rules.videoAppearanceCandidate({...row,person_track:'entered'}),false);
+});

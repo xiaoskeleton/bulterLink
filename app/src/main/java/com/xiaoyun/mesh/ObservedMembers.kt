@@ -366,19 +366,28 @@ internal class ObservedMembers(private val node: MeshNode) {
  @Synchronized fun manage(b: JSONObject): JSONObject {
   val id = b.getString("memberId")
   val profile = node.memberAssets.member(id)
-  require(profile.optString("status") == "observed") { "陌生档案不存在" }
+  val observed=profile.optString("status")=="observed"
+  val family=profile.optString("kind")=="person"&&profile.optString("status") !in setOf("observed","removed","merged")
   val media = node.store.prefix("people/$id/media/")
   when (b.getString("action")) {
+   "remove_family" -> {
+    require(family&&b.optBoolean("confirm")){"请确认删除家人"}
+    put(profileKey(id),JSONObject(profile.toString()).put("status","removed"))
+   }
    "remove" -> {
+    require(observed){"陌生档案不存在"}
     put(profileKey(id), JSONObject(profile.toString()).put("status", "removed"))
     for (key in media.keys()) node.memberAssets.update(JSONObject().put("memberId", id)
      .put("id", media.getJSONObject(key).getString("id")).put("action", "media.remove"))
    }
-   "merge" -> {
+   "merge","merge_family" -> {
+    val toFamily=b.optString("action")=="merge_family"
     val targetId = b.getString("target")
     val target = node.memberAssets.member(targetId)
-    require(targetId != id && target.optString("status") == "observed" && target.optString("kind") == profile.optString("kind")) {
-     "请选择另一个同类陌生档案"
+    val eligible=if(toFamily)target.optString("kind")=="person"&&target.optString("status") !in setOf("observed","removed","merged")
+      else target.optString("status")=="observed"
+    require((observed||toFamily&&family)&&targetId!=id&&eligible&&target.optString("kind")==profile.optString("kind")){
+     "请选择另一个可合并的同类档案"
     }
     for (key in media.keys()) {
      val meta = media.getJSONObject(key)
@@ -387,16 +396,31 @@ internal class ObservedMembers(private val node: MeshNode) {
      val sid = hash(asset.getString("data")).take(24)
      if (value("people/$targetId/media/$sid") == null) {
       node.memberAssets.saveMedia(targetId, asset.put("media_id", sid)
-       .put("captured_at", meta.getString("captured_at")).put("input_device_id", meta.optString("input_device_id")))
+       .put("captured_at", meta.optString("captured_at")).put("input_device_id", meta.optString("input_device_id")),
+       portraitView=meta.optString("portrait_view"),supplemental=toFamily,portraitRole=if(toFamily)"body" else "")
      }
     }
-    put(profileKey(id), JSONObject(profile.toString()).put("status", "merged").put("merged_into", targetId))
+    if(toFamily){
+     for(state in listOf("pending","approved")){
+      val prefix="person-appearance/$state/$id/"
+      val samples=node.store.prefix(prefix,24)
+      for(source in samples.keys()){
+       val sample=samples.optJSONObject(source)?:continue
+       val destination="person-appearance/$state/$targetId/"+source.removePrefix(prefix)
+       if(sample.optString("jpeg").isNotBlank()&&node.store.get(destination)==null)put(destination,sample)
+      }
+     }
+     val last=value("person-appearance/last/$id")
+     val destination="person-appearance/last/$targetId"
+     if(last?.optString("jpeg").orEmpty().isNotBlank()&&last!!.optLong("at")>(value(destination)?.optLong("at")?:0L))put(destination,last)
+    }
     val aliases = linkedSetOf(id)
     for (row in listOf(target, profile)) {
      val prior = row.optJSONArray("merged_ids") ?: continue
      for (i in 0 until prior.length()) aliases.add(prior.getString(i))
     }
     put(profileKey(targetId), JSONObject(target.toString()).put("merged_ids", JSONArray(aliases.toList())))
+    put(profileKey(id), JSONObject(profile.toString()).put("status", "merged").put("merged_into", targetId))
    }
    else -> error("无效的档案操作")
   }

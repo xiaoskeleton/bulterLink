@@ -280,27 +280,41 @@ export function clearUnverifiedVideoPeople(analysis,unverified){
 
 export async function manageObservedMember(node,id,b){
  const profile=node.store.value(key(id));
- if(!active(profile))throw Error('陌生档案不存在');
- if(b.action==='remove'){
+ const family=profile?.kind==='person'&&!['observed','removed','merged'].includes(profile.status);
+ if(b.action==='remove_family'){
+  if(!family||b.confirm!==true)throw Error('请确认删除家人');
+  node.store.put(key(id),{...profile,status:'removed'});
+ }else if(b.action==='remove'){
+  if(!active(profile))throw Error('陌生档案不存在');
   node.store.put(key(id),{...profile,status:'removed'});
   for(const media of node.domain.media(id)){
    await node.domain.memberUpdate({memberId:id,id:media.id,action:'media.remove'});
    if(media.asset_owner_id===node.id&&/^[a-zA-Z0-9_.-]+\.jpg$/.test(media.file))
     rmSync(path.join(node.root,'members',id,'images',media.file),{force:true});
   }
- }else if(b.action==='merge'){
-  const target=node.store.value(key(b.target));
-  if(!active(target)||target.id===id||target.kind!==profile.kind)throw Error('请选择另一个同类陌生档案');
+ }else if(b.action==='merge'||b.action==='merge_family'){
+  const target=node.store.value(key(b.target)),toFamily=b.action==='merge_family';
+  const targetValid=toFamily?target?.kind==='person'&&!['observed','removed','merged'].includes(target.status):active(target);
+  if(!(active(profile)||toFamily&&family)||!targetValid||target.id===id||target.kind!==profile.kind)throw Error('请选择另一个可合并的同类档案');
   for(const media of node.domain.media(id).filter(x=>x.type==='image/jpeg')){
    const sample=await node.domain.assetRead({memberId:id,id:media.id,kind:'media'});
    const bytes=Buffer.from(sample.data,'base64'),fingerprint=hash(bytes),sid=fingerprint.slice(0,24);
    if(node.domain.media(target.id).some(x=>x.id===sid||x.content_sha256===fingerprint))continue;
    const dir=path.join(node.root,'members',target.id,'images'),file=sid+'.jpg';
    mkdirSync(dir,{recursive:true});writeFileSync(path.join(dir,file),bytes);
-   node.store.put('people/'+target.id+'/media/'+sid,{...media,id:sid,file,content_sha256:fingerprint,member_id:target.id,asset_owner_id:node.id});
+   node.store.put('people/'+target.id+'/media/'+sid,{...media,id:sid,file,content_sha256:fingerprint,member_id:target.id,asset_owner_id:node.id,
+    ...(toFamily?{portrait_role:'body',supplemental:true,avatar_media_id:undefined}:{})});
   }
-  node.store.put(key(id),{...profile,status:'merged',merged_into:target.id});
+  if(toFamily){
+   for(const state of ['pending','approved'])for(const [source,sample] of Object.entries(node.store.prefix('person-appearance/'+state+'/'+id+'/',24))){
+    const destination=source.replace('/'+id+'/','/'+target.id+'/');
+    if(sample?.jpeg&&!node.store.op(destination))node.store.put(destination,sample);
+   }
+   const last=node.store.value('person-appearance/last/'+id),destination='person-appearance/last/'+target.id;
+   if(last?.jpeg&&last.at>(node.store.value(destination)?.at||0))node.store.put(destination,last);
+  }
   node.store.put(key(target.id),{...target,merged_ids:[...new Set([...(target.merged_ids||[]),id,...(profile.merged_ids||[])])]});
+  node.store.put(key(id),{...profile,status:'merged',merged_into:target.id});
  }else throw Error('无效的档案操作');
  node.emit({type:'changed',key:key(id)});
  return {ok:true};

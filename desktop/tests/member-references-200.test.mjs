@@ -284,3 +284,39 @@ test('visual reference text includes basic member facts and bounded confirmed ar
  assert.equal(result.members[0].core_archive_records,2);
  assert.equal(result.members[0].basic_profile_attached,true);
 });
+
+test('the last verified appearance is an explicitly dated cell in the formal reference sheet',async()=>{
+ const n=make(),id='last-seen-fixture';
+ try{
+  n.store.put('people/'+id+'/profile',{id,kind:'person',name:'成员',status:'family'});
+  n.store.put('people/'+id+'/appearance',{data:'formal-jpeg'});
+  n.store.put('person-appearance/last/'+id,{at:1_790_000_000_000,jpeg:'last-jpeg'});
+  n.models.memberReferences.sheet=async photos=>{
+   assert.deepEqual(photos,['formal-jpeg','last-jpeg']);
+   return {data:'sample',photo_count:2,indices:[0,1]};
+  };
+  const bundle=await n.models.memberReferences.build('test-camera');
+  assert.match(bundle.references[0].text,/第 2 格.*最后一次核实/);
+ }finally{n.store.close()}
+});
+
+test('a stranger merges into a family member as a supplement and deletion requires confirmation',async()=>{
+ const {manageObservedMember}=await import('../src/observed-members.mjs');
+ const n=make();
+ try{
+  const source={id:'stranger-fixture',kind:'person',name:'陌生人 1',status:'observed'};
+  const target={id:'family-fixture',kind:'person',name:'家人',status:'family'};
+  for(const profile of [source,target])n.store.put('people/'+profile.id+'/profile',profile);
+  n.store.put('people/'+source.id+'/media/portrait',{id:'portrait',type:'image/jpeg'});
+  n.domain.assetRead=async()=>({data:Buffer.from('fixture-jpeg').toString('base64')});
+  await manageObservedMember(n,source.id,{action:'merge_family',target:target.id});
+  const samples=n.domain.media(target.id);
+  assert.equal(samples.length,1);
+  assert.equal(samples[0].supplemental,true);
+  assert.equal(n.store.value('people/'+source.id+'/profile').merged_into,target.id);
+  assert.deepEqual(n.store.value('people/'+target.id+'/profile').merged_ids,[source.id]);
+  await assert.rejects(()=>manageObservedMember(n,target.id,{action:'remove_family'}),/确认/);
+  await manageObservedMember(n,target.id,{action:'remove_family',confirm:true});
+  assert.equal(n.store.value('people/'+target.id+'/profile').status,'removed');
+ }finally{n.store.close()}
+});

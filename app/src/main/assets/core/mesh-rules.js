@@ -197,12 +197,36 @@
         ['front','three_quarter','side','rear_oblique'].includes(row.head_view)&&Array.isArray(row.bbox_2d)?row.bbox_2d:null;
     },
 
-    videoAppearanceCandidate(row) {
+    videoVerifiedSighting(row) {
       if(row.kind!=='person'||row.visible===false||row.person_track==='left'||!row.member_id||
-        !['side','rear'].includes(row.view_angle)||!Number.isInteger(row.frame_no))return false;
-      return (row.identity_basis==='continuous_visual_track'&&row.face_anchored===true)||
+        !Number.isInteger(row.frame_no)||!(row.person_bbox_2d||rules.videoPersonHeadBox(row)))return false;
+      return row.identity_basis==='face'||(row.identity_basis==='continuous_visual_track'&&row.face_anchored===true)||
         (row.identity_basis==='identity_review'&&row.identity_confidence>=.85)||
-        (row.identity_basis==='resolved_pending_track'&&row.confidence>=.9);
+        (row.identity_basis==='resolved_pending_track'&&row.confidence>=.9)||
+        (row.identity_basis==='event_continuity'&&row.person_track==='continued'&&row.confidence>=.9&&!!row.person_bbox_2d);
+    },
+
+    videoPreviousIdentitySafe(analysis) {
+      const rows=Array.isArray(analysis.sightings)?analysis.sightings:[];
+      const bad=rows.filter(row=>row&&row.kind==='person'&&row.member_id&&
+        !['face','continuous_visual_track','resolved_pending_track'].includes(row.identity_basis));
+      const names=bad.map(row=>row.name).filter(Boolean),ids=bad.map(row=>row.member_id);
+      function scrub(value){
+        if(typeof value==='string')return names.reduce((text,name)=>text.split(name).join('身份未确认人员'),value);
+        if(Array.isArray(value))return value.map(scrub);
+        if(!value||typeof value!=='object')return value;
+        const result={};
+        for(let key of Object.keys(value)){
+          if(key==='member_id'&&ids.includes(value[key]))continue;
+          result[key]=scrub(value[key]);
+        }
+        return result;
+      }
+      return names.length||ids.length?scrub(analysis):analysis;
+    },
+
+    videoAppearanceCandidate(row) {
+      return ['side','rear'].includes(row.view_angle)&&rules.videoVerifiedSighting(row);
     },
 
     applyVideoEventContinuity(analysis, offered, camera, people) {

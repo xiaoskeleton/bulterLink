@@ -100,14 +100,27 @@ export class PersonAppearance {
  async save(analysis,frames,start,camera){
   for(const row of analysis.sightings||[]){
    const id=row.member_id;
-   if(!rules.videoAppearanceCandidate(row)||!validId(id))continue;
-   const angle=row.view_angle,rect=personBounds(row.person_bbox_2d),frame=frameAt(row,frames,start);
-   if(!rect||!frame||frame.time_ms<=(this.n.store.value('person-appearance/removed/'+id+'/'+angle)?.at||0)||nodeProfileInactive(this.n.store.value('people/'+id+'/profile')))continue;
+   if(!rules.videoVerifiedSighting(row)||!validId(id)||nodeProfileInactive(this.n.store.value('people/'+id+'/profile')))continue;
+   const angle=row.view_angle,body=personBounds(row.person_bbox_2d);
+   const rect=body||personBounds(rules.videoPersonHeadBox(row)),frame=frameAt(row,frames,start);
+   if(!rect||!frame)continue;
+   const lastKey='person-appearance/last/'+id,last=this.n.store.value(lastKey);
+   const fresh=frame.time_ms>(last?.at||0)&&(!last||last.input_device_id!==camera||frame.time_ms-last.at>=60000);
+   const supplement=body&&rules.videoAppearanceCandidate(row)&&
+    frame.time_ms>(this.n.store.value('person-appearance/removed/'+id+'/'+angle)?.at||0);
+   if(!fresh&&!supplement)continue;
+   let jpeg;
+   if(fresh){
+    jpeg=await crop(this.n.project,Buffer.from(frame.jpeg,'base64'),region(rect));
+    if(jpeg&&jpeg.length<=100000&&frame.time_ms>(this.n.store.value(lastKey)?.at||0))
+     this.n.store.put(lastKey,{at:frame.time_ms,jpeg,input_device_id:camera,pose:angle});
+   }
+   if(!supplement)continue;
    const key=this.key(id,angle,true)+'/'+frame.time_ms,old=this.currentSample(id,angle);
    const clothing=String(row.clothing||'').trim().slice(0,80);
    const clothingChanged=!!(clothing&&old?.clothing&&old.clothing!==clothing);
    if(old&&frame.time_ms-old.at<(clothingChanged?30000:120000))continue;
-   const jpeg=await crop(this.n.project,Buffer.from(frame.jpeg,'base64'),region(rect));
+   jpeg??=await crop(this.n.project,Buffer.from(frame.jpeg,'base64'),region(rect));
    if(!jpeg)continue;
    if(jpeg.length>100000)continue;
    const signature=await this.signature({jpeg});if(!signature)continue;

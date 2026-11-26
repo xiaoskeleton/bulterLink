@@ -3,6 +3,7 @@ import rules from '../../app/src/main/assets/core/mesh-rules.js';
 const briefText=(value,limit)=>typeof value==='string'?value.slice(0,limit):'';
 export function briefPreviousAnalysis(analysis){
  if(!analysis||typeof analysis!=='object')return {caption:briefText(analysis,280)};
+ analysis=rules.videoPreviousIdentitySafe(analysis);
  const select=(items,fields,max)=>Array.isArray(items)?items.slice(0,max).flatMap(item=>{
   if(typeof item==='string')return [item.slice(0,160)];
   if(!item||typeof item!=='object')return [];

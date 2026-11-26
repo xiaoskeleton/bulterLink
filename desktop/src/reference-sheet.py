@@ -2,7 +2,7 @@ import sys,json,base64,io,math
 from PIL import Image,ImageOps
 request=json.load(sys.stdin)
 grid=request.get('objectGrid',False)
-photos=request['photos'][:12 if grid else 5]
+photos=request['photos'][:12 if grid else 6]
 size=160 if grid else 300
 indices=[]
 images=[]

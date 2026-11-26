@@ -368,7 +368,7 @@ class MeshNode(val app:android.content.Context):TextToSpeech.OnInitListener{
    val member=key.split('/')[1]
    val profile=people.optJSONObject(key)?:continue
    if(profile.optBoolean("deleted"))continue
-   if(store.get("people/$member/appearance")==null&&store.prefix("people/$member/media/",1).length()==0)continue
+   if(store.get("people/$member/appearance")==null&&store.prefix("people/$member/media/",1).length()==0&&store.get("person-appearance/last/$member")==null)continue
    val observed=profile.optString("status")=="observed"
    val attached=referenceIds.length()
    if(attached>=8||(observed&&attached>=6&&camera.isBlank())){
@@ -376,7 +376,7 @@ class MeshNode(val app:android.content.Context):TextToSpeech.OnInitListener{
     continue
    }
    try{
-    val photo=memberAssets.reference(member)
+    val photo=memberAssets.reference(member,true)
     val data=photo.optString("data")
     if(data.isBlank())continue
     val records=if(observed)JSONArray() else knowledge.read(JSONObject().put("kind","person").put("id",member)
@@ -385,7 +385,9 @@ class MeshNode(val app:android.content.Context):TextToSpeech.OnInitListener{
     val args=JSONArray().put(profile).put(records).put(spouses?:JSONArray())
      .put(if(shortIds)"P"+(attached+1)else member).put(photo.optInt("photo_count",1))
     val reference=JSONObject(meshKernel.call("visualMemberReference",args.toString()))
-    content.put(JSONObject().put("type","text").put("text",reference.getString("text")))
+    val cell=photo.optInt("last_seen_cell")
+    val latest=if(cell>0)" 第 $cell 格为该成员 "+java.time.Instant.ofEpochMilli(photo.optLong("last_seen_at"))+" 最后一次核实的现场外观，仅供历史对比。" else ""
+    content.put(JSONObject().put("type","text").put("text",reference.getString("text")+latest))
     content.put(JSONObject().put("type","image_url").put("image_url",JSONObject().put("url","data:image/jpeg;base64,"+data)))
     members.put(JSONObject().put("member_id",member).put("name",profile.optString("name"))
      .put("photo_count",photo.optInt("photo_count",1)).put("photo_ids",photo.optJSONArray("photo_ids"))

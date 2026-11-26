@@ -84,7 +84,7 @@ internal class PendingPeople(private val node:MeshNode,private val camera:String
     val old=value(node,statePrefix+useId+"/"+suffix)
     val track=JSONObject().put("id",useId).put("camera",camera).put("at",at).put("pose",pose).put("box",match.getJSONArray("box"))
      .put("label",label(row)).put("closed",false).put("clothing",row.optString("clothing").take(80))
-      .put("spatial",match.optBoolean("spatial")).put("offset",row.optLong("frame_offset_ms",-1)).put("expires",System.currentTimeMillis()+idleMs)
+      .put("spatial",match.optBoolean("spatial")).put("angle",row.optString("view_angle")).put("offset",row.optLong("frame_offset_ms",-1)).put("expires",System.currentTimeMillis()+idleMs)
     val events=(strings(old?.optJSONArray("events"))+strings(previous?.optJSONArray("events"))).toCollection(linkedSetOf())
     current.add(Current(index,track,null,listOf(originalLabels.getOrElse(index){""},label(row)),events=events))
    }
@@ -147,7 +147,7 @@ internal class PendingPeople(private val node:MeshNode,private val camera:String
    val box=node.timeline.sceneKnowledge.box(track.optJSONArray("box"))?:continue
    val jpg=node.timeline.sceneKnowledge.crop(frame.jpeg,box)?:continue
    if(jpg.length<=40000)put(node,samplePrefix+key,JSONObject().put("id",track.getString("id")).put("at",at)
-    .put("jpeg",jpg).put("expires",track.getLong("expires")+60000))
+    .put("jpeg",jpg).put("captured_at",frame.time).put("angle",track.optString("angle")).put("clothing",track.optString("clothing")).put("input_device_id",camera).put("expires",track.getLong("expires")+60000))
   }
   if(current.any{it.profile!=null})maintain(node)
  }
@@ -178,6 +178,15 @@ internal class PendingPeople(private val node:MeshNode,private val camera:String
     val profile=resolved?.optString("member_id")?.let{value(node,"people/$it/profile")}
     val expired=rows.all{it.second.optLong("expires")+grace<=now}
     if(!expired&&profile==null)continue
+    if(profile?.optString("kind")=="person"&&profile.optString("status") !in setOf("observed","removed","merged")){
+     for(sample in values(node.store.prefix(samplePrefix+id+"/",16))){
+      val angle=sample.optString("angle");val at=sample.optLong("captured_at")
+      if(angle !in listOf("side","rear")||at<=0||sample.optString("jpeg").isBlank())continue
+      val key="person-appearance/pending/"+profile.getString("id")+"/"+angle+"/"+at
+      if(node.store.get(key)==null)put(node,key,JSONObject().put("at",at).put("pose",angle).put("jpeg",sample.getString("jpeg"))
+       .put("clothing",sample.optString("clothing")).put("input_device_id",sample.optString("input_device_id")))
+     }
+    }
     val linked=node.store.prefix(linkPrefix+id+"/",50000)
     for(key in linked.keys()){
      val links=items(linked.getJSONObject(key).optJSONArray("links"))

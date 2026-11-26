@@ -92,16 +92,30 @@ internal class PersonAppearance(private val node:MeshNode){
   for(row in rows(analysis)){
    val id=row.optString("member_id")
    val pose=row.optString("view_angle")
-   if(!validId.matches(id)||node.meshKernel.call("videoAppearanceCandidate",JSONArray().put(row).toString())!="true")continue
-   if(profile(id)?.optString("status") in setOf("observed","merged","removed"))continue
+   if(!validId.matches(id)||node.meshKernel.call("videoVerifiedSighting",JSONArray().put(row).toString())!="true")continue
+   val profile=profile(id)?:continue
+   if(profile.optString("status") in setOf("observed","merged","removed"))continue
    val image=frame(row,frames,start)?:continue
-   if(image.time<=removed(id,pose))continue
+   val lastKey="person-appearance/last/"+id
+   val last=node.store.get(lastKey)?.optJSONObject("value")
+   val lastAt=last?.optLong("at")?:0L
+   val fresh=image.time>lastAt&&(last==null||last.optString("input_device_id")!=camera||image.time-lastAt>=60000)
+   val supplement=row.has("person_bbox_2d")&&pose in poses&&image.time>removed(id,pose)
+   if(!fresh&&!supplement)continue
+   var captured:String?=null
+   if(fresh){
+    val bounds=node.timeline.sceneKnowledge.box(row.optJSONArray("person_bbox_2d")?:row.optJSONArray("bbox_2d"))
+    captured=bounds?.let{node.timeline.sceneKnowledge.crop(image.jpeg,it)}
+    if(captured!=null&&captured.length<=100000)saveKey(lastKey,JSONObject().put("at",image.time).put("jpeg",captured)
+     .put("input_device_id",camera).put("pose",pose))
+   }
+   if(!supplement)continue
    val old=currentSample(id,pose)?.value
    val clothing=row.optString("clothing").trim().take(80)
    val oldClothing=old?.optString("clothing").orEmpty()
    val clothingChanged=clothing.isNotBlank()&&oldClothing.isNotBlank()&&clothing!=oldClothing
    if(old!=null&&image.time-old.optLong("at")<(if(clothingChanged)30000L else 120000L))continue
-   val jpeg=crop(row,image)?:continue
+   val jpeg=captured?:crop(row,image)?:continue
    if(jpeg.length>100000)continue
    val signature=signature(JSONObject().put("jpeg",jpeg))?:continue
    val pending=samples(id,pose,true)

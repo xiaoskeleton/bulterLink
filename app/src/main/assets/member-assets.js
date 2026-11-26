@@ -2,21 +2,36 @@ const memberPortraits=new Map(),memberDetailsCache=new Map();
 function memberPortraitSource(id,primary,localOnly=false){const key=id+':'+localOnly+':'+(primary.media_id||primary.id||primary.captured_at||'');if(!memberPortraits.has(key)){if(memberPortraits.size>=32)memberPortraits.clear();memberPortraits.set(key,api('member.thumbnail',{memberId:id,localOnly}).then(r=>'data:'+r.type+';base64,'+r.data).catch(e=>{memberPortraits.delete(key);throw e}))}return memberPortraits.get(key)}
 function memberPortrait(image,id,primary){memberPortraitSource(id,primary).then(src=>image.src=src).catch(()=>{image.alt='形象原件暂不可用'})}
 function manageObservedMember(person,dialog,action){
- const confirmation=modal(action==='merge'?'合并陌生档案':'删除陌生档案',{stack:true});
+ const merge=action==='merge',family=action==='remove_family';
+ const confirmation=modal(merge?'合并陌生档案':family?'删除家人':'删除陌生档案',{stack:true});
  const target=el('select');
- if(action==='merge'){
-  const peers=Object.entries(state.data).filter(([key,p])=>/^people\/[^/]+\/profile$/.test(key)&&p?.status==='observed'&&p.kind===person.kind&&p.id!==person.id).map(([,p])=>p);
-  if(!peers.length){confirmation.append(el('p','当前没有可合并的同类陌生档案。','form-help'));return}
-  for(const peer of peers){const option=el('option',peer.name);option.value=peer.id;target.append(option)}
-  const label=el('label',undefined,'person-description');
+ if(merge){
+  const peers=Object.entries(state.data).filter(([key,p])=>/^people\/[^/]+\/profile$/.test(key)&&p&&
+   !['removed','merged'].includes(p.status)&&p.kind===person.kind&&p.id!==person.id&&(p.status==='observed'||person.kind==='person')).map(([,p])=>p);
+  if(!peers.length){confirmation.append(el('p','当前没有可合并的同类档案。','form-help'));return}
+  const choices=el('option','请选择保留的档案');choices.value='';choices.disabled=true;choices.selected=true;target.append(choices);
+  for(const [observed,name] of [[false,'已有家人'],[true,'陌生档案']]){
+   const group=el('optgroup');group.label=window.interfaceLanguage.translate(name);
+   for(const peer of peers.filter(p=>(p.status==='observed')===observed)){
+    const option=el('option',peer.name);option.value=peer.id;option.dataset.action=observed?'merge':'merge_family';group.append(option);
+   }
+   if(group.children.length)target.append(group);
+  }
+  const label=el('label',undefined,'form-field');
   label.append(el('span','保留档案','form-label'),target);confirmation.append(label);
  }
- confirmation.append(el('p',action==='merge'?'照片将并入选中的档案，原编号保留为历史关联。':'将移除「'+person.name+'」及其档案照片，已记录的历史事件会保留。','form-help'));
- confirmation.append(toolbar(btn('取消',()=>confirmation.remove()),btn(action==='merge'?'确认合并':'确认删除',async()=>{
-  await api('member.observed.manage',{memberId:person.id,action,...(action==='merge'?{target:target.value}:{})});
+ confirmation.append(el('p',merge?'合入家人时，照片会放到补充档案，历史记录会保留。':family?
+  '将从家庭成员中移除「'+person.name+'」。已记录的历史事件会保留。':
+  '将移除「'+person.name+'」及其档案照片，已记录的历史事件会保留。','form-help'));
+ const submit=btn(merge?'确认合并':'确认删除',async()=>{
+  const selected=merge?target.selectedOptions[0]?.dataset.action:action;
+  if(!selected)throw Error('请选择保留的档案');
+  await api('member.observed.manage',{memberId:person.id,action:selected,...(merge?{target:target.value}:{confirm:true})});
   memberDetailsCache.delete(person.id);if(target.value)memberDetailsCache.delete(target.value);
   confirmation.remove();dialog.remove();await render({force:true});
- },action==='merge'?'primary':'danger')));
+ },merge?'primary':'danger');
+ if(merge){submit.disabled=true;target.onchange=()=>{submit.disabled=!target.value}}
+ confirmation.append(toolbar(btn('取消',()=>confirmation.remove()),submit));
 }
 async function showMemberAppearanceSupplements(pane,memberId,media,includeBody,onPromoted){
  const list=el('div',undefined,'member-appearance-samples'),status=el('p','正在读取补充档案…','muted');
@@ -103,7 +118,7 @@ async function memberAssetsPanel(memberId){
    const actions=el('div',undefined,'person-editor-actions'),hint=el('small',profileDirty?'有未保存的修改':'资料会在家庭终端间同步','person-save-state');let save;
    const changed=()=>{draft={...draft,name:name.value,details:details.value};profileDirty=true;hint.textContent='有未保存的修改';save.disabled=false};name.oninput=changed;details.oninput=changed;
    save=btn(person.status==='observed'?'录入家人':'保存更改',async()=>{if(!name.value.trim())throw Error('请填写成员称呼');const value={memberId,name:name.value.trim(),kind:person.kind,details:details.value,promote:person.status==='observed'};if(value.promote&&/^陌生(?:人|宠物) (?:[0-9]+|[A-F0-9]{6})$/.test(value.name))throw Error('请先填写正式称呼');const saved=await api('member.create',value);profileDirty=false;draft=saved.member;infoCache={...infoCache,member:draft};state.data['people/'+memberId+'/profile']=draft;memberDetailsCache.set(memberId,infoCache);await paint();scheduleRefresh();notify('成员资料已保存')},'primary');save.disabled=!profileDirty;
-   if(person.status==='observed'){actions.append(btn('合并档案',()=>manageObservedMember(person,d,'merge')),btn('删除档案',()=>manageObservedMember(person,d,'remove'),'danger'));hint.textContent='录入后保留照片和历史记录';}actions.append(hint,save);form.onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();if(!save.disabled)save.click()}};editor.append(identity,form);pane.append(editor,actions);return
+   if(person.status==='observed'){actions.append(btn('合并档案',()=>manageObservedMember(person,d,'merge')),btn('删除档案',()=>manageObservedMember(person,d,'remove'),'danger'));hint.textContent='录入后保留照片和历史记录';}else if(person.kind==='person'){actions.append(btn('删除家人',()=>manageObservedMember(person,d,'remove_family'),'danger'));}actions.append(hint,save);form.onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();if(!save.disabled)save.click()}};editor.append(identity,form);pane.append(editor,actions);return
   }
   d.classList.remove('member-profile-dialog');
   if(active==='声纹'){sourceChoice('audio','录音来源',audioDevice,v=>audioDevice=v);pane.append(toolbar(btn('录入声纹',async()=>{if(!audioDevice)throw Error('没有在线收音设备');await memberVoiceCapture(memberId,audioDevice,reload)},'primary'),btn('停止收听',()=>api('member.assets.stop'))),el('h3','已录入 '+info.voices.length+' 段'));
