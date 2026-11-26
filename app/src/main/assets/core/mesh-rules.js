@@ -201,7 +201,7 @@
       if(row.kind!=='person'||row.visible===false||row.person_track==='left'||!row.member_id||
         !Number.isInteger(row.frame_no)||!(row.person_bbox_2d||rules.videoPersonHeadBox(row)))return false;
       return row.identity_basis==='face'||(row.identity_basis==='continuous_visual_track'&&row.face_anchored===true)||
-        (row.identity_basis==='identity_review'&&row.identity_confidence>=.85)||
+        (row.identity_basis==='identity_review'&&row.identity_confidence>=.85&&row.identity_direct_match===true)||
         (row.identity_basis==='resolved_pending_track'&&row.confidence>=.9)||
         (row.identity_basis==='event_continuity'&&row.person_track==='continued'&&row.confidence>=.9&&!!row.person_bbox_2d);
     },
@@ -664,6 +664,7 @@
           (item.kind==='person'?other.member_id:other.object_id)===id);
         if(confidence<.8||same.length!==1||claimed){row.possible_identity={id,confidence};continue}
         row.identity_basis='identity_review';row.identity_confidence=confidence;
+        if(item.kind==='person')row.identity_direct_match=match.direct_match===true;
         if(item.kind==='person'){row.member_id=id;confirmed.push(id)}
         else{row.object_id=id;row.identity='existing';row.identity_evidence='单独视觉复核确认物品'}
       }
