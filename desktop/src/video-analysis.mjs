@@ -1,4 +1,5 @@
 import{readFileSync}from'node:fs';
+import rules from '../../app/src/main/assets/core/mesh-rules.js';
 const briefText=(value,limit)=>typeof value==='string'?value.slice(0,limit):'';
 export function briefPreviousAnalysis(analysis){
  if(!analysis||typeof analysis!=='object')return {caption:briefText(analysis,280)};
@@ -78,7 +79,7 @@ function isEventOperation(row){
  return row&&['create','instant','update','end'].includes(row.action)&&
   ['low','normal','high'].includes(row.importance)&&typeof row.detail==='string'&&row.detail.trim();
 }
-export function parseAnalysis(text){
+export function parseAnalysis(text,{eventReview=false,temporary=false}={}){
  let a;
  try{
   const raw=text.trim(), fenced=[...raw.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)];
@@ -99,6 +100,10 @@ export function parseAnalysis(text){
   throw Error('视频分析未返回有效结构化结果：缺少有效字段（返回键：'+Object.keys(a).slice(0,12).map(key=>key.replace(/[^a-z0-9_]/gi,'').slice(0,40)).filter(Boolean).join('、')+'）');
  a.schema_version=2;
  a.event_operations??=[];
+ if(eventReview){
+  const issue=rules.videoReviewIntervalProblem(a,temporary);
+  if(issue)throw Error(issue);
+ }
  const legacy=isObject(a.possible_incident)?a.possible_incident:null;
  if(legacy&&!(a.risks||[]).some(r=>r?.kind===legacy.kind&&r?.evidence===legacy.evidence))a.risks=[...(a.risks||[]),legacy];
  return a;

@@ -236,18 +236,21 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
         }
         var policy = motionConfig
         let base = (policy["changeThreshold"] as? NSNumber)?.doubleValue ?? 0.02
+        let sensitivity = (policy["attention_scale"] as? NSNumber)?.doubleValue ?? 1
+        let temporary = policy["temporary_attention"] as? Bool == true
+        policy["changeThreshold"] = base * sensitivity
         let sensors = js.objectForKeyedSubscript("MeshRules")
         var score = frame.difference
         var tailReview = false
         if let layout = zoneLayout {
             if let previous = frameRing.dropLast().last, frame.time - previous.time <= 2000,
-               let thresholds = sensors?.invokeMethod("motionZoneThresholds", withArguments: [base, false]) {
+               let thresholds = sensors?.invokeMethod("motionZoneThresholds", withArguments: [base, false, sensitivity]) {
                 score = zoneScore(previous, frame, layout, thresholds)
                 policy["changeThreshold"] = thresholds.forProperty("global")?.toDouble()
             }
         }
         if let reference = reviewedFrame,
-           let thresholds = sensors?.invokeMethod("motionZoneThresholds", withArguments: [base, true]) {
+           let thresholds = sensors?.invokeMethod("motionZoneThresholds", withArguments: [base, true, sensitivity]) {
             let threshold = thresholds.forProperty("global")?.toDouble() ?? 0.18
             func unweightedDifference(_ old: CaptureFrame) -> Double {
                 js.objectForKeyedSubscript("MotionVision")?.invokeMethod("visualScore",
@@ -266,11 +269,11 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
                 settleCandidate = nil
             }
         }
-        let clip = gate.invokeMethod("push", withArguments: [["time": frame.time, "score": score], policy, false])?.toDictionary() as? Fields
+        let clip = gate.invokeMethod("push", withArguments: [["time": frame.time, "score": score], policy, temporary])?.toDictionary() as? Fields
         let firstObservation = !bootstrapped && frameRing.count >= 5 && frame.time >= nextClipAt
         guard !analysing, let onClip else { return }
         var openReview = false
-        if !tailReview && frame.time - lastOpenEventCheck >= 15_000 {
+        if !tailReview && frame.time - lastOpenEventCheck >= (temporary ? 1_000 : 15_000) {
             lastOpenEventCheck = frame.time
             openReview = openEventReviewDue?(frame.time) == true
         }

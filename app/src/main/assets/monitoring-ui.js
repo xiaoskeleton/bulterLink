@@ -666,7 +666,7 @@ async function monitorAttentionPage(main,s,camera){
     const id=key.split('/').pop(),active=task.enabled!==false&&task.expiresAt>Date.now();
     const item=el('section',undefined,'monitor-rule-card');
     item.append(el('h3',task.text),el('p',active?'进行中 · '+monitorDate(task.expiresAt)+' 结束':'已结束'),
-     el('small',(!camera?monitorCameraName(s,task.camera)+' · ':'')+'画面变化阈值倍率 '+task.thresholdScale));
+     el('small',(!camera?monitorCameraName(s,task.camera)+' · ':'')+'画面敏感度倍率 '+Number(MeshRules.videoSensitivity(task).toFixed(2))+'×'));
     item.append(toolbar(
      btn(active?'调整关注':'再次关注',()=>monitorAttentionEditor(s,{...task,id},refresh)),
      monitorRemove(active?'停止关注':'移除记录',async()=>{
@@ -689,12 +689,12 @@ function monitorAttentionEditor(s,task,onSaved){
  const camera=monitorSelect(d,'机位',[...cameras],task.camera||cameras.keys().next().value||'');
  const duration=task.expiresAt>Date.now()?Math.max(1,Math.min(120,Math.ceil((task.expiresAt-Date.now())/60000))):10;
  const minutes=field(d,'从现在起关注 / 分钟',duration,'number');
- const scale=field(d,'变化触发阈值倍率',task.thresholdScale??.5,'number');
- minutes.min='1';minutes.max='120';scale.min='.1';scale.max='1';scale.step='.1';
- d.append(el('small','倍率 0.1–1，数值越低越敏感。','muted'),btn('开始关注',async()=>{
+ const scale=field(d,'画面敏感度倍率',Number(MeshRules.videoSensitivity(task).toFixed(2)),'number');
+ minutes.min='1';minutes.max='120';scale.min='1';scale.max='10';scale.step='any';
+ d.append(el('small','1–10 倍。倍率越高，越小的画面变化也能触发送审。','muted'),btn('开始关注',async()=>{
   if(!camera.value)throw Error('请选择可用机位');
   await api('attention',{attentionId:task.id||'',text:text.value.trim(),camera:camera.value,
-   durationMinutes:+minutes.value,thresholdScale:+scale.value,object_name:task.object_name});
+   durationMinutes:+minutes.value,sensitivityMultiplier:+scale.value,thresholdScale:1/+scale.value,object_name:task.object_name});
   d.remove();await onSaved();
  },'primary'));
 }

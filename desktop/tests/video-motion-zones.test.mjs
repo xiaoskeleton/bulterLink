@@ -35,16 +35,20 @@ test('the local weighted gate filters screen motion and preserves a concentrated
  assert.ok(guard.score({time:4100,luma:movement,score:0},tail.global,null,{zoneMeasure})>=tail.global);
 });
 
-test('a stale open event gets a ten minute review only on its current camera',()=>{
+test('a camera review restarts each local event timer with its own interval',()=>{
  const now=2_000_000;
  const events=[
-  {id:'ongoing',camera:'study',last_seen_ms:now-600_000},
-  {id:'recent',camera:'study',last_seen_ms:now-599_999},
-  {id:'transferred',camera:'hall',last_seen_ms:now-900_000},
+  {id:'legacy',camera:'study',last_seen_ms:now-600_000},
+  {id:'short',camera:'study',last_seen_ms:now-600_000,review_interval_s:5},
+  {id:'long',camera:'study',last_seen_ms:now-120_000,review_interval_s:1800},
+  {id:'transferred',camera:'hall',last_seen_ms:now-900_000,review_interval_s:600},
  ];
- assert.deepEqual(rules.openVideoEventReview(events,'study',now,0),['ongoing']);
- assert.deepEqual(rules.openVideoEventReview(events,'study',now,now-599_999),[]);
- assert.deepEqual(rules.openVideoEventReview(events,'study',now,now-600_000),['ongoing']);
+ assert.deepEqual(rules.openVideoEventReview(events,'study',now,0),['legacy','short']);
+ assert.deepEqual(rules.openVideoEventReview(events,'study',now,now-10_000),[]);
+ assert.deepEqual(rules.openVideoEventReview(events,'study',now+600_000,now),['legacy','short']);
+ assert.deepEqual(rules.openVideoEventReview(events,'hall',now,0),['transferred']);
+ assert.deepEqual(rules.openVideoEventReview(events,'study',now+5_000,now,true),['short']);
+ assert.deepEqual(rules.openVideoEventReview(events,'study',now+5_000,now),[]);
 });
 
 test('refresh tracks from each reviewed frame, retain last verified location briefly and clear on end or camera move',()=>{
@@ -94,4 +98,46 @@ test('a stationary object offered only in the nearby catalogue can be linked dur
  applyVideoEvents(node,{event_operations:[{action:'update',event_id:id,detail:'继续看电视',importance:'low'}]},
   {...clip,start:3000,end:3500},'events/next',[{id}],[screen]);
  assert.deepEqual(current().event_objects,[{id:'known-tv',name:'壁挂电视'}]);
+});
+
+test('event updates can change or retain the persisted review interval, and end cancels review',async()=>{
+ const {activeVideoEvents,dueVideoEventReviews,markVideoEventReview}=await import('../src/video-event-lifecycle.mjs');
+ const {parseAnalysis}=await import('../src/video-analysis.mjs');
+ const data=new Map();
+ const store={prefix:stem=>Object.fromEntries([...data].filter(([key])=>key.startsWith(stem))),
+  value:key=>data.get(key),put:(key,row)=>data.set(key,row)};
+ const node={id:'host',store};
+ const clip=(end,camera='study')=>({start:end-4000,end,camera});
+ const create={action:'create',title:'看电视',detail:'坐在电视前',importance:'low'};
+ assert.throws(()=>parseAnalysis(JSON.stringify({event_operations:[create]}),{eventReview:true}),/review_interval_s/);
+ assert.doesNotThrow(()=>parseAnalysis(JSON.stringify({event_operations:[{...create,action:'instant'}]}),{eventReview:true}));
+ const urgent=JSON.stringify({event_operations:[{...create,review_interval_s:5}]});
+ assert.throws(()=>parseAnalysis(urgent,{eventReview:true}),/600/);
+ assert.doesNotThrow(()=>parseAnalysis(urgent,{eventReview:true,temporary:true}));
+ const apply=(op,end,key,offered=[])=>applyVideoEvents(node,{event_operations:[op]},clip(end),key,offered);
+ apply({...create,review_interval_s:600},1_000_000,'events/video/one');
+ const [event]=activeVideoEvents(store,'study',1_000_000);
+ assert.equal(event.review_interval_s,600);
+ assert.deepEqual(dueVideoEventReviews(store,'study',1_600_000),[event.id]);
+ markVideoEventReview(store,'study',1_600_000);
+ assert.deepEqual(dueVideoEventReviews(store,'study',1_600_001),[]);
+ const update={action:'update',event_id:event.id,detail:'仍在看电视',importance:'low'};
+ apply({...update,review_interval_s:900},1_600_000,'events/video/two',[event]);
+ apply(update,1_660_000,'events/video/three',[event]);
+ assert.equal(activeVideoEvents(store,'study',1_660_000)[0].review_interval_s,900);
+ assert.deepEqual(dueVideoEventReviews(store,'study',2_559_999),[]);
+ assert.deepEqual(dueVideoEventReviews(store,'study',2_560_000),[event.id]);
+ apply({...update,action:'end'},2_560_000,'events/video/four',[event]);
+ assert.deepEqual(dueVideoEventReviews(store,'study',3_800_000),[]);
+});
+
+test('temporary sensitivity inversely scales both gates and preserves old settings',()=>{
+ const scale=rules.videoAttentionScale([{thresholdScale:.5},{sensitivityMultiplier:10}]);
+ assert.equal(scale,.1);
+ for(const tail of [false,true]){
+  const normal=rules.motionZoneThresholds(.02,tail);
+  const focused=rules.motionZoneThresholds(.02,tail,scale);
+  for(const key of Object.keys(normal))assert.ok(Math.abs(focused[key]-normal[key]/10)<1e-12);
+ }
+ assert.equal(rules.videoAttentionScale([{thresholdScale:.5}]),.5);
 });

@@ -50,12 +50,12 @@ internal class CameraMotionZones(private val node: MeshNode, private val camera:
   return current
  }
 
- private val thresholdsCache=LinkedHashMap<Pair<Double,Boolean>,Thresholds>()
- fun thresholds(base:Double,tail:Boolean):Thresholds{
-  val key=base to tail
+ private val thresholdsCache=LinkedHashMap<Triple<Double,Boolean,Double>,Thresholds>()
+ fun thresholds(base:Double,tail:Boolean,sensitivityScale:Double=1.0):Thresholds{
+  val key=Triple(base,tail,sensitivityScale)
   return thresholdsCache.getOrPut(key){
    if(thresholdsCache.size>=12)thresholdsCache.clear()
-   val raw=JSONObject(node.meshKernel.call("motionZoneThresholds",JSONArray().put(base).put(tail).toString()))
+   val raw=JSONObject(node.meshKernel.call("motionZoneThresholds",JSONArray().put(base).put(tail).put(sensitivityScale).toString()))
    Thresholds(raw.getDouble("global"),raw.getDouble("activity"),raw.getDouble("event"),raw.optDouble("minGlobal",0.0))
   }
  }

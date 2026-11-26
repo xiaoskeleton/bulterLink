@@ -61,6 +61,18 @@ final class SharedMeshRules {
         return policy
     }
 
+    func openVideoEventReview(_ events: [Fields], camera: String, at: Int64, lastReview: Int64, temporary: Bool) -> [String] {
+        rules.invokeMethod("openVideoEventReview", withArguments: [events, camera, at, lastReview, temporary])?.toArray() as? [String] ?? []
+    }
+
+    func videoAttention(_ tasks: [Fields], camera: String, at: Int64) -> [Fields] {
+        rules.invokeMethod("activeVideoAttention", withArguments: [tasks, camera, at])?.toArray() as? [Fields] ?? []
+    }
+
+    func videoAttentionScale(_ tasks: [Fields]) -> Double {
+        rules.invokeMethod("videoAttentionScale", withArguments: [tasks])?.toDouble() ?? 1
+    }
+
     func majority(_ count: Int) -> Int {
         Int(rules.invokeMethod("majority", withArguments: [count]).toInt32())
     }

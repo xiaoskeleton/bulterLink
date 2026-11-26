@@ -9,6 +9,7 @@ class VideoEventLifecycle(private val node:MeshNode){
  private val priorities=listOf("low","normal","high")
 
  private val current="life/event-current/"
+ private val reviewed="life/event-reviewed/"
  private val ended="life/event-ended/"
 
  private fun active(at:Long):List<JSONObject>{
@@ -18,18 +19,30 @@ class VideoEventLifecycle(private val node:MeshNode){
   }.groupBy{it.getString("id")}.values.map{group->group.maxWith(compareBy<JSONObject>{it.optLong("observed_ms")}.thenBy{it.optString("camera")})}
  }
 
- fun context(camera:String,at:Long):List<JSONObject>{
-  val rows=active(at).sortedByDescending{it.optLong("observed_ms")}
+ fun context(camera:String,at:Long,reviews:JSONArray?=null):List<JSONObject>{
+  val focus=if(reviews==null)emptySet() else (0 until reviews.length()).map(reviews::getString).toSet()
+  val rows=active(at).sortedWith(compareByDescending<JSONObject>{it.optString("id") in focus}.thenByDescending{it.optLong("observed_ms")})
   val (local,remote)=rows.partition{it.optString("camera")==camera}
   return (local.take(8)+remote.take(maxOf(4,12-local.size))+local.drop(8).take(4)).take(12).map{row->
    JSONObject().put("id",row.getString("id")).put("title",row.optString("activity_label")).put("subject",row.optString("subject"))
     .put("detail",row.optString("activity_context")).put("importance",row.optString("importance"))
     .put("camera",row.optString("camera")).put("room",row.optString("room")).put("started_ms",row.optLong("started_ms"))
-    .put("last_seen_ms",row.optLong("observed_ms")).apply{
+    .put("last_seen_ms",row.optLong("observed_ms")).put("review_interval_s",row.opt("review_interval_s")?:600).apply{
      row.optString("member_id").takeIf{it.isNotBlank()}?.let{put("member_id",it)}
      row.optJSONArray("event_objects")?.takeIf{it.length()>0}?.let{put("objects",it)}
     }
   }
+ }
+
+ fun dueReviews(camera:String,at:Long,temporary:Boolean):JSONArray{
+  val events=active(at).filter{it.optString("camera")==camera}
+  val lastReview=node.store.get(reviewed+camera)?.optJSONObject("value")?.optLong("at")?:0L
+  val args=JSONArray().put(JSONArray(events)).put(camera).put(at).put(lastReview).put(temporary)
+  return JSONArray(node.meshKernel.call("openVideoEventReview",args.toString()))
+ }
+
+ fun markReview(camera:String,at:Long){
+  put(reviewed+camera,JSONObject().put("at",at))
  }
 
  fun forObservation(key:String):JSONObject{
@@ -134,6 +147,10 @@ class VideoEventLifecycle(private val node:MeshNode){
     .put("room",node.rooms.location(camera,configuredRoom)).put("room_id",node.rooms.roomId(camera,configuredRoom)).put("observed_ms",observed)
     .put("started_ms",old?.optLong("started_ms")?:observed).put("ended_ms",if(instant)endTime?:observed else if(action=="end")observed else JSONObject.NULL)
     .put("evidence",evidence).put("first_evidence",old?.optJSONObject("first_evidence")?:evidence).put("at",at)
+   if(!instant&&action!="end"&&endTime==null){
+    val args=JSONArray().put(op.opt("review_interval_s")).put(old?.opt("review_interval_s"))
+    row.put("review_interval_s",node.meshKernel.call("videoReviewInterval",args.toString()).toInt())
+   }
    val key=prefix+id+"/"+at+"-"+ScheduledTasks.hash(observation).take(16)
    if(node.store.get(key)?.optBoolean("deleted")==false){lowUpdatesOnly=false;continue}
    node.route("put",JSONObject().put("key",key).put("value",row))

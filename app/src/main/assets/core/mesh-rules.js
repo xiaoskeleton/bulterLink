@@ -235,11 +235,51 @@
           row.kind==='object'&&objects.some(object=>object.id===row.object_id)));
     },
 
-    openVideoEventReview(events,camera,now,lastReview) {
-      const interval=600000;
-      if(now-lastReview<interval)return [];
-      return events.filter(event=>event.camera===camera&&
-        now-(event.last_seen_ms||event.started_ms)>=interval).map(event=>event.id);
+    activeVideoAttention(tasks,camera,at) {
+      return tasks.filter(task=>task.enabled!==false&&task.expiresAt>at&&(!task.camera||task.camera===camera));
+    },
+
+    videoSensitivity(task) {
+      const scale=Number(task.thresholdScale);
+      const value=Number(task.sensitivityMultiplier??(scale>0?1/scale:2));
+      return Number.isFinite(value)?Math.max(1,Math.min(10,value)):2;
+    },
+
+    videoAttentionScale(tasks) {
+      return 1/tasks.reduce((maximum,task)=>Math.max(maximum,rules.videoSensitivity(task)),1);
+    },
+
+    validVideoReviewInterval(seconds,temporary=true) {
+      return Number.isSafeInteger(seconds)&&seconds>=(temporary?5:600);
+    },
+
+    videoReviewInterval(value,previous) {
+      if(rules.validVideoReviewInterval(value))return value;
+      return rules.validVideoReviewInterval(previous)?previous:600;
+    },
+
+    videoReviewIntervalProblem(analysis,temporary=false) {
+      const operations=analysis.event_operations||[];
+      for(let i=0;i<operations.length;i++){
+        const row=operations[i];
+        if(!row||!['create','update'].includes(row.action))continue;
+        if((row.action==='create'||Object.prototype.hasOwnProperty.call(row,'review_interval_s'))&&
+          !rules.validVideoReviewInterval(row.review_interval_s,temporary))
+          return 'event_operations['+i+'].review_interval_s 需为 '+(temporary?5:600)+' 秒或更大，填整数秒。create 必填，update 可省略。';
+      }
+      return '';
+    },
+
+    openVideoEventReview(events,camera,now,lastReview,temporary=false) {
+      const due=[];
+      for(let row of events){
+        if(row.camera!==camera)continue;
+        const last=Math.max(row.last_seen_ms||row.observed_ms||row.started_ms||0,lastReview||0);
+        const seconds=Math.max(temporary?5:600,rules.videoReviewInterval(row.review_interval_s));
+        const at=last+seconds*1000;
+        if(at<=now)due.push({id:row.id,at});
+      }
+      return due.sort((a,b)=>a.at-b.at||a.id.localeCompare(b.id)).slice(0,8).map(row=>row.id);
     },
 
     replacedVideoObject(op,id) {
@@ -306,6 +346,12 @@
         for (let entry of Object.values(value)) collect(entry);
       }
       collect(properties);
+      if(definitions.event&&!available(context.temporary)){
+        const event=definitions.event;
+        definitions.event=Object.assign({},event,{properties:Object.assign({},event.properties,{
+          review_interval_s:Object.assign({},event.properties.review_interval_s,{minimum:600})
+        })});
+      }
       const scopedPrompt = prompt.split('\n').filter(line =>
         (gated.screen_region || !line.startsWith('只有 screen_calibration_requested')) &&
         (gated.control_gestures || !line.startsWith('独立且明确的控制手势')) &&
@@ -498,11 +544,12 @@
       return {weights,areas:areas.filter(region=>region.role!=='suppress'&&!region.tracked&&region.cells.length>=12)};
     },
 
-    motionZoneThresholds(base, tail) {
+    motionZoneThresholds(base, tail, sensitivityScale=1) {
       const scale=Math.max(.25,Math.min(5,base/.02));
-      if(tail)return {global:Math.min(.32,Math.max(.18,base*4)),activity:Math.min(.88,Math.max(.64,.26*scale)),
-        event:Math.min(.94,Math.max(.62,.34*scale)),minGlobal:.075};
-      return {global:.030*scale,activity:.10*scale,event:.22*scale};
+      if(tail)return {global:Math.min(.32,Math.max(.18,base*4))*sensitivityScale,
+        activity:Math.min(.88,Math.max(.64,.26*scale))*sensitivityScale,
+        event:Math.min(.94,Math.max(.62,.34*scale))*sensitivityScale,minGlobal:.075*sensitivityScale};
+      return {global:.030*scale*sensitivityScale,activity:.10*scale*sensitivityScale,event:.22*scale*sensitivityScale};
     },
 
     validateVideoGeometry(analysis, offsets, pending = []) {

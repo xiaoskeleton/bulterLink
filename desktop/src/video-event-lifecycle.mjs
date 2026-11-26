@@ -6,6 +6,7 @@ const priorities=['low','normal','high'];
 const text=(value,max)=>typeof value==='string'?value.trim().slice(0,max):'';
 
 const current='life/event-current/';
+const reviewed='life/event-reviewed/';
 const ended='life/event-ended/';
 
 function active(store,at){
@@ -18,14 +19,24 @@ function active(store,at){
  return [...latest.values()];
 }
 
-export function activeVideoEvents(store,camera,at){
- const rows=active(store,at).sort((a,b)=>Number(b.camera===camera)-Number(a.camera===camera)||b.observed_ms-a.observed_ms);
+export function activeVideoEvents(store,camera,at,reviewIds=[]){
+ const focus=new Set(reviewIds);
+ const rows=active(store,at).sort((a,b)=>Number(b.camera===camera)-Number(a.camera===camera)||Number(focus.has(b.id))-Number(focus.has(a.id))||b.observed_ms-a.observed_ms);
  const local=rows.filter(row=>row.camera===camera),remote=rows.filter(row=>row.camera!==camera);
  return [...local.slice(0,8),...remote.slice(0,Math.max(4,12-local.length)),...local.slice(8,12)].slice(0,12).map(row=>({
   id:row.id,title:row.activity_label,subject:row.subject,detail:row.activity_context,importance:row.importance,
   ...(row.member_id?{member_id:row.member_id}:{}),...(row.event_objects?.length?{objects:row.event_objects.slice(0,8)}:{}),
-  camera:row.camera,room:row.room,started_ms:row.started_ms,last_seen_ms:row.observed_ms
+  camera:row.camera,room:row.room,started_ms:row.started_ms,last_seen_ms:row.observed_ms,review_interval_s:rules.videoReviewInterval(row.review_interval_s)
  }));
+}
+
+export function dueVideoEventReviews(store,camera,at,temporary=false){
+ const rows=active(store,at).filter(row=>row.camera===camera);
+ return rules.openVideoEventReview(rows,camera,at,store.value(reviewed+camera)?.at,temporary);
+}
+
+export function markVideoEventReview(store,camera,at){
+ store.put(reviewed+camera,{at});
 }
 
 export function readVideoEvent(store,{id,before='',limit=24,source_key}){
@@ -98,7 +109,8 @@ export function applyVideoEvents(node,analysis,clip,observationKey,offered,objec
   const continued=rules.replacedVideoPerson(op)?null:old;
   const row={kind:'life_activity',id,phase,activity_label:title||old?.activity_label,type:old?.type||text(op.activity_type,40)||'other',
    subject:profile?.name||text(op.subject,80)||continued?.subject||'',member_id:profile?member:continued?.member_id||'',verified_member:!!profile||continued?.verified_member===true,
-   activity_context:detail,importance,event_objects,co_participants:continued?.co_participants||[],camera:clip.camera,room:clip.room,room_id:clip.room_id,observed_ms,
+   activity_context:detail,importance,event_objects,
+   ...(!instant&&action!=='end'&&endTime===null?{review_interval_s:rules.videoReviewInterval(op.review_interval_s,old?.review_interval_s)}:{}),co_participants:continued?.co_participants||[],camera:clip.camera,room:clip.room,room_id:clip.room_id,observed_ms,
    started_ms:old?.started_ms??observed_ms,ended_ms:instant?endTime??observed_ms:action==='end'?observed_ms:null,evidence,first_evidence:old?.first_evidence||evidence,
    at:new Date(observed_ms).toISOString()};
   if(node.store.value(prefix+id+'/'+row.at+'-'+digest(observationKey).slice(0,16))){lowUpdatesOnly=false;continue;}

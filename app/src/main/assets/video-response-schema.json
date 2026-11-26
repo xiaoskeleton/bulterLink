@@ -465,6 +465,11 @@
           "minimum": 0,
           "maximum": 4000
         },
+        "review_interval_s": {
+          "type": "integer",
+          "minimum": 5,
+          "description": "持续事件的复查间隔，单位秒。平时至少 600 秒，有临时关注才可低至 5 秒。create 必填，update 修改时才填。"
+        },
         "end_offset_ms": {
           "type": "integer",
           "minimum": 0,
@@ -574,7 +579,8 @@
             "required": [
               "title",
               "subject",
-              "activity_type"
+              "activity_type",
+              "review_interval_s"
             ]
           }
         }

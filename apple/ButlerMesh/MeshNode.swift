@@ -717,12 +717,20 @@ final class MeshNode {
         (try? store.value("room-assignments/" + id)?["room_id"] as? String) ?? ""
     }
 
+    private func videoAttention(at: Int64) -> [Fields] {
+        let stored = (try? store.prefix("config/attention/", limit: 100)) ?? [:]
+        return rules.videoAttention(stored.values.compactMap { $0 as? Fields }, camera: id, at: at)
+    }
+
     private func videoConfig() -> Fields {
         let config = (try? store.value("config/video")) ?? [:]
         let override = (config["cameras"] as? [String: Fields])?[id] ?? [:]
         var result = config.merging(override) { _, new in new }
         let pose = (try? store.value("scene/pose/" + id)) ?? [:]
         let revision = (pose["revision"] as? NSNumber)?.int64Value ?? 0
+        let attention = videoAttention(at: now())
+        result["temporary_attention"] = !attention.isEmpty
+        result["attention_scale"] = rules.videoAttentionScale(attention)
         result["motion_pose"] = revision
         if pose["pending"] as? Bool == true { return result }
         let map = (try? store.value("scene/household")) ?? [:]
@@ -1403,8 +1411,6 @@ final class MeshNode {
 
     private func openEventReviewDue(_ at: Int64) -> Bool {
         do {
-            let last = try store.metadata("open-event-review")?["at"] as? NSNumber
-            guard at - (last?.int64Value ?? 0) >= 600_000 else { return false }
             let current = try store.prefix("life/event-current/", limit: 256)
             var latest: [String: Fields] = [:]
             for case let row as Fields in current.values {
@@ -1417,13 +1423,15 @@ final class MeshNode {
                     latest[event] = row
                 }
             }
+            var events: [Fields] = []
             for (event, row) in latest where row["camera"] as? String == id {
-                guard let observed = (row["observed_ms"] as? NSNumber)?.int64Value,
-                      at - observed >= 600_000, try store.value("life/event-ended/" + event) == nil else { continue }
-                return true
+                guard try store.value("life/event-ended/" + event) == nil else { continue }
+                events.append(row)
             }
+            let lastReview = try store.value("life/event-reviewed/" + id)?["at"] as? NSNumber
+            return !rules.openVideoEventReview(events, camera: id, at: at, lastReview: lastReview?.int64Value ?? 0,
+                                               temporary: !videoAttention(at: at).isEmpty).isEmpty
         } catch { return false }
-        return false
     }
 
     private func sendClip(_ frames: [CaptureFrame], from: Int64, to: Int64, reason: String) async -> Bool {
@@ -1435,9 +1443,7 @@ final class MeshNode {
         }]
         do {
             let reply = try await call(peer.0, "/resource", ["capability":"capture.ios.clip","payload":payload], timeout:6)
-            let accepted = reply["accepted"] as? Bool == true
-            if accepted && reason == "open_event_review" { try? store.save("open-event-review", ["at": to]) }
-            return accepted
+            return reply["accepted"] as? Bool == true
         } catch {
             if running { try? writeEvent("ios_video_error",["error":error.localizedDescription,"camera":id]) }
             return false
