@@ -181,7 +181,8 @@ export class LanEnrollment {
    const running=report.capture?.running===true;
    resources={capture_supported:true,camera:report.camera===true,preview:false,
     recording:report.recording===true,microphone_active:report.microphone_active===true,
-    capture_desired:{video:report.capture_desired?.video===true,audio:report.capture_desired?.audio===true},
+    sound_control:report.sound_control===true,
+    capture_desired:{video:report.capture_desired?.video===true,audio:report.capture_desired?.audio===true,sound:report.capture_desired?.sound!==false},
     capture:{running,state:running?'正常':report.capture?.state==='启动中'?'启动中':report.capture?.state==='异常'?'异常':'已停止'}};
   }
   this.clientPresence.set(id,{...previous,transport,seen:Date.now(),resources});
@@ -220,7 +221,7 @@ export class LanEnrollment {
   if(!this.isInternetClient(id)||!row?.capturePolledAt||Date.now()-row.capturePolledAt>5000)
    throw Error('终端未连接或尚未支持远程开关');
   const change={};
-  for(const key of ['video','audio'])if(key in data){
+  for(const key of ['video','audio','sound'])if(key in data){
    if(typeof data[key]!=='boolean')throw Error('音视频开关必须为布尔值');
    change[key]=data[key];
   }

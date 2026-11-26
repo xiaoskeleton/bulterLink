@@ -92,12 +92,45 @@ function standbyPlaylistEditor(panel,select,selection,rerender){
  });
  panel.append(list);
 }
+let standbyEnvironmentBusy=false;
+let standbyEnvironmentAt=0;
+async function refreshStandbyEnvironment(panel){
+ if(standbyEnvironmentBusy||!state)return;
+ standbyEnvironmentBusy=true;standbyEnvironmentAt=Date.now();
+ try{
+  const snapshot=state,cached=dashboardInventoryCache;
+  const data=cached?.id===snapshot.id&&Date.now()-cached.at<10000?cached.data:await readDashboardInventory(snapshot);
+  if(!panel.isConnected||standbyMode!=='thermometer')return;
+  const measurements=terminalEnvironment(data.devices||[],data.rooms||[],snapshot,{localOnly:true}).filter(row=>row.value!==null);
+  const signature=JSON.stringify([snapshot.room,measurements.map(row=>[row.key,row.value])]);
+  if(signature===panel.dataset.signature)return;
+  panel.dataset.signature=signature;
+  const grid=el('div',undefined,'ambient-environment-grid');
+  grid.dataset.count=String(measurements.length);
+  for(const {key,label,unit,icon,value} of measurements){
+   const tile=el('section',undefined,'ambient-reading');
+   tile.dataset.metric=key;
+   const title=el('div',undefined,'ambient-reading-label');
+   title.innerHTML=terminalIcon(icon);title.append(el('span',label));
+   const number=el('div',undefined,'ambient-reading-value');
+   number.append(el('strong',new Intl.NumberFormat(window.interfaceLanguage.language(),{maximumFractionDigits:1}).format(value)),el('span',unit));
+   tile.append(title,number);grid.append(tile);
+  }
+  panel.replaceChildren();
+  if(measurements.length){
+   if(snapshot.room&&snapshot.room!=='未知位置')panel.append(el('span',snapshot.room,'ambient-environment-room'));
+   panel.append(grid);
+  }
+ }catch{}finally{standbyEnvironmentBusy=false}
+}
+
 const faceActions=['calm','look-left','happy','curious','look-right','wink','squint','laugh','surprised','nod','sleepy','double-blink','scan','calm'];
 let faceAction=0,faceNext=0,standbyMode='';
 standby=function(){
  const mode=standbyEffectiveMode();if(mode==='none')return;
  const panel=$('#standby');if(!panel.hidden&&standbyMode===mode)return;
  stopStandbyPlaylist();standbyMode=mode;panel.className='ambient '+mode;panel.replaceChildren();panel.dataset.mood='calm';
+ if(mode==='thermometer'){const surface=el('div',undefined,'ambient-environment');panel.append(surface);void refreshStandbyEnvironment(surface)}
  if(mode==='eyes'){const face=el('div',undefined,'face-stage'),eyes=el('div',undefined,'eyes');eyes.append(el('i',undefined,'eye'),el('i',undefined,'eye'));face.append(eyes);panel.append(face);faceNext=Date.now()+3500}
  if(mode==='camera'){
   const picture=el('img');picture.id='standby-camera';picture.alt='摄像头实时预览';
@@ -114,6 +147,7 @@ standby=function(){
 };
 setInterval(async()=>{
  const panel=$('#standby');if(panel.hidden)return;
+ if(standbyMode==='thermometer'&&Date.now()-standbyEnvironmentAt>=15000){const surface=panel.querySelector('.ambient-environment');if(surface)void refreshStandbyEnvironment(surface)}
  if(standbyMode==='eyes'&&!['thinking','speaking','listening'].includes(document.body?.dataset?.voice)&&Date.now()>=faceNext){panel.dataset.mood=faceActions[faceAction++%faceActions.length];faceNext=Date.now()+4000+(faceAction%3)*1200}
 },700);
 const previousHomeEvent=window.homeEvent;

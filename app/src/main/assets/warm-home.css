@@ -19,3 +19,23 @@ main{padding:24px 27px}h1{font-size:27px;letter-spacing:0;font-weight:600;color:
 .standby-media-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
 .standby-list-item button{flex:0 0 auto;width:38px;min-height:36px;padding:0}
 #standby.ambient.scenery .ambient-playlist-media{object-fit:cover}
+#standby.ambient.thermometer {
+ display:grid; place-items:center; color:#edf8f8;
+ background:radial-gradient(ellipse at 50% 39%,#12323a 0,#0a1d26 52%,#050d14 100%);
+}
+#standby.ambient.thermometer[hidden] { display:none; }
+.ambient-environment { width:min(90vw,54rem); text-align:center; color:#e5f2f3; user-select:none; }
+.ambient-environment-room { display:block; margin-bottom:clamp(12px,4vh,28px); color:#a4c3c8; font-size:clamp(12px,2.4vh,20px); }
+.ambient-environment-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(9rem,100%),1fr)); gap:clamp(8px,2vw,20px); }
+.ambient-reading { min-width:0; padding:clamp(12px,3.8vh,30px) 7px; border:1px solid #bdeafb22; border-radius:18px; background:#9be5fb0b; }
+.ambient-reading-label { display:flex; justify-content:center; align-items:center; gap:7px; color:#b7d4db; font-size:clamp(11px,2.3vh,16px); }
+.ambient-reading-label svg { position:static; display:block; width:1.2em; height:1.2em; color:#83d8ce; }
+.ambient-reading-value { display:flex; align-items:baseline; justify-content:center; gap:4px; line-height:1; margin-top:9px; white-space:nowrap; }
+.ambient-reading-value strong { font-size:clamp(26px,min(8.3vw,13vh),78px); font-weight:550; letter-spacing:-.06em; font-variant-numeric:tabular-nums; }
+.ambient-reading-value span { color:#a7c3c8; font-size:clamp(10px,2.3vh,17px); }
+.ambient-reading[data-metric="temperature"] .ambient-reading-value strong { color:#a5ede2; }
+.ambient-environment-grid[data-count="1"] { width:min(100%,20rem); margin-inline:auto; }
+@media(max-width:520px) and (orientation:portrait) {
+ .ambient-environment-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .ambient-environment-grid[data-count="1"], .ambient-reading[data-metric="temperature"]:first-child:nth-last-child(3) { grid-template-columns:1fr; grid-column:1/-1; }
+}

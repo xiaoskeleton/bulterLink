@@ -18,6 +18,8 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
     let models: LocalSpeechModels
     let recordings: URL
     private let speech = AVSpeechSynthesizer()
+    var soundEnabled: () -> Bool = { true }
+    var silentCaption: ((String) -> Void)?
     private var speechJobs: [String: (status: String, time: Int64)] = [:]
     private var activeUtterances: [ObjectIdentifier: String] = [:]
     private var voicePlayer: AVAudioPlayer?
@@ -389,6 +391,13 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
     func speak(_ text: String) throws -> Fields {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text.count <= 2000 else { throw MeshError("播报内容无效") }
+        if !soundEnabled() {
+            let job = UUID().uuidString.lowercased()
+            speechJobs = speechJobs.filter { now() - $0.value.time < 300000 }
+            speechJobs[job] = ("done", now())
+            silentCaption?(text)
+            return ["accepted": true, "status": "done", "job_id":job, "caption_only":true]
+        }
         try preparePlayback()
         buffer.removeAll()
         preRoll.removeAll()
@@ -418,6 +427,7 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     func cue() throws -> Fields {
+        guard soundEnabled() else { return ["played":false] }
         try preparePlayback()
         ignoreAudioUntil = now() + 750
         AudioServicesPlaySystemSound(1103)
@@ -458,6 +468,7 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
     func recordMemberClip() async throws -> CaptureSegment { try await capture.recordMemberClip() }
 
     func playVoice(_ data: Data) throws -> Fields {
+        guard soundEnabled() else { return ["playing":false] }
         try preparePlayback()
         voicePlayer?.stop()
         let player = try AVAudioPlayer(data: data)

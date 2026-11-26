@@ -3,7 +3,7 @@ function terminalConsoleArt(){return '<svg viewBox="0 0 140 140" class="product-
 function terminalCaptureState(s,t){
  const r=t.resources||{};
  if(t.external)return {audio:r.enabled!==false&&!!r.audio_input,video:r.enabled!==false&&!!(r.preview||r.camera)};
- return {audio:r.microphone_active===true||(t.self&&s.microphone===true),video:!!r.capture?.running||!!r.capture?.camera||!!r.recording,...s.data?.['config/terminal_capture']?.nodes?.[t.id],...r.capture_desired};
+ return {audio:r.microphone_active===true||(t.self&&s.microphone===true),video:!!r.capture?.running||!!r.capture?.camera||!!r.recording,...s.data?.['config/terminal_capture']?.nodes?.[t.id],...r.capture_desired,sound:r.capture_desired?.sound??r.sound_enabled??s.data?.['config/terminal_capture']?.nodes?.[t.id]?.sound??true};
 }
 function terminalGo(page){current=page;lastSnapshotSignature='';lastTouch=Date.now();document.querySelector('.drawer')?.remove();document.querySelector('main').scrollTop=0;return render(state?{snapshot:state}:{}).finally(scheduleRefresh)}
 function terminalIcon(kind){const paths={person:'M5 23v-3a8 8 0 0 1 16 0v3 M13 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10',pet:'M8 17c-2 2-2 5 1 6l4-1 4 1c3-1 3-4 1-6l-5-5z M4 7a2 3 0 1 0 0 6 2 3 0 0 0 0-6 M9 2a2 3 0 1 0 0 6 2 3 0 0 0 0-6 M17 2a2 3 0 1 0 0 6 2 3 0 0 0 0-6 M22 7a2 3 0 1 0 0 6 2 3 0 0 0 0-6',terminal:'M3 4h20v14H3z M9 23h8 M13 18v5',cloud:'M5 17h14a4 4 0 0 0 0-8 7 7 0 0 0-13-2 5 5 0 0 0-1 10Z',power:'M12 3v9 M6 5a9 9 0 1 0 12 0',home:'M3 11l9-8 9 8v10H3z M9 21v-8h6v8',room:'M3 13V9h4v4h10V9h4v12H3z M6 9V5h12v4 M3 17h18',book:'M12 5v16 M12 5C8 2 4 3 2 4v15c4-2 7-1 10 2 3-3 6-4 10-2V4c-4-2-7-1-10 1',bed:'M2 19V9h20v10 M5 9V5h14v4 M2 14h20',pin:'M12 22S4 13 4 8a8 8 0 1 1 16 0c0 5-8 14-8 14 M12 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6',camera:'M3 6h5l2-3h4l2 3h5v15H3z M12 9a4 4 0 1 0 0 8 4 4 0 0 0 0-8',temperature:'M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0 M12 8v10',humidity:'M12 2S4 11 4 15a8 8 0 0 0 16 0c0-4-8-13-8-13',mic:'M8 4a4 4 0 0 1 8 0v8a4 4 0 0 1-8 0V4 M5 10v2a7 7 0 0 0 14 0v-2 M12 19v4 M8 23h8',wifi:'M2 8a16 16 0 0 1 20 0 M5 12a11 11 0 0 1 14 0 M8 16a6 6 0 0 1 8 0 M12 21v-1',levels:'M3 18v-4 M8 21V6 M13 23V2 M18 19V8 M23 16v-4',expand:'M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6',play:'M9 5l12 8-12 8z',pause:'M9 5v16m8-16v16',connect:'M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-6 6 6 6 0 0 1-6-6zm6 9v6m0 0h6',settings:'M4 8h16 M8 4v8 M4 17h16 M16 13v8',
@@ -11,6 +11,7 @@ function terminalIcon(kind){const paths={person:'M5 23v-3a8 8 0 0 1 16 0v3 M13 2
  arrange:'M3 4h5v5H3z M3 11h5v5H3z M3 18h5v5H3z M11 6.5h5 M11 13.5h5 M11 20.5h5 M20 20V6l-2.5 2.5 M20 6l2.5 2.5',
  floorplan:'M3 3h20v20H3z M13 3v8 M3 13h8 M16 13h7 M13 17v6',
  identity:'M3 5h20v16H3z M11 12a2 2 0 1 0-4 0 2 2 0 0 0 4 0Z M6 17c1.5-2 4.5-2 6 0 M15 12h5 M15 16h4',
+ speaker:'M3 10h5l6-5v16l-6-5H3z M18 9a6 6 0 0 1 0 8 M21 6a10 10 0 0 1 0 14',
  audio:'M3 11v4 M7 8v10 M11 4v18 M15 6v14 M19 9v8 M23 11v4',
  palette:'M23 12a10 10 0 1 0-10 10h2a2 2 0 0 0 2-3l-1-1a2 2 0 0 1 2-3h2a3 3 0 0 0 3-3Z M7 12h.1 M9 7h.1 M14 6h.1 M18 9h.1',
  moon:'M22 16a10 10 0 1 1-12-12 8 8 0 0 0 12 12Z',
@@ -60,24 +61,69 @@ async function terminalRoomPicker(){
 function terminalKind(name){return /打印|printer/i.test(name)?'printer':/秤|scale/i.test(name)?'scale':/摄像|camera/i.test(name)?'camera':/投影/.test(name)?'projector':/电视|tv/i.test(name)?'tv':/净化|空气/.test(name)?'air':/台灯/.test(name)?'desk':/灯|照明/.test(name)?'lamp':/空调|暖/.test(name)?'climate':/窗帘/.test(name)?'curtain':/洗衣/.test(name)?'washer':'device'}
 function terminalArtByKind(kind){if(kind==='printer'||kind==='scale'){const shape=kind==='printer'?'<path d="M29 62V17h82v45" fill="#d9dfdf" stroke="#8e9a9e"/><path d="M16 49h108q5 0 5 6v52H11V55q0-6 5-6Z" fill="url(#product-metal)" stroke="#7e8e93"/><path d="M31 85h78v43H31z" fill="#ecf0ec" stroke="#bbc5c5"/><path d="M43 100h54m-54 8h54" stroke="#bec7c6"/><circle cx="113" cy="62" r="3" fill="#b9d98a"/>':'<rect x="19" y="20" width="102" height="106" rx="19" fill="url(#product-metal)" stroke="#a8b5b7"/><rect x="49" y="35" width="42" height="21" rx="3" fill="#485a61"/><path d="M31 72h20v32H31zM89 72h20v32H89z" fill="#adb9bb" opacity=".7"/>';return '<svg viewBox="0 0 140 140" class="product-vector" aria-hidden="true"><defs><linearGradient id="product-metal" x2="1" y2="1"><stop stop-color="#f1f4ee"/><stop offset=".5" stop-color="#d8dfde"/><stop offset="1" stop-color="#8d9d9e"/></linearGradient></defs>'+shape+'</svg>'}return '<span class="product-render product-'+kind+'" role="img" aria-label="设备类型示意"></span>'}
 function isHandheldTerminal(s){return !s.desktop&&['android','ios'].includes(s.resources?.platform)}
+const terminalEnvironmentFields=[
+ ['temperature','温度','°C','temperature'],
+ ['relative-humidity','湿度','%','humidity'],
+ ['pm2.5-density','PM2.5','μg/m³','levels']
+];
+function terminalEnvironment(devices,rooms,s,{localOnly=false}={}){
+ const own=d=>s.room_id?householdRoomId(d,rooms)===s.room_id:!!s.room&&d.room===s.room;
+ const available=devices.filter(d=>d.connectivity!=='offline'&&d.state!=='unavailable');
+ const inRoom=available.filter(own);
+ const candidates=(localOnly?inRoom:inRoom.concat(available.filter(d=>!own(d)))).map(source=>({
+  source,readings:source.source==='ha'?DevicePresentation.haControls(source).filter(f=>f.kind==='reading'):source.common_fields||[]
+ }));
+ return terminalEnvironmentFields.map(([key,label,unit,icon])=>{
+  for(const {source,readings} of candidates){
+   const field=readings.find(f=>f.key===key&&(source.source==='ha'||f.code===0));
+   if(!field||(typeof field.value!=='number'&&(typeof field.value!=='string'||!field.value.trim())))continue;
+   let value=Number(field.value);
+   if(!Number.isFinite(value))continue;
+   if(key==='temperature'&&/^(?:°\s*)?F$/i.test(field.unit||''))value=Math.round((value-32)*50/9)/10;
+   return {key,label,unit,icon,source,value};
+  }
+  return {key,label,unit,icon,value:null};
+ });
+}
+let dashboardInventoryCache;
+async function readDashboardInventory(s,known){
+ let result=known?.rooms?known:null;
+ if(!result&&s.desktop){
+  try{result=await api('dashboard.snapshot')}catch(error){if(!/未实现|未知|unsupported/i.test(error.message))throw error}
+ }
+ if(!result){
+  const [inventory,catalog]=await Promise.all([known||api('devices'),api('rooms.list')]);
+  result={...inventory,rooms:catalog.rooms||[]};
+ }
+ dashboardInventoryCache={id:s.id,at:Date.now(),data:result};
+ return result;
+}
+
 async function terminalHome(main,s,knownDevices){
  main.classList.add('terminal-page');
- const [r,catalog]=await Promise.all([knownDevices||api('devices'),api('rooms.list')]);
+ const r=await readDashboardInventory(s,knownDevices);
  const devices=homeDashboardInventory(r,s);
  main.dataset.devicesSignature=homeDashboardDevicesSignature(r);
- const rooms=catalog.rooms||[],view=rooms.find(r=>r.id===s.room_id)||{id:s.room_id||'',name:s.room&&s.room!=='未知位置'?s.room:''},room=view.name;
+ const rooms=r.rooms||[],view=rooms.find(r=>r.id===s.room_id)||{id:s.room_id||'',name:s.room&&s.room!=='未知位置'?s.room:''},room=view.name;
  const inRoom=device=>view.id&&householdRoomId(device,rooms)===view.id;
- const arrangement=s.dashboard_layout?.rooms?.[view.id]||{};
+ const arrangement=(r.dashboard_layout||s.dashboard_layout)?.rooms?.[view.id]||{};
  const extras=new Set(arrangement.extras||[]);
- const localDevices=devices.filter(inRoom);
  const shown=devices.filter(device=>inRoom(device)||extras.has(homeDashboardDeviceId(device)));
  
  const top=el('div',undefined,'terminal-statusbar'),place=btn('',terminalRoomPicker,'terminal-location');place.innerHTML=terminalIcon('pin');place.append(el('span',room||'选择房间','terminal-room-name'));const chevron=el('i',undefined,'room-chevron');chevron.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>';place.append(chevron);place.setAttribute('aria-haspopup','dialog');place.setAttribute('aria-label','设置本机所在房间：'+(room||'选择房间'));place.title='设置本机所在房间';top.append(place);
  const metrics=el('div',undefined,'terminal-top-metrics');
- for(const[key,label,unit,kind]of [['pm2.5-density','PM2.5',' μg/m³','levels'],['temperature','温度','°C','temperature'],['relative-humidity','湿度','%','humidity']]){
-  const candidates=[...localDevices,...devices.filter(d=>!inRoom(d))].filter(d=>d.connectivity!=='offline'&&d.state!=='unavailable'),source=candidates.find(d=>(d.common_fields||[]).some(f=>f.key===key&&f.code===0&&f.value!=null)),value=source?.common_fields.find(f=>f.key===key&&f.code===0&&f.value!=null),item=el('span',undefined,'terminal-top-metric');item.dataset.metric=key;item.dataset.sourceRoom=source?.room||'';item.dataset.sourceDevice=source?.id||'';item.innerHTML=terminalIcon(kind);item.append(el('span',(key==='pm2.5-density'?'PM2.5 ':'')+(value?String(value.value)+unit:'—')));if(value&&source.room!==room)item.append(el('small',source.room||'其他房间','metric-source-room'));item.title=(source?((source.room||'未分配房间')+' · '+source.name+' · '):'')+label+(value?'':'暂无读数');item.setAttribute('aria-label',label+'：'+(value?String(value.value)+unit+'，来源'+(source.room||'未分配房间'):'暂无读数'));metrics.append(item);
+ for(const {key,label,unit,icon,source,value} of terminalEnvironment(devices,rooms,s)){
+  const item=el('span',undefined,'terminal-top-metric');
+  item.dataset.metric=key;item.dataset.sourceRoom=source?.room||'';item.dataset.sourceDevice=source?.id||'';
+  item.innerHTML=terminalIcon(icon);
+  const reading=value===null?'—':(key==='pm2.5-density'?'PM2.5 ':'')+value+unit;
+  item.append(el('span',reading));
+  if(source&&source.room!==room)item.append(el('small',source.room||'其他房间','metric-source-room'));
+  item.title=source?[(source.room||'未分配房间'),source.name,label].join(' · '):label+' · 暂无读数';
+  item.setAttribute('aria-label',label+' '+(source?reading+' · '+source.room:'暂无读数'));
+  metrics.append(item);
  }
- const local=(s.terminals||[]).find(t=>t.id===s.id)||{id:s.id,self:true,online:s.running!==false,resources:s.resources||{}};const captureIcons=el('div',undefined,'home-capture-icons');for(const key of ['audio','video'])captureIcons.append(terminalCaptureIcon(s,local,key));metrics.append(captureIcons);
+ const local=(s.terminals||[]).find(t=>t.id===s.id)||{id:s.id,self:true,online:s.running!==false,resources:s.resources||{}};const captureIcons=el('div',undefined,'home-capture-icons');for(const key of ['audio','video','sound'])captureIcons.append(terminalCaptureIcon(s,local,key));metrics.append(captureIcons);
  const previewSlot=el('span',undefined,'home-room-preview-slot');
  let previewIds='';
  const updateRoomPreview=snapshot=>{
@@ -413,7 +459,7 @@ function updateTerminalCapture(id,desired,resources={}){
 }
 
 function terminalCaptureIcon(s,t,key){
- const label=key==='audio'?'语音监听':'视频监控';
+ const label=key==='sound'?'终端声音':key==='audio'?'语音监听':'视频监控';
  const control=btn('',async()=>{
   control.disabled=true;control.setAttribute('aria-busy','true');
   try{
@@ -425,7 +471,7 @@ function terminalCaptureIcon(s,t,key){
  control.className='capture-icon';
  control.dataset.kind=key;
  control.setAttribute('role','switch');
- const icon=terminalIcon(key==='audio'?'mic':'camera');
+ const icon=terminalIcon(key==='sound'?'speaker':key==='audio'?'mic':'camera');
  control.innerHTML=icon;
  const slash=el('i',undefined,'capture-off-slash');
  control.append(slash);
@@ -438,7 +484,7 @@ function terminalCaptureIcon(s,t,key){
   control.setAttribute('aria-label',title);
   control.title=title;
   slash.hidden=active;
-  control.disabled=control.hasAttribute('aria-busy')||!terminal.self&&(!terminal.online||!(r.api_version>=3||r.gateway_capture===true));
+  control.disabled=control.hasAttribute('aria-busy')||(key==='sound'?r.sound_control!==true||!terminal.online:!terminal.self&&(!terminal.online||!(r.api_version>=3||r.gateway_capture===true)));
   if(control.disabled&&!control.hasAttribute('aria-busy'))control.title=terminal.online?(r.capture_supported?'请在该终端操作':'更新该终端后可控制'):'终端离线';
  }
  paint(s);

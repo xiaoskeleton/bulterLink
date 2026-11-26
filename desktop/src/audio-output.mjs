@@ -13,7 +13,7 @@ export class AudioOutput {
   await this.run('/usr/bin/afplay',[wav]);
   return;
  }
- const script=path.join(this.n.root,'tmp','play-sound.ps1');if(!fs.existsSync(script))fs.writeFileSync(script,"param([string]$AudioPath)\n$player = New-Object System.Media.SoundPlayer $AudioPath\n$player.PlaySync()\n$player.Dispose()\n");onStart?.();await this.run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',script,'-AudioPath',wav])}finally{for(const file of[source,wav])try{fs.unlinkSync(file)}catch{}}}
+ const script=path.join(this.n.root,'tmp','play-sound.ps1');if(!fs.existsSync(script))fs.writeFileSync(script,"param([string]$AudioPath)\n$player = New-Object System.Media.SoundPlayer $AudioPath\n$player.PlaySync()\n$player.Dispose()\n");onStart?.();await this.run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',script,'-AudioPath',wav])}catch(error){if(token===this.epoch)throw error}finally{for(const file of[source,wav])try{fs.unlinkSync(file)}catch{}}}
  play(audio,speed,onStart){return this.bytes(Buffer.from(audio.samples,'base64'),{rate:audio.rate,speed,onStart})}
  asset(e){this.stop();return this.bytes(Buffer.from(e.data,'base64'),{format:null})}
  cue(){const rate=24000,b=Buffer.alloc(Math.floor(rate*.18)*4);for(let i=0;i<b.length/4;i++){const t=i/rate,envelope=Math.sin(Math.PI*t/.18)**2;b.writeFloatLE(Math.sin(2*Math.PI*(1568*t+525*t*t))*.1*envelope,i*4)}return this.bytes(b,{rate})}

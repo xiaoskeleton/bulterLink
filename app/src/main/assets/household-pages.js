@@ -586,7 +586,7 @@ function weatherLocationSettings(){
 }
 function standbySettings(){
  const d=modal('待机与唤醒'),select=el('select'),config=cfg('standby'),stored=standbyPlaylistSettings();
- const modes={black:'纯黑',eyes:'简约动态表情',camera:'摄像头画面',scenery:'风景照片',none:'不待机'};
+ const modes={black:'纯黑',eyes:'简约动态表情',thermometer:'温度计',camera:'摄像头画面',scenery:'风景照片',none:'不待机'};
  if(window.StandbyMediaHost)Object.assign(modes,{'local-photos':'本机照片','local-videos':'本机视频'});
  if(standbyMediaModeAvailable('scenic-videos'))modes['scenic-videos']='风景视频';
  for(const [value,label]of Object.entries(modes)){const option=el('option',label);option.value=value;select.append(option)}

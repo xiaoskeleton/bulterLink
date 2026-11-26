@@ -114,7 +114,7 @@ internal class InternetClient(activity: Activity, private val node: MeshNode) {
         }
         val desired = active.terminals.captureDesired()
         val capture = active.capture.status()
-        return JSONObject().put("capture_supported", true).put("api_version", 4)
+        return JSONObject().put("capture_supported", true).put("sound_control", true).put("api_version", 4)
             .put("camera", active.app.checkSelfPermission(android.Manifest.permission.CAMERA) ==
                 android.content.pm.PackageManager.PERMISSION_GRANTED)
             .put("preview", true).put("capture", capture).put("recording", capture.optBoolean("recording"))

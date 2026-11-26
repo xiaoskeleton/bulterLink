@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Domain} from '../src/domain.mjs';
+import {HomeNode} from '../src/node.mjs';
+import {mkdtempSync} from 'node:fs';
+import path from 'node:path';
+import {randomBytes} from 'node:crypto';
 
 test('dashboard layout migrates once and each terminal writes only to local storage',()=>{
  let legacy={rooms:{study:{order:['light.study','air'],hidden:[]}}};
@@ -25,4 +29,24 @@ test('dashboard layout migrates once and each terminal writes only to local stor
  phone.saveDashboardLayout({room_id:'study',order:['air'],hidden:[],extras:[]});
  assert.equal(phone.dashboardLayout().rooms.study.extras,undefined);
  assert.throws(()=>phone.saveDashboardLayout({room_id:'study',order:[null],hidden:[]}),/排布无效/);
+});
+
+test('dashboard renders a cold local inventory without waiting for peer devices',async()=>{
+ const project=path.resolve(import.meta.dirname,'../..');
+ const root=mkdtempSync(path.join(project,'desktop/data/tests/dashboard-fast-'));
+ const node=new HomeNode({project,root,secret:randomBytes(32).toString('hex')});
+ node.running=true;
+ let completePeer, requests=0;
+ node.mesh.live=()=>[{id:'fixture-peer',resources:{}}];
+ node.mesh.command=()=>{requests++;return new Promise(resolve=>{completePeer=resolve})};
+ node.xiaomi.list=()=>[{did:'local-light',name:'本地灯'}];
+ try{
+  const snapshot=await node.domain.route('dashboard.snapshot');
+  assert.equal(requests,1);
+  assert(snapshot.devices.some(device=>device.did==='local-light'));
+  assert(!snapshot.devices.some(device=>device.did==='remote-sensor'));
+  completePeer({devices:[{did:'remote-sensor',name:'远端传感器'}]});
+  await node.domain.loading;
+  assert((await node.domain.route('dashboard.snapshot')).devices.some(device=>device.did==='remote-sensor'));
+ }finally{completePeer?.({devices:[]});await node.close()}
 });

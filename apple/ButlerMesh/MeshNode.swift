@@ -146,6 +146,12 @@ final class MeshNode {
         network.onPeer = { [weak self] url in self?.addPeer(url) }
         network.onFailure = { [weak self] error in self?.error = error; self?.changed?() }
         media.changed = { [weak self] in self?.changed?() }
+        media.soundEnabled = { [weak self] in self?.soundEnabled() ?? false }
+        media.silentCaption = { [weak self] text in
+            guard let self else { return }
+            let speaker = (try? self.store.value("config/voice"))?["assistantName"] as? String ?? "小云"
+            self.notifyUI?(["type":"caption", "speaker":speaker, "text":text, "duration_ms":6500])
+        }
         media.gateConfig = { [weak self] in self?.videoConfig() ?? [:] }
         media.onSpeech = { [weak self] pieces, pcm, at in await self?.processSpeech(pieces, pcm: pcm, start: at) }
         media.onClip = { [weak self] frames, from, to, reason in await self?.sendClip(frames, from: from, to: to, reason: reason) ?? false }
@@ -653,21 +659,44 @@ final class MeshNode {
         (try? store.value("terminal-labels/" + id))?["name"] as? String ?? "iPhone"
     }
 
+    private func soundEnabled() -> Bool {
+        let config = (try? store.value("config/terminal_capture")) ?? [:]
+        return (config["nodes"] as? [String: Fields])?[id]?["sound"] as? Bool != false
+    }
+
+    private func setSound(_ enabled: Bool) throws {
+        var config = try store.value("config/terminal_capture") ?? [:]
+        var nodes = config["nodes"] as? [String: Fields] ?? [:]
+        var own = nodes[id] ?? [:]
+        own["sound"] = enabled
+        nodes[id] = own
+        config["nodes"] = nodes
+        try store.put("config/terminal_capture", config, node: id)
+        if !enabled {
+            _ = media.cancelSpeech(nil)
+            _ = media.stopVoice()
+        }
+        notifyUI?(["type":"terminal_capture_changed", "device":id, "desired":["sound":enabled]])
+    }
+
     func householdClientCapture(_ change: Fields?, restore: Bool, preview: Bool) async throws -> Fields {
         if preview { return try media.preview(source: id) }
         let previous = try store.metadata("capture") ?? [:]
-        if change != nil || restore && (previous["video"] as? Bool == true || previous["audio"] as? Bool == true) {
+        if let sound = change?["sound"] as? Bool { try setSound(sound) }
+        if change?["video"] != nil || change?["audio"] != nil || restore && (previous["video"] as? Bool == true || previous["audio"] as? Bool == true) {
             let video = change?["video"] as? Bool ?? previous["video"] as? Bool ?? false
             let audio = change?["audio"] as? Bool ?? previous["audio"] as? Bool ?? false
             try await media.apply(video:video,audio:audio)
             if change != nil { try store.save("capture", ["video":video,"audio":audio]) }
         }
-        return media.resources.merging(["capture_supported":true,"api_version":4,"capture_desired":media.desired]) { _, own in own }
+        let desired = media.desired.merging(["sound":soundEnabled()]) { _, own in own }
+        return media.resources.merging(["capture_supported":true,"api_version":4,"sound_control":true,"capture_desired":desired]) { _, own in own }
     }
 
     private func resources() -> Fields {
         let own: Fields = ["night_screen": true, "night_inputs": nightInputs(), "node_id": id, "platform": "ios", "preview_stream":1, "name": name, "service_running": running,
                            "capacity": ["score": 0], "agent": false, "room_id": roomID(), "voice_claim_vote": false,
+                           "sound_control":true, "sound_enabled":soundEnabled(),
                            "video_enabled": videoConfig()["enabled"] ?? false]
         return own.merging(media.resources) { _, new in new }
     }
@@ -852,6 +881,17 @@ final class MeshNode {
             try store.put("config/household", household, node: id)
             changed?()
             return ["saved": true]
+        case "configure" where data["key"] as? String == "standby":
+            guard let value = data["value"] as? Fields,
+                  let mode = value["mode"] as? String,
+                  ["black","eyes","thermometer","camera","scenery","none"].contains(mode),
+                  let seconds = value["seconds"] as? Double, seconds.isFinite, seconds >= 0,
+                  let wake = value["wakeOnAttention"] as? Bool else {
+                throw MeshError("待机设置无效")
+            }
+            try store.put("config/standby", ["mode":mode, "seconds":seconds, "wakeOnAttention":wake], node: id)
+            changed?()
+            return ["saved":true]
         case "configure" where data["key"] as? String == "night_mode":
             guard let value = data["value"] as? Fields, let nodes = value["nodes"] as? [String: Fields], nodes.count <= 128 else { throw MeshError("夜间配置无效") }
             for config in nodes.values { _ = try rules.night("validate", [config]) }
@@ -918,6 +958,14 @@ final class MeshNode {
             return ["saved": true]
         case "terminal.capture" where targetsSelf(data):
             guard running else { throw MeshError("请先启动家庭终端") }
+            if let value = data["sound"] {
+                guard let enabled = value as? Bool else { throw MeshError("终端开关必须为布尔值") }
+                try setSound(enabled)
+                if data["audio"] == nil && data["video"] == nil {
+                    let desired = media.desired.merging(["sound":enabled]) { _, new in new }
+                    return ["requested":true, "device":id, "desired":desired]
+                }
+            }
             let previous = try store.metadata("capture") ?? media.desired
             let audio = data["audio"] as? Bool ?? previous["audio"] as? Bool ?? false
             let video = data["video"] as? Bool ?? previous["video"] as? Bool ?? false

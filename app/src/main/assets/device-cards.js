@@ -35,6 +35,6 @@ function homeDeviceCard(device){
   if(presentation.needsAdaptation&&(!deviceIsMiot(device)||device.spec_type))
    adaptDevicePresentation(presentation).then(changed=>{if(changed)scheduleRefresh()}).catch(()=>{});
  }
- if(terminal){const signals=el('div',undefined,'device-signals terminal-capture-controls');for(const key of ['audio','video'])signals.append(terminalCaptureIcon(state,terminal,key));controls.append(signals)}
+ if(terminal){const signals=el('div',undefined,'device-signals terminal-capture-controls');for(const key of terminal.external?['audio','video']:['audio','video','sound'])signals.append(terminalCaptureIcon(state,terminal,key));controls.append(signals)}
  tile.tabIndex=0;tile.setAttribute('aria-label',(device.name||'设备')+'详情');tile.onclick=e=>{if(e.target.closest('button,input,select,label'))return;deviceDetails(device).catch(e=>notify(e.message))};tile.onkeydown=e=>{if(e.target===tile&&['Enter',' '].includes(e.key)){e.preventDefault();deviceDetails(device).catch(e=>notify(e.message))}};if(controls.childNodes.length)tile.append(controls);return tile;
 }
