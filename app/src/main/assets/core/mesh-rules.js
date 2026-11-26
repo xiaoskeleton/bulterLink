@@ -37,12 +37,13 @@
       }catch{return true}
      }))throw Error('请填写共享节点地址');
      const quote=value=>JSON.stringify(value);
-     return ['instance_name = "butlermesh-app"','hostname = "butlermesh-mobile"',
-      'dhcp = true','listeners = ["tcp://0.0.0.0:0", "udp://0.0.0.0:0"]',
-      ...profile.peers.flatMap(peer=>['','[[peer]]','uri = '+quote(peer)]),
-      '','[[port_forward]]','bind_addr = "127.0.0.1:18968"','dst_addr = '+quote(address.host),'proto = "tcp"',
+     const lines=['instance_name = "butlermesh-app"','hostname = "butlermesh-mobile"',
+      'dhcp = true','listeners = ["tcp://0.0.0.0:0", "udp://0.0.0.0:0"]'];
+     profile.peers.forEach(peer=>lines.push('','[[peer]]','uri = '+quote(peer)));
+     lines.push('','[[port_forward]]','bind_addr = "127.0.0.1:18968"','dst_addr = '+quote(address.host),'proto = "tcp"',
       '','[network_identity]','network_name = '+quote(profile.networkName),'network_secret = '+quote(profile.networkSecret),
-      '','[flags]','enable_encryption = true','no_tun = true','disable_upnp = true','private_mode = true',''].join('\n');
+      '','[flags]','enable_encryption = true','no_tun = true','disable_upnp = true','private_mode = true','');
+     return lines.join('\n');
     },
 
     majority(size) {
