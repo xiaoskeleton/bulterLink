@@ -94,6 +94,7 @@ function standbyPlaylistEditor(panel,select,selection,rerender){
 }
 let standbyEnvironmentBusy=false;
 let standbyEnvironmentAt=0;
+function standbyEnvironmentStatus(text){return el('p',text,'ambient-environment-status')}
 async function refreshStandbyEnvironment(panel){
  if(standbyEnvironmentBusy||!state)return;
  standbyEnvironmentBusy=true;standbyEnvironmentAt=Date.now();
@@ -101,18 +102,19 @@ async function refreshStandbyEnvironment(panel){
   const snapshot=state,cached=dashboardInventoryCache;
   const data=cached?.id===snapshot.id&&Date.now()-cached.at<10000?cached.data:await readDashboardInventory(snapshot);
   if(!panel.isConnected||standbyMode!=='thermometer')return;
-  const measurements=terminalEnvironment(data.devices||[],data.rooms||[],snapshot,{localOnly:true}).filter(row=>row.value!==null);
-  const signature=JSON.stringify([snapshot.room,measurements.map(row=>[row.key,row.value])]);
+  const measurements=terminalEnvironment(data.devices||[],data.rooms||[],snapshot).filter(row=>row.value!==null);
+  const signature=JSON.stringify([snapshot.room,measurements.map(row=>[row.key,row.value,row.local,row.sourceRoom])]);
   if(signature===panel.dataset.signature)return;
   panel.dataset.signature=signature;
   const grid=el('div',undefined,'ambient-environment-grid');
   grid.dataset.count=String(measurements.length);
   grid.classList.toggle('has-temperature',measurements.some(row=>row.key==='temperature'));
-  for(const {key,label,unit,icon,value} of measurements){
+  for(const {key,label,unit,icon,value,sourceRoom,local} of measurements){
    const tile=el('section',undefined,'ambient-reading');
    tile.dataset.metric=key;
    const title=el('div',undefined,'ambient-reading-label');
    title.innerHTML=terminalIcon(icon);title.append(el('span',label));
+   if(!local)title.append(el('small',sourceRoom||'未分配房间','ambient-reading-source'));
    const number=el('div',undefined,'ambient-reading-value');
    number.append(el('strong',new Intl.NumberFormat(window.interfaceLanguage.language(),{maximumFractionDigits:1}).format(value)),el('span',unit));
    if(key==='temperature'){
@@ -130,8 +132,13 @@ async function refreshStandbyEnvironment(panel){
   if(measurements.length){
    if(snapshot.room&&snapshot.room!=='未知位置')panel.append(el('span',snapshot.room,'ambient-environment-room'));
    panel.append(grid);
+  }else panel.append(standbyEnvironmentStatus('暂无环境读数'));
+ }catch{
+  if(panel.isConnected&&!panel.querySelector('.ambient-environment-grid')){
+   delete panel.dataset.signature;
+   panel.replaceChildren(standbyEnvironmentStatus('暂时无法读取环境数据'));
   }
- }catch{}finally{standbyEnvironmentBusy=false}
+ }finally{standbyEnvironmentBusy=false}
 }
 
 const faceActions=['calm','look-left','happy','curious','look-right','wink','squint','laugh','surprised','nod','sleepy','double-blink','scan','calm'];
@@ -140,7 +147,11 @@ standby=function(){
  const mode=standbyEffectiveMode();if(mode==='none')return;
  const panel=$('#standby');if(!panel.hidden&&standbyMode===mode)return;
  stopStandbyPlaylist();standbyMode=mode;panel.className='ambient '+mode;panel.replaceChildren();panel.dataset.mood='calm';
- if(mode==='thermometer'){const surface=el('div',undefined,'ambient-environment');panel.append(surface);void refreshStandbyEnvironment(surface)}
+ if(mode==='thermometer'){
+  const surface=el('div',undefined,'ambient-environment');
+  surface.append(standbyEnvironmentStatus('正在读取环境数据…'));
+  panel.append(surface);void refreshStandbyEnvironment(surface);
+ }
  if(mode==='eyes'){const face=el('div',undefined,'face-stage'),eyes=el('div',undefined,'eyes');eyes.append(el('i',undefined,'eye'),el('i',undefined,'eye'));face.append(eyes);panel.append(face);faceNext=Date.now()+3500}
  if(mode==='camera'){
   const picture=el('img');picture.id='standby-camera';picture.alt='摄像头实时预览';

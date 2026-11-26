@@ -66,11 +66,11 @@ const terminalEnvironmentFields=[
  ['relative-humidity','湿度','%','humidity'],
  ['pm2.5-density','PM2.5','μg/m³','levels']
 ];
-function terminalEnvironment(devices,rooms,s,{localOnly=false}={}){
+function terminalEnvironment(devices,rooms,s){
  const own=d=>s.room_id?householdRoomId(d,rooms)===s.room_id:!!s.room&&d.room===s.room;
  const available=devices.filter(d=>d.connectivity!=='offline'&&d.state!=='unavailable');
  const inRoom=available.filter(own);
- const candidates=(localOnly?inRoom:inRoom.concat(available.filter(d=>!own(d)))).map(source=>({
+ const candidates=inRoom.concat(available.filter(d=>!own(d))).map(source=>({
   source,readings:source.source==='ha'?DevicePresentation.haControls(source).filter(f=>f.kind==='reading'):source.common_fields||[]
  }));
  return terminalEnvironmentFields.map(([key,label,unit,icon])=>{
@@ -80,7 +80,8 @@ function terminalEnvironment(devices,rooms,s,{localOnly=false}={}){
    let value=Number(field.value);
    if(!Number.isFinite(value))continue;
    if(key==='temperature'&&/^(?:°\s*)?F$/i.test(field.unit||''))value=Math.round((value-32)*50/9)/10;
-   return {key,label,unit,icon,source,value};
+   const sourceRoom=rooms.find(room=>room.id===householdRoomId(source,rooms))?.name||source.room;
+   return {key,label,unit,icon,source,sourceRoom,local:own(source),value};
   }
   return {key,label,unit,icon,value:null};
  });

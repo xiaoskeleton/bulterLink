@@ -31,7 +31,7 @@ main{padding:24px 27px}h1{font-size:27px;letter-spacing:0;font-weight:600;color:
  box-shadow:0 24px 70px #020a1366,inset 0 1px #def4ff17;
  user-select:none;
 }
-.ambient-environment:empty {display:none}
+.ambient-environment-status {margin:0;text-align:center;color:#bfd6df;font-size:clamp(14px,4vmin,20px)}
 .terminal-camera-lens {display:grid; grid-template-columns:minmax(0,auto) minmax(7rem,1fr); align-items:center; gap:8px; min-width:0}
 .terminal-camera-lens select {width:100%; min-width:0; margin:0}
 .ambient-environment-room {
@@ -44,7 +44,8 @@ main{padding:24px 27px}h1{font-size:27px;letter-spacing:0;font-weight:600;color:
 .ambient-reading[data-metric="temperature"] {grid-row:span 2; padding:0 0 4px}
 .ambient-environment-grid.has-temperature:not([data-count="1"]) .ambient-reading[data-metric="temperature"] {border-right:1px solid #b9dfec2b; padding-right:clamp(14px,4vmin,38px)}
 .ambient-reading:not([data-metric="temperature"])+.ambient-reading:not([data-metric="temperature"]) {border-top:1px solid #b9dfec2b}
-.ambient-reading-label {display:flex; align-items:center; gap:7px; color:#bfd6df; font-size:clamp(11px,3vmin,16px)}
+.ambient-reading-label {display:flex; flex-wrap:wrap; align-items:center; gap:5px 7px; color:#bfd6df; font-size:clamp(11px,3vmin,16px)}
+.ambient-reading-source {color:#b0c8d2;font-size:.78em;border-radius:5px;padding:1px 5px;background:#bedff21a;max-width:100%;overflow-wrap:anywhere}
 .ambient-reading-label svg {position:static; display:block; width:1.2em; height:1.2em; color:#9cd5e8}
 .ambient-reading[data-metric="relative-humidity"] svg {color:#85c8f6}
 .ambient-reading[data-metric="pm2.5-density"] svg {color:#98dbbd}
