@@ -1542,6 +1542,10 @@ final class MeshNode {
                 $0.1.resources["service_running"] as? Bool != false }.sorted { $0.1.id < $1.1.id }.first?.0
         } else if operation == "agent" {
             target = candidates.first { $0.1.resources["agent"] as? Bool == true }?.0
+        } else if operation == "ha" || operation == "miio" {
+            let capability = operation == "ha" ? "home" : "miio"
+            target = candidates.first { $0.1.resources[capability] as? Bool == true }?.0
+                ?? candidates.first { $0.1.resources["platform"] as? String != "ios" }?.0
         } else if let device = data["device"] as? String, device != id,
                   ["terminal.capture","member.enroll.voice","member.enroll.media","recordings.list","recordings.protect"].contains(operation) {
             target = candidates.first { $0.1.id == device }?.0

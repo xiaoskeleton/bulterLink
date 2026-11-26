@@ -80,7 +80,7 @@ window.interfaceEnglish = {
   "HTTPS JSON 搜索接口": "HTTPS JSON Search Interface",
   "Hexagon Skeleton 为空": "Hexagon Skeleton is empty",
   "HiFT 没有生成有效 WAV": "HiFT did not generate effective WAV",
-  "Home Assistant 接口和已授权 miIO 局域网设备。操作要求多数家庭节点同意，少数分区只读。": "Home Assistant interface and authorized miIO local area network equipment.",
+  "由具备接入授权的终端直接执行 Home Assistant 或米家设备操作。": "An authorized terminal sends Home Assistant and Xiaomi Home commands directly.",
   "JPEG画面无效": "JPEG is not working.",
   "Kokoro · 本地": "Kokoro Local",
   "LLM 没有生成语音 Token": "LLM does not generate voice Token",

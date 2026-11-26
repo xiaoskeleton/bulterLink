@@ -77,13 +77,22 @@ class HouseholdRules(val node:MeshNode){
    val bucket=bucket(rule);if(rule.optJSONObject("stillness")==null&&!rule.optBoolean("oncePerDay")&&rule.optBoolean("edgeTriggered",true)&&previousMatch)continue
    val old=node.store.get(runKey)?.optJSONObject("value");if(rule.optBoolean("oncePerDay")&&old?.optString("bucket")==bucket)continue
    val now=System.currentTimeMillis();if(now-(old?.optLong("at_ms")?:0)<rule.optInt("cooldownSeconds",300)*1000L)continue
-   try{node.leases.withLease("rule:$localKey"){
-    val current=operation(id,rule.optJSONObject("stillness")!=null)?:return@withLease;if(current.optBoolean("deleted")||current.optString("clock")!=ruleOp.optString("clock")||current.optJSONObject("value")?.optBoolean("enabled",true)!=true)return@withLease
-    val previous=node.store.get(runKey)?.optJSONObject("value");if(now-(previous?.optLong("at_ms")?:0)<rule.optInt("cooldownSeconds",300)*1000L)return@withLease
-    if(rule.optBoolean("oncePerDay")&&previous?.optString("bucket")==bucket)return@withLease
-    val operation="rule:"+java.security.MessageDigest.getInstance("SHA-256").digest("$id:$member:$event".toByteArray()).joinToString(""){"%02x".format(it)};val receipt=node.ledger.execute(operation,JSONObject().put("rule_id",id).put("member_id",member).put("event",event)){node.deferConversationTask(JSONObject().put("text","已授权家庭规则触发："+rule.optString("name")+"。动作："+rule.getJSONObject("action").toString()).put("_input_device",camera).put("_task",JSONObject().put("rule_id",id).put("operation_id",operation).put("action",rule.getJSONObject("action")).put("evidence",match.optString("evidence"))))?:execute(rule.getJSONObject("action"),"api:$operation")}
+   val action=rule.getJSONObject("action")
+   val direct=action.optString("type") in setOf("power","property","ha")
+   val run=applyRule@{
+    val current=operation(id,rule.optJSONObject("stillness")!=null)?:return@applyRule
+    if(current.optBoolean("deleted")||current.optString("clock")!=ruleOp.optString("clock")||current.optJSONObject("value")?.optBoolean("enabled",true)!=true)return@applyRule
+    val previous=node.store.get(runKey)?.optJSONObject("value");if(now-(previous?.optLong("at_ms")?:0)<rule.optInt("cooldownSeconds",300)*1000L)return@applyRule
+    if(rule.optBoolean("oncePerDay")&&previous?.optString("bucket")==bucket)return@applyRule
+    val operation="rule:"+java.security.MessageDigest.getInstance("SHA-256").digest("$id:$member:$event".toByteArray()).joinToString(""){"%02x".format(it)}
+    val receipt=node.ledger.execute(operation,JSONObject().put("rule_id",id).put("member_id",member).put("event",event),local=direct){
+     if(direct)execute(action,"api:$operation") else
+      node.deferConversationTask(JSONObject().put("text","已授权家庭规则触发："+rule.optString("name")+"。动作："+action.toString()).put("_input_device",camera).put("_task",JSONObject().put("rule_id",id).put("operation_id",operation).put("action",action).put("evidence",match.optString("evidence"))))?:execute(action,"api:$operation")
+    }
     node.route("put",JSONObject().put("key",runKey).put("value",JSONObject().put("at_ms",now).put("bucket",bucket).put("member_id",member).put("event",event).put("receipt",receipt)));node.record("rule_execution",JSONObject().put("rule_name",rule.optString("name","自动监控")).put("action",rule.getJSONObject("action")).put("camera",camera).put("rule_id",id).put("member_id",member).put("evidence",match.optString("evidence")).put("receipt",receipt))
-   }}catch(e:Exception){node.record("rule_error",JSONObject().put("camera",camera).put("rule_id",id).put("error",e.message))}
+   }
+   try{if(direct)run() else node.leases.withLease("rule:$localKey"){run()}}
+   catch(e:Exception){node.record("rule_error",JSONObject().put("camera",camera).put("rule_id",id).put("error",e.message))}
   }
  }
 }

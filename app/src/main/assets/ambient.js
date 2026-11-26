@@ -117,11 +117,11 @@ const ambientReadingBands={
   [v=>v<30,'偏热','warm'],[()=>true,'炎热','hot']
  ],
  'relative-humidity':[
-  [v=>v<30,'干燥','warm'],[v=>v<40,'较干','warm'],[v=>v<=60,'适宜','balanced'],
+  [v=>v<30,'干燥','dry'],[v=>v<40,'较干','warm'],[v=>v<=60,'适宜','balanced'],
   [v=>v<=70,'较湿','cool'],[()=>true,'潮湿','cold']
  ],
  'pm2.5-density':[
-  [v=>v<=35,'空气清新','balanced'],[v=>v<=60,'空气良好','balanced'],[v=>v<=115,'轻度污染','warm'],
+  [v=>v<=35,'空气清新','balanced'],[v=>v<=60,'空气良好','good'],[v=>v<=115,'轻度污染','warm'],
   [v=>v<=150,'中度污染','hot'],[()=>true,'严重污染','severe']
  ]
 };

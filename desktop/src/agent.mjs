@@ -334,11 +334,48 @@ export class Agent {
    .map(([key])=>key.split('/')[1]).filter(member=>!oncePerDay||this.n.store.value(runKey+'/'+member)?.bucket!==day);
   return eligible_member_ids.length?[{id,condition,oncePerDay,perPerson,eligible_member_ids,stillness}]:[];
  }
- async executeRule(rule,match,event){if(rule.enabled===false)return;const identity=match.member_id,profile=identity&&this.n.store.value('people/'+identity+'/profile');if(['observed','merged','removed'].includes(profile?.status))return;const member=rule.perPerson?identity:'';if(rule.perPerson&&profile?.kind!=='person')return;const runKey='rule-runs/'+rule.id+(member?'/'+member:''),bucket=this.videoRuleBucket(rule);const now=Date.now(),old=this.n.store.value(runKey)||(!rule.oncePerDay?this.n.store.value('rules/runtime/'+rule.id):null);if(rule.oncePerDay&&old?.bucket===bucket)return;if(now-(old?.at_ms||0)<(rule.cooldownSeconds||300)*1000)return;await this.n.mesh.withLease('rule:'+rule.id,async()=>{const current=this.n.store.value(rulePath(rule.id,!!rule.stillness));if(!current||current.enabled===false)return;const latest=this.n.store.value(runKey);if((current.oncePerDay&&latest?.bucket===bucket)||now-(latest?.at_ms||0)<(current.cooldownSeconds||300)*1000)return;const key='rule:'+digest(rule.id+':'+event),a=current.action;if(!a)throw Error('规则缺少动作');let receipt;const deferred=await this.n.conversationTasks.offer({text:'已授权家庭规则触发：'+(current.name||rule.id),_input_device:current.camera||this.n.id,_requires_deep:a.type==='agent',_task:{rule_id:rule.id,action:a,evidence:match.evidence,event}});if(deferred.accepted)receipt=deferred;else if(a.type==='speak')receipt=await this.n.speech({text:a.text,_input_device:this.n.id});else if(a.type==='play_audio')receipt=await this.n.mesh.execute(key,{rule_id:rule.id,event},async()=>{
- const media=await this.media.read({...a,kind:'audio'});
- await this.media.play(media,a.intro,{session:key,input:this.n.id});
- return{played:true};
- });else if(a.type==='agent')receipt=await this.run({mode:'deep',text:a.text,inputDevice:this.n.id,source_event:event});else receipt=await this.n.mesh.execute(key,{rule_id:rule.id,event},()=>this.n.domain.route(a.operation,a.data));this.n.store.put(runKey,{at_ms:now,bucket,member_id:member,event,receipt});this.n.record('rule_execution',{rule_id:rule.id,rule_name:rule.name,evidence:match.evidence,receipt})})}
+ async executeRule(rule,match,event){
+  if(rule.enabled===false)return;
+  const identity=match.member_id,profile=identity&&this.n.store.value('people/'+identity+'/profile');
+  if(['observed','merged','removed'].includes(profile?.status))return;
+  const member=rule.perPerson?identity:'';
+  if(rule.perPerson&&profile?.kind!=='person')return;
+  const runKey='rule-runs/'+rule.id+(member?'/'+member:''),bucket=this.videoRuleBucket(rule),now=Date.now();
+  const old=this.n.store.value(runKey)||(!rule.oncePerDay?this.n.store.value('rules/runtime/'+rule.id):null);
+  if(rule.oncePerDay&&old?.bucket===bucket||now-(old?.at_ms||0)<(rule.cooldownSeconds||300)*1000)return;
+  const deviceTools={ha:'device_service',power:'set_device_power',property:'set_device_property'};
+  const isDeviceAction=action=>Object.hasOwn(deviceTools,action?.type)||['ha','miio'].includes(action?.operation);
+  const apply=async()=>{
+   const current=this.n.store.value(rulePath(rule.id,!!rule.stillness));
+   if(!current||current.enabled===false)return;
+   const latest=this.n.store.value(runKey);
+   if(current.oncePerDay&&latest?.bucket===bucket||now-(latest?.at_ms||0)<(current.cooldownSeconds||300)*1000)return;
+   const key='rule:'+digest(rule.id+':'+event),a=current.action;
+   if(!a)throw Error('规则缺少动作');
+   let receipt;
+   if(isDeviceAction(a)){
+    receipt=await this.n.mesh.execute(key,{rule_id:rule.id,event},()=>
+     Object.hasOwn(deviceTools,a.type)
+      ?this.tool({turn:key},deviceTools[a.type],a,'device')
+      :this.n.domain.route(a.operation,{...a.data,operationId:key+':device'}),{local:true});
+   }else{
+    const deferred=await this.n.conversationTasks.offer({text:'已授权家庭规则触发：'+(current.name||rule.id),_input_device:current.camera||this.n.id,_requires_deep:a.type==='agent',_task:{rule_id:rule.id,action:a,evidence:match.evidence,event}});
+    if(deferred.accepted)receipt=deferred;
+    else if(a.type==='speak')receipt=await this.n.speech({text:a.text,_input_device:this.n.id});
+    else if(a.type==='play_audio')receipt=await this.n.mesh.execute(key,{rule_id:rule.id,event},async()=>{
+     const media=await this.media.read({...a,kind:'audio'});
+     await this.media.play(media,a.intro,{session:key,input:this.n.id});
+     return{played:true};
+    });
+    else if(a.type==='agent')receipt=await this.run({mode:'deep',text:a.text,inputDevice:this.n.id,source_event:event});
+    else receipt=await this.n.mesh.execute(key,{rule_id:rule.id,event},()=>this.n.domain.route(a.operation,a.data));
+   }
+   this.n.store.put(runKey,{at_ms:now,bucket,member_id:member,event,receipt});
+   this.n.record('rule_execution',{rule_id:rule.id,rule_name:rule.name,evidence:match.evidence,receipt});
+  };
+  if(isDeviceAction(rule.action))await apply();
+  else await this.n.mesh.withLease('rule:'+rule.id,apply);
+ }
  stop(){this.codex.stop()}
 }
 

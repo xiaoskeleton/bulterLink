@@ -30,7 +30,7 @@ class ActionLedger(val node:MeshNode){
   for(peer in accepted)runCatching{node.http(peer.getString("url")+"/command",JSONObject().put("operation","action.vote").put("data",ballot),node.key())}
   return result
  }
- @Synchronized fun execute(id:String,request:JSONObject,work:()->JSONObject):JSONObject{
+ @Synchronized fun execute(id:String,request:JSONObject,local:Boolean=false,work:()->JSONObject):JSONObject{
  require(id.length in 1..160)
  val raw=request.toString()
  node.store.db.rawQuery("SELECT request,status,result FROM actions WHERE id=?",arrayOf(id)).use{c->if(c.moveToFirst()){
@@ -39,7 +39,7 @@ class ActionLedger(val node:MeshNode){
  throw Exception("此前操作结果不确定，请先查询真实设备状态；不会自动重复执行")
  }}
  node.store.db.execSQL("INSERT INTO actions(id,request,status) VALUES(?,?,'pending')",arrayOf(id,raw))
- try{val result=distributed(id,raw,work);node.store.db.execSQL("UPDATE actions SET status='done',result=? WHERE id=?",arrayOf(result.toString(),id));runCatching{node.record("operation_result",JSONObject().put("operation_id",id).put("request",JSONObject(raw)).put("receipt",result))};node.publish(JSONObject().put("type","changed"));return result}
+ try{val result=if(local)work() else distributed(id,raw,work);node.store.db.execSQL("UPDATE actions SET status='done',result=? WHERE id=?",arrayOf(result.toString(),id));runCatching{node.record("operation_result",JSONObject().put("operation_id",id).put("request",JSONObject(raw)).put("receipt",result))};node.publish(JSONObject().put("type","changed"));return result}
  catch(e:Exception){node.store.db.execSQL("UPDATE actions SET status='uncertain' WHERE id=?",arrayOf(id));throw e}
  }
 }
