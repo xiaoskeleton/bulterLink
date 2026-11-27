@@ -197,6 +197,7 @@ export class SceneKnowledge{
  async tick(){
   void this.syncObjectPhotos();
   const n=this.node,now=Date.now();
+  if(n.harnessVideo?.enabled())return;
   if(this.mapping||!n.running||!n.mesh.joined||n.mesh.leader!==n.id||n.store.value('config/model_runtime',{}).paused)return;
   const active=this.activeCameras();
   const ids=active.map(t=>t.id);
