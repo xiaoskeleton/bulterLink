@@ -1273,18 +1273,22 @@ final class MeshNode {
          "source_device_id":id,"owner_node_id":id]
     }
 
-    private func singleFrame(_ at: Int64) async throws -> Fields? {
+    private func singleFrame(_ at: Int64, original: Bool = false) async throws -> Fields? {
         let row = (try recordingList(["from":at-1,"to":at+1])["segments"] as? [Fields])?.first
         if let row, let file = row["file"] as? String, let from = milliseconds(row["started_ms"]),
            let url = try? recordingURL(file) {
             let generator = AVAssetImageGenerator(asset:AVURLAsset(url:url))
             generator.appliesPreferredTrackTransform = true
-            generator.maximumSize = CGSize(width:1280,height:1280)
+            if !original { generator.maximumSize = CGSize(width:1280,height:1280) }
             generator.requestedTimeToleranceBefore = .zero
             generator.requestedTimeToleranceAfter = CMTime(seconds:0.3,preferredTimescale:600)
             if let captured = try? await generator.image(at:CMTime(seconds:Double(max(at-from,0))/1000,preferredTimescale:600)),
                let jpeg = UIImage(cgImage:captured.image).jpegData(compressionQuality:0.72) {
-                return rawFrameResult(.init(jpeg:jpeg,time:at,difference:0)).merging(["original_detail":true]){_,new in new}
+                let actual = captured.actualTime.seconds
+                let capturedAt = actual.isFinite ? from + Int64((actual * 1000).rounded()) : at
+                return rawFrameResult(.init(jpeg:jpeg,time:capturedAt,difference:0)).merging([
+                    "original_detail":true, "requested_frame_time":!actual.isFinite
+                ]){_,new in new}
             }
         }
         return media.frames(from:at-600,to:at+600,limit:1).first.map(rawFrameResult)
@@ -1294,6 +1298,10 @@ final class MeshNode {
         let end = milliseconds(data["to"]) ?? now(), start = milliseconds(data["from"]) ?? end-4000
         let count = min(8,max(1,(data["max_frames"] as? Int) ?? 4))
         guard end >= start, end-start <= 86_400_000 else { throw MeshError("录像时间范围无效") }
+        if let detail = data["frame_detail"] as? String, count == 1, start == end {
+            let frame = try await singleFrame(end, original:detail == "point")
+            return ["frames":frame.map { [$0] } ?? [],"source_device_id":id]
+        }
         let current = media.frames(from:start,to:end,limit:count)
         if !current.isEmpty { return ["frames":current.map(rawFrameResult),"source_device_id":id] }
         var images: [Fields] = []

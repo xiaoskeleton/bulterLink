@@ -6,14 +6,38 @@ import {accessSync, constants, existsSync} from 'node:fs';
 const ffmpegPaths = new Map();
 const executeFile = promisify(execFile);
 
+async function frameConvert(project, source, filters, output) {
+ const bytes = Buffer.isBuffer(source);
+ const cmd = executeFile(ffmpeg(project), ['-v','error','-i',bytes?'pipe:0':source,'-frames:v','1',
+  '-vf',filters,...output,'pipe:1'], {encoding:'buffer', windowsHide:true, maxBuffer:1024*1024, timeout:15000});
+ if (bytes) {
+  cmd.child.stdin.on('error', ()=>{});
+  cmd.child.stdin.end(source);
+ }
+ return (await cmd).stdout;
+}
+
 export async function reviewPreview(project, file) {
- const {stdout} = await executeFile(ffmpeg(project), [
-  '-v','error','-i',file,'-frames:v','1',
-  '-vf','scale=960:540:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=960:540:(ow-iw)/2:(oh-ih)/2,setsar=1',
-  '-q:v','4','-f','image2pipe','-vcodec','mjpeg','pipe:1'
- ], {encoding:'buffer', windowsHide:true, maxBuffer:1024*1024, timeout:15000});
+ const stdout = await frameConvert(project, file,
+  'scale=960:540:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=960:540:(ow-iw)/2:(oh-ih)/2,setsar=1',
+  ['-q:v','4','-f','image2pipe','-vcodec','mjpeg']);
  if (stdout.length < 4 || stdout.readUInt16BE() !== 0xffd8) throw Error('送审预览生成失败');
  return stdout;
+}
+
+export function reviewSignature(project, image) {
+ return frameConvert(project,image,'scale=64:36,format=gray',['-f','rawvideo']);
+}
+
+export async function recordingEvidenceFrame(project, file, offsetMs, original) {
+ const filters=original?'showinfo':'showinfo,scale=960:-2';
+ const {stdout,stderr}=await executeFile(ffmpeg(project), [
+  '-hide_banner','-loglevel','info','-ss',String(offsetMs/1000),'-copyts','-i',file,'-frames:v','1',
+  '-vf',filters,'-q:v','3','-f','image2pipe','-vcodec','mjpeg','pipe:1'
+ ], {encoding:'buffer',windowsHide:true,maxBuffer:5*1024*1024,timeout:15000});
+ if (stdout.length<4) throw Error('原始录像没有可读画面');
+ const pts=Number(stderr.toString().match(/showinfo[^\n]+\bpts_time:([\d.e+-]+)/i)?.[1]);
+ return {jpeg:stdout.toString('base64'), offset_ms:Number.isFinite(pts)?Math.round(pts*1000):null};
 }
 export function ffmpeg(project) {
  const override = process.env.BUTLERMESH_FFMPEG;

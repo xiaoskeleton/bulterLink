@@ -21,6 +21,13 @@ class HouseholdData(val node:MeshNode){
   for(i in 0 until count){
    val time=if(count==1)end else start+(end-start)*i/(count-1)
    val current=ring.minByOrNull{kotlin.math.abs(it.time-time)}
+   if(b.optString("frame_detail")=="point"){
+    val detail=runCatching{node.capture.recordings.detailFrame(source,time,null)}.getOrNull()
+    if(detail!=null){
+     frames.put(JSONObject().put("time_ms",time).put("requested_frame_time",true).put("original_detail",true).put("jpeg",detail.getString("jpeg")))
+     continue
+    }
+   }
    if(current!=null&&kotlin.math.abs(current.time-time)<500){
     frames.put(JSONObject().put("time_ms",current.time).put("jpeg",android.util.Base64.encodeToString(current.jpeg,android.util.Base64.NO_WRAP)))
     continue

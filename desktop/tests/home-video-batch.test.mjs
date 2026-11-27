@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import core from '../../app/src/main/assets/core/home-video-batch.js';
+import sampling from '../../app/src/main/assets/core/video-sampling.js';
+import {cameraEvidence} from '../src/camera-evidence.mjs';
 import {reviewPreview, ffmpeg} from '../src/video-tools.mjs';
 import {execFileSync} from 'node:child_process';
 import {mkdtempSync, writeFileSync, rmSync} from 'node:fs';
@@ -87,7 +89,27 @@ test('wire payload retains source geometry and a portrait preview is letterboxed
   assert.ok(pixels[270 * 960 + 20] < 20);
   assert.ok(pixels[270 * 960 + 480] > 160);
   assert.deepEqual([representative.width, representative.height], [20,40]);
+  const observed = {
+   n:{project:root,inputs:{source:()=>({room:'书房',name:'Mate 30'})}},
+   cameraFrames:async ({from})=>{
+    const at=Date.parse(from);
+    return {frames:at===1500?[]:[{time_ms:at+19,jpeg:image.toString('base64')}]};
+   }
+  };
+  const result=await cameraEvidence(observed,{camera:'mate30',mode:'fixed',from_ms:1000,to_ms:2000,count:3});
+  assert.deepEqual(result.missing_at_ms,[1500]);
+  assert.deepEqual(result.frames.map(row=>[row.device,row.requested_at_ms,row.captured_at_ms]),
+   [['Mate 30',1000,1019],['Mate 30',2000,2019]]);
  } finally {
   rmSync(directory, {recursive:true, force:true});
  }
+});
+
+test('range sampling has an inclusive schedule and retains the most informative available changes', () => {
+ const fixed=sampling.samplingPlan({mode:'fixed',from_ms:1000,to_ms:5000,count:9},0);
+ assert.deepEqual(fixed.times,[1000,1500,2000,2500,3000,3500,4000,4500,5000]);
+ assert.deepEqual(sampling.samplingPlan({mode:'point',at_ms:'current'},1234).times,[1234]);
+ const candidates=[0,2,7,7,8].map((signature,index)=>({signature:[signature],identity:index,requested_at_ms:index}));
+ assert.deepEqual(sampling.selectChanges(candidates,2,(a,b)=>Math.abs(a[0]-b[0])).map(row=>row.requested_at_ms),[1,2]);
+ assert.throws(()=>sampling.samplingPlan({mode:'fixed',from_ms:0,to_ms:100,count:13},0));
 });
