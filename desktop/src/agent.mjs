@@ -155,7 +155,7 @@ export class Agent {
    await this.n.modelLimits.finish(ticket,runtime?.usage);
    if(!archive)this.n.harnessVideo.endUser();
    if(ticket)this.n.record('model_call',{stage:archive?'archive':'task',capability:'model',
-    model:this.n.private.harnessModel||'deepseek-flash',status:runtime?.reason==='end_turn'?'ok':'error',
+    model:this.n.householdHarness.model(),status:runtime?.reason==='end_turn'?'ok':'error',
     call_id:ctx.turn,elapsed_ms:Date.now()-started,usage:runtime?.usage||{}});
   }
   if(runtime.reason!=='end_turn')throw Error('Harness 任务未完成：'+runtime.reason);

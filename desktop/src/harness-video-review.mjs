@@ -198,7 +198,7 @@ export class HarnessVideoReview {
   }
   finally{
    await this.n.modelLimits.finish(ticket,run?.usage);
-   this.n.record('model_call',{stage:'vision',capability:'vision',model:this.n.private.harnessModel||'deepseek-flash',
+   this.n.record('model_call',{stage:'vision',capability:'vision',model:this.n.householdHarness.model(),
     status:run?.reason==='end_turn'?'ok':run?.reason==='cancelled'?'cancelled':'error',
     call_id:batch.id,elapsed_ms:Date.now()-start,usage:run?.usage||{}});
   }

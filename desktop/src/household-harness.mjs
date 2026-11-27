@@ -14,6 +14,18 @@ export class HouseholdHarness {
   return existsSync(this.entry)&&!!this.node.private.deepseekKey;
  }
 
+ model() {
+  return this.node.private.harnessModel||'deepseek-flash';
+ }
+
+ routeStatus() {
+  if(this.node.private.harnessActive!==true)return null;
+  const stages=['task','archive'];
+  if(this.node.private.harnessVideo===true)stages.push('vision');
+  return {model:this.model(),stages,status:!this.node.running?'已停止':
+   this.available()?'正常':'异常'};
+ }
+
  async open(kind,definitions) {
   if (!this.available()) throw Error('内置 DeepSeek Harness 尚未准备好');
   if (!['realtime','archive'].includes(kind)) throw Error('家庭 Harness 会话类型无效');
@@ -25,7 +37,7 @@ export class HouseholdHarness {
   if (!existsSync(notes)) writeFileSync(notes,readFileSync(path.join(this.node.project,
    'app','src','main','assets','harness-agents.md')));
   const patch=path.join(runtimeHome,'butlerlink.patch.yml');
-  const model=this.node.private.harnessModel||'deepseek-flash';
+  const model=this.model();
   writeFileSync(patch,
    '- id: acp\n  config:\n    provider: deepseek-official\n    model: '+JSON.stringify(model)+
    '\n- id: compaction-basic\n  config:\n    thresholdRatio: 0.032\n    retainTokens: 8500\n    maxTokens: 1800'+

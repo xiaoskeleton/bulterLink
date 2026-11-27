@@ -8,7 +8,26 @@ function modelDisplayLabel(m,s=state){return(m.label||m.model)+((m.kind==='agent
 function householdModelCatalog(s=state){const all=[],seen=new Set();for(const t of [{id:s.id,name:s.name,resources:s.resources},...(s.terminals||[]),...(s.peers||[])])for(const model of t.resources?.model_catalog||[]){const origin=model.node||t.id,m=modelRouteValue({...model,node:origin}),key=modelIdentityKey(m);if(seen.has(key))continue;seen.add(key);all.push({...m,terminal:modelCloud(m)?'云端':t.name||terminalDisplayName(s,{id:origin}),authorizedHere:t.id===s.id,key})}return all}
 function modelSupportsStage(m,stage){stage=stage==='video'?'vision':stage;return (m.stages?.includes(stage)||stage==='task'&&m.stages?.some(x=>['fast','deep'].includes(x)))&&(stage!=='vision'||m.inputs?.some(k=>['video','image'].includes(k)))}
 function modelPriority(stage,m){return m.vendor==='local'?(['asr','speaker'].includes(stage)?0:4):({qwen:1,deepseek:2,mimo:3}[m.vendor]||5)}
+function activeHarnessRoute(s,stage){
+ const key=stage==='video'?'vision':stage;
+ const local=s.resources?.harness_route;
+ if(local?.stages?.includes(key))return local;
+ if(key!=='vision')return null;
+ const coordinator=(s.peers||[]).filter(peer=>peer.trusted&&peer.online!==false&&
+  peer.resources?.harness_video_coordinator&&peer.resources.harness_route?.stages?.includes(key))
+  .sort((a,b)=>a.id.localeCompare(b.id))[0];
+ return coordinator?.resources.harness_route||null;
+}
+function harnessRouteLabel(route){return (route.model==='deepseek-flash'?'DeepSeek Flash':route.model)+'（云端）'}
 function modelRouteEditor(parent,stage){
+ const active=activeHarnessRoute(state,stage);
+ if(active){
+  const box=el('section',undefined,'route-editor');
+  box.append(el('h3','当前执行模型'),el('p',harnessRouteLabel(active)),
+   el('p','由家庭 Harness 执行。当前模型由 Harness 运行配置指定。','muted'));
+  parent.append(box);
+  return;
+ }
  const routeStage=stage==='video'?'vision':stage,settings=cfg('pipeline'),catalog=householdModelCatalog().filter(m=>modelSupportsStage(m,routeStage));let entries=modelUniqueRoutes(structuredClone(settings.stagesByNode?.[state.id]?.[routeStage]||settings.stages?.[routeStage]||(routeStage==='task'?(settings.stagesByNode?.[state.id]?.deep||settings.stages?.deep||settings.stages?.fast):null)||[]));const box=el('section',undefined,'route-editor');parent.append(box);
  function paint(){box.replaceChildren();const head=el('div',undefined,'route-editor-heading');head.append(el('h3','模型优先级'),btn('恢复推荐顺序',()=>{entries=catalog.filter(m=>m.kind!=='agent'&&!m.protocol?.startsWith('xiaoyun-')).filter(m=>routeStage!=='archive'||!['qwen-deep','deepseek-deep'].includes(m.id)).sort((a,b)=>modelPriority(routeStage,a)-modelPriority(routeStage,b)||modelDisplayLabel(a).localeCompare(modelDisplayLabel(b))).map(m=>({...modelRouteValue(m),catalogId:m.id}));paint()}));box.append(head,el('p','按顺序尝试模型。云端模型由当前终端直接请求；本地模型按来源终端调用。','muted'));
  entries.forEach((entry,index)=>{const row=el('div',undefined,'route-row'),select=el('select');select.setAttribute('aria-label','第'+(index+1)+'优先模型');const match=catalog.find(m=>modelRouteMatches(m,entry)),placeholder=el('option',match?'请选择具体模型':entry.model?modelDisplayLabel(entry):({self:'本机默认模型',local:'本机默认模型',peer:'其他在线终端',pool:'组网自动选择'})[entry.kind]||'请选择具体模型');placeholder.value='';placeholder.disabled=!!match;placeholder.hidden=!!match;select.append(placeholder);for(const m of catalog){const o=el('option',modelDisplayLabel(m));o.value=m.key;select.append(o)}select.value=catalog.find(m=>modelRouteMatches(m,entry))?.key||'';select.onchange=()=>{const m=catalog.find(m=>m.key===select.value);if(m){entries[index]={...modelRouteValue(m),catalogId:m.id};entries=modelUniqueRoutes(entries);paint()}};row.append(el('span',index===0?'首选':String(index+1),'route-priority'),select,btn('上移',()=>{if(index){[entries[index-1],entries[index]]=[entries[index],entries[index-1]];paint()}}),btn('下移',()=>{if(index<entries.length-1){[entries[index+1],entries[index]]=[entries[index],entries[index+1]];paint()}}),btn('移除',()=>{entries.splice(index,1);paint()}));box.append(row)});
@@ -16,7 +35,7 @@ function modelRouteEditor(parent,stage){
  }paint()
 }
 
-function modelStageLabel(s,stage){const key=stage==='video'?'vision':stage==='wiki_merge'?'compression':stage,chosen=s.resources?.selected_routes?.[key],route=(s.data?.['config/pipeline']?.stagesByNode?.[s.id]?.[key]||s.data?.['config/pipeline']?.stages?.[key]||(key==='task'?(s.data?.['config/pipeline']?.stagesByNode?.[s.id]?.deep||s.data?.['config/pipeline']?.stages?.deep||s.data?.['config/pipeline']?.stages?.fast):null))?.[0],name=chosen?.model||route?.model;if(!name)return '';const catalog=householdModelCatalog(s),entry=catalog.find(m=>m.model===name&&(chosen?.scope==='cloud'?modelCloud(m):m.node===(chosen?.provider||route?.node)))||catalog.find(m=>m.model===name&&route&&modelRouteMatches(m,route))||catalog.find(m=>m.model===name);return modelDisplayLabel(entry||{...route,model:name},s)}
+function modelStageLabel(s,stage){const active=activeHarnessRoute(s,stage);if(active)return harnessRouteLabel(active);const key=stage==='video'?'vision':stage==='wiki_merge'?'compression':stage,chosen=s.resources?.selected_routes?.[key],route=(s.data?.['config/pipeline']?.stagesByNode?.[s.id]?.[key]||s.data?.['config/pipeline']?.stages?.[key]||(key==='task'?(s.data?.['config/pipeline']?.stagesByNode?.[s.id]?.deep||s.data?.['config/pipeline']?.stages?.deep||s.data?.['config/pipeline']?.stages?.fast):null))?.[0],name=chosen?.model||route?.model;if(!name)return '';const catalog=householdModelCatalog(s),entry=catalog.find(m=>m.model===name&&(chosen?.scope==='cloud'?modelCloud(m):m.node===(chosen?.provider||route?.node)))||catalog.find(m=>m.model===name&&route&&modelRouteMatches(m,route))||catalog.find(m=>m.model===name);return modelDisplayLabel(entry||{...route,model:name},s)}
 
 function providerAuthorizations(){const d=modal('云模型授权'),catalog=householdModelCatalog().filter(m=>modelCloud(m)?m.authorizedHere:m.node===state.id);d.append(el('p','家庭组网自动同步云端授权，每个终端直接调用云端服务。页面不显示已有密钥。','muted'));for(const[id,label]of[['qwen','千问'],['deepseek','DeepSeek'],['mimo','小米 MiMo']]){const row=el('section',undefined,'provider-account');row.append(el('h3',label),el('small',catalog.some(m=>m.vendor===id)?'已配置云端授权':'云端授权尚未就绪','muted'));const key=field(row,'API Key（留空保留）','','password');key.autocomplete='off';row.append(btn('保存'+label+'授权',async()=>{if(!key.value.trim())throw Error('请输入新的API Key');await api('private',{modelCredentials:{[id]:key.value.trim()}});key.value='';notify(label+'授权已保存');scheduleRefresh()},'primary'));d.append(row)}d.append(btn('自定义接口与联网搜索',modelConnectionSettings))}
 
