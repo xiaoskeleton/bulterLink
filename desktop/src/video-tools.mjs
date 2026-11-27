@@ -1,8 +1,20 @@
-import {spawn,execFileSync} from 'node:child_process';
+import {spawn,execFile,execFileSync} from 'node:child_process';
+import {promisify} from 'node:util';
 import {desktopPython} from './desktop-platform.mjs';
 import path from 'node:path';
 import {accessSync, constants, existsSync} from 'node:fs';
 const ffmpegPaths = new Map();
+const executeFile = promisify(execFile);
+
+export async function reviewPreview(project, file) {
+ const {stdout} = await executeFile(ffmpeg(project), [
+  '-v','error','-i',file,'-frames:v','1',
+  '-vf','scale=960:540:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=960:540:(ow-iw)/2:(oh-ih)/2,setsar=1',
+  '-q:v','4','-f','image2pipe','-vcodec','mjpeg','pipe:1'
+ ], {encoding:'buffer', windowsHide:true, maxBuffer:1024*1024, timeout:15000});
+ if (stdout.length < 4 || stdout.readUInt16BE() !== 0xffd8) throw Error('送审预览生成失败');
+ return stdout;
+}
 export function ffmpeg(project) {
  const override = process.env.BUTLERMESH_FFMPEG;
  if(override)return override;

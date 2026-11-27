@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import core from '../../app/src/main/assets/core/home-video-batch.js';
+import {reviewPreview, ffmpeg} from '../src/video-tools.mjs';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync, writeFileSync, rmSync} from 'node:fs';
+import path from 'node:path';
+
+const {HomeVideoBatch, DEFAULT_INTERVAL} = core;
+const luma = Array(64 * 36).fill(100);
+const frame = (id, at, camera = 'camera-1', pose = 1, signature = luma) =>
+ ({id, at, camera, pose, signature, room: '书房', device: 'Mate 30', original: 'original/' + id, before: 'before/' + id});
+
+test('whole-home capacity counts only distinct camera/pose representatives', () => {
+ const queue = new HomeVideoBatch();
+ for (let i = 0; i < 14; i++) queue.add(frame('frame-' + i, i, 'camera-' + i));
+ queue.add(frame('later', 50, 'camera-1'));
+ assert.equal(queue.ready(50), null);
+ queue.add(frame('new-pose', 5, 'camera-1', 2));
+ const batch = queue.claim('b1', 51);
+ assert.equal(batch.reason, 'capacity');
+ assert.equal(batch.frames.length, 15);
+ const firstPose = batch.frames.find(row => row.id === 'frame-1');
+ assert.deepEqual(firstPose.occurrences.map(row => row.at), [1, 50]);
+ assert.equal(firstPose.occurrences[1].original, 'original/later');
+ assert.equal(firstPose.occurrences[1].before, 'before/later');
+ assert.ok(!('signature' in firstPose));
+ assert.deepEqual(batch.frames.map(row => row.at), batch.frames.map(row => row.at).sort((a,b) => a-b));
+});
+
+test('local movement keeps its own frame, while duplicate-only windows still expire', () => {
+ const queue = new HomeVideoBatch();
+ const changed = [...luma];
+ for (let y = 0; y < 6; y++) for (let x = 0; x < 8; x++) changed[y * 64 + x] = 150;
+ queue.add(frame('a', 1));
+ queue.add(frame('b', 2, 'camera-1', 1, changed));
+ queue.add(frame('c', 3));
+ assert.equal(queue.ready(DEFAULT_INTERVAL), null);
+ const batch = queue.claim('window', DEFAULT_INTERVAL + 1);
+ assert.equal(batch.frames.length, 2);
+ assert.equal(batch.frames[0].occurrences.length, 2);
+});
+
+test('pending batches survive restore and new user input preserves queued evidence', () => {
+ const queue = new HomeVideoBatch();
+ queue.add(frame('a', 1));
+ queue.trigger({id:'review',kind:'review',at:2});
+ const sent = queue.claim('before-interrupt', 2);
+ const restored = new HomeVideoBatch(JSON.parse(JSON.stringify(queue.snapshot())));
+ restored.add(frame('later', 3));
+ restored.trigger({id:'ask',kind:'user',at:4});
+ assert.deepEqual(restored.pending, sent);
+ assert.equal(restored.claim('busy', 4), null);
+ assert.equal(restored.complete('wrong'), false);
+ assert.equal(restored.complete('before-interrupt'), true);
+ assert.equal(restored.claim('next', 4).frames[0].id, 'later');
+});
+
+test('an interrupted batch can merge with arrivals before it is claimed again', () => {
+ const queue = new HomeVideoBatch(undefined, {limit:2});
+ queue.add(frame('a', 1));
+ queue.add(frame('b', 2, 'camera-2'));
+ assert.equal(queue.claim('interrupted', 3).frames.length, 2);
+ queue.add(frame('repeat', 4));
+ queue.trigger({id:'question',kind:'user',at:5});
+ assert.equal(queue.requeue('interrupted'), true);
+ const merged = queue.claim('resumed', 6);
+ assert.equal(merged.reason, 'user');
+ assert.deepEqual(merged.frames[0].occurrences.map(row => row.id), ['a','repeat']);
+ assert.equal(merged.frames[1].id, 'b');
+ assert.equal(queue.requeue('interrupted'), false);
+});
+
+test('wire payload retains source geometry and a portrait preview is letterboxed to 960×540', async () => {
+ const root = path.join(import.meta.dirname, '..', '..');
+ const directory = mkdtempSync(path.join(root, 'desktop', 'home-video-preview-test-'));
+ try {
+  const file = path.join(directory, 'original.ppm');
+  writeFileSync(file, Buffer.concat([Buffer.from('P6\n20 40\n255\n'), Buffer.alloc(20 * 40 * 3, 200)]));
+  const queue = new HomeVideoBatch(undefined, {limit:1});
+  queue.add({...frame('a', 1), original:file, width:20, height:40});
+  const [representative] = queue.claim('preview', 2).frames;
+  const image = await reviewPreview(root, representative.original);
+  const pixels = execFileSync(ffmpeg(root), ['-v','error','-i','pipe:0','-f','rawvideo','-pix_fmt','gray','pipe:1'],
+   {input:image, windowsHide:true, maxBuffer:600000});
+  assert.equal(pixels.length, 960 * 540);
+  assert.ok(pixels[270 * 960 + 20] < 20);
+  assert.ok(pixels[270 * 960 + 480] > 160);
+  assert.deepEqual([representative.width, representative.height], [20,40]);
+ } finally {
+  rmSync(directory, {recursive:true, force:true});
+ }
+});

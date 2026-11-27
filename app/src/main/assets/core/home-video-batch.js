@@ -1,0 +1,126 @@
+/* Shared whole-home video intake and batching policy. Media remains in the platform store. */
+(function () {
+  const DEFAULT_LIMIT = 15;
+  const DEFAULT_INTERVAL = 30 * 60 * 1000;
+  const WIDTH = 64;
+  const HEIGHT = 36;
+
+  function similarPreview(first, second) {
+    if (!first || !second || first.length !== WIDTH * HEIGHT || second.length !== first.length) return false;
+    let total = 0;
+    for (let top = 0; top < HEIGHT; top += 6) {
+      for (let left = 0; left < WIDTH; left += 8) {
+        let region = 0;
+        for (let y = top; y < top + 6; y++) {
+          for (let x = left; x < left + 8; x++) {
+            const position = y * WIDTH + x;
+            region += Math.abs(first[position] - second[position]);
+          }
+        }
+        if (region > 48 * 9) return false;
+        total += region;
+      }
+    }
+    return total <= first.length * 3;
+  }
+
+  function compareFrames(first, second) {
+    return first.at - second.at || first.camera.localeCompare(second.camera) || first.id.localeCompare(second.id);
+  }
+
+  function occurrence(frame) {
+    return { id: frame.id, at: frame.at, original: frame.original, before: frame.before ?? null, after: frame.after ?? null };
+  }
+
+  class HomeVideoBatch {
+    constructor(saved, settings = {}) {
+      this.limit = Number.isSafeInteger(settings.limit) && settings.limit > 0 ? settings.limit : DEFAULT_LIMIT;
+      this.interval = Number.isFinite(settings.interval) && settings.interval > 0 ? settings.interval : DEFAULT_INTERVAL;
+      this.groups = saved?.groups || [];
+      this.interrupts = saved?.interrupts || [];
+      this.openedAt = saved?.openedAt ?? null;
+      this.pending = saved?.pending || null;
+      this.pendingGroups = saved?.pendingGroups || [];
+      this.pendingOpenedAt = saved?.pendingOpenedAt ?? null;
+    }
+
+    add(frame, receivedAt = frame.at) {
+      if (!frame.id || !frame.camera || !Number.isFinite(frame.at) || !frame.original) return false;
+      if (this.groups.some(group => group.occurrences.some(row => row.id === frame.id)) ||
+          this.pending?.frames.some(group => group.occurrences.some(row => row.id === frame.id))) return false;
+      const match = this.groups.find(group =>
+        group.representative.camera === frame.camera &&
+        group.representative.pose === frame.pose &&
+        similarPreview(group.representative.signature, frame.signature));
+      if (match) {
+        match.occurrences.push(occurrence(frame));
+        if (compareFrames(frame, match.representative) < 0) match.representative = frame;
+      }
+      else this.groups.push({ representative: frame, occurrences: [occurrence(frame)] });
+      this.openedAt ??= receivedAt;
+      return true;
+    }
+
+    trigger(signal) {
+      if (!signal.id || !['critical', 'review', 'user'].includes(signal.kind) ||
+          this.interrupts.some(row => row.id === signal.id) || this.pending?.signals.some(row => row.id === signal.id)) return;
+      if (signal.kind !== 'user' || this.groups.length || this.pending) this.interrupts.push(signal);
+    }
+
+    ready(now, interval = this.interval) {
+      if (this.pending) return null;
+      const urgent = this.interrupts.find(signal => signal.kind !== 'user');
+      if (urgent) return urgent.kind;
+      if (!this.groups.length) return null;
+      if (this.interrupts.some(signal => signal.kind === 'user')) return 'user';
+      if (this.groups.length >= this.limit) return 'capacity';
+      return now - this.openedAt >= interval ? 'interval' : null;
+    }
+
+    claim(id, now, interval = this.interval) {
+      const reason = this.ready(now, interval);
+      if (!reason) return null;
+      const frames = this.groups.sort((a, b) => compareFrames(a.representative, b.representative)).map(group => {
+        const { signature, ...picture } = group.representative;
+        return { ...picture, occurrences: group.occurrences.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)) };
+      });
+      this.pending = { id, reason, at: now, frames, signals: this.interrupts };
+      this.pendingGroups = this.groups;
+      this.pendingOpenedAt = this.openedAt;
+      this.groups = [];
+      this.interrupts = [];
+      this.openedAt = null;
+      return this.pending;
+    }
+
+    complete(id) {
+      if (this.pending?.id !== id) return false;
+      this.pending = null;
+      this.pendingGroups = [];
+      this.pendingOpenedAt = null;
+      return true;
+    }
+
+    requeue(id) {
+      if (this.pending?.id !== id) return false;
+      const newer = this.groups;
+      this.groups = this.pendingGroups;
+      if (this.pendingOpenedAt !== null) this.openedAt = Math.min(this.openedAt ?? Infinity, this.pendingOpenedAt);
+      this.interrupts = [...this.pending.signals, ...this.interrupts];
+      this.complete(id);
+      for (const group of newer) {
+        for (const row of group.occurrences) this.add({ ...group.representative, ...row });
+      }
+      return true;
+    }
+
+    snapshot() {
+      return { groups: this.groups, interrupts: this.interrupts, openedAt: this.openedAt, pending: this.pending,
+        pendingGroups: this.pendingGroups, pendingOpenedAt: this.pendingOpenedAt };
+    }
+  }
+
+  const api = { HomeVideoBatch, similarPreview, DEFAULT_LIMIT, DEFAULT_INTERVAL };
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else globalThis.ButlerHomeVideoBatch = api;
+})();
