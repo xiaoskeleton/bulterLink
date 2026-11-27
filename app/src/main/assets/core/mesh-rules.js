@@ -188,21 +188,21 @@
     },
 
     acceptVideoModelPeople(analysis, names) {
-      const namesFor=(name)=>Object.keys(names).filter(id=>names[id]===name);
-      for(const row of analysis.sightings||[]){
+      let namesFor=(name)=>Object.keys(names).filter(id=>names[id]===name);
+      for(let row of analysis.sightings||[]){
         if(row?.kind!=='person')continue;
-        const matches=namesFor(row.name);
-        const id=matches.length===1?matches[0]:row.member_id;
+        let matches=namesFor(row.name);
+        let id=matches.length===1?matches[0]:row.member_id;
         if(!Object.prototype.hasOwnProperty.call(names,id))continue;
         row.member_id=id;
         row.name=names[id];
         row.identity_basis='video_model';
       }
-      for(const row of analysis.event_operations||[]){
+      for(let row of analysis.event_operations||[]){
         if(!row||Object.prototype.hasOwnProperty.call(names,row.member_id))continue;
-        const exact=namesFor(row.subject);
-        const mentioned=typeof row.detail==='string'?Object.values(names).filter(name=>name&&row.detail.includes(name)):[];
-        const ids=exact.length?exact:mentioned.length===1&&row.detail.startsWith(mentioned[0])?namesFor(mentioned[0]):[];
+        let exact=namesFor(row.subject);
+        let mentioned=typeof row.detail==='string'?Object.values(names).filter(name=>name&&row.detail.includes(name)):[];
+        let ids=exact.length?exact:mentioned.length===1&&row.detail.startsWith(mentioned[0])?namesFor(mentioned[0]):[];
         if(ids.length===1){
           row.member_id=ids[0];
           row.subject=names[ids[0]];
@@ -346,19 +346,19 @@
     },
 
     videoEventActorAnchors(analysis, offered, camera, names) {
-      const anchors={};
-      for(const op of analysis.event_operations||[]){
+      let anchors={};
+      for(let op of analysis.event_operations||[]){
         if(!op||!['update','end'].includes(op.action)||rules.replacedVideoPerson(op))continue;
-        const previous=offered.find(row=>row.id===op.event_id&&row.camera===camera);
-        const member=previous?.member_id,name=names[member];
+        let previous=offered.find(row=>row.id===op.event_id&&row.camera===camera);
+        let member=previous?.member_id,name=names[member];
         if(!member||!name)continue;
         if(op.member_id&&op.member_id!==member){
           op.person_changed=true;
           continue;
         }
-        const token='[[p:'+member+']]';
-        for(const field of ['detail','title']){
-          const value=op[field];
+        let token='[[p:'+member+']]';
+        for(let field of ['detail','title']){
+          let value=op[field];
           if(typeof value==='string'&&value.startsWith(name))op[field]=token+value.slice(name.length);
         }
         anchors[op.event_id]=member;
@@ -367,8 +367,8 @@
     },
 
     restoreVideoEventActors(analysis, anchors) {
-      for(const op of analysis.event_operations||[]){
-        const member=op&&anchors[op.event_id];
+      for(let op of analysis.event_operations||[]){
+        let member=op&&anchors[op.event_id];
         if(member&&!rules.replacedVideoPerson(op)){
           op.member_id=member;
           op.subject='[[p:'+member+']]';
@@ -524,47 +524,49 @@
     },
 
     splitVideoContext(value) {
-      const privateTaskKeys=new Set(['guidance','temporary','rules','active_stillness','stillness_review','screen_calibration_requested',
+      let privateTaskKeys=new Set(['guidance','temporary','rules','active_stillness','stillness_review','screen_calibration_requested',
         'night_lighting_rooms','controllable_lights','household_followups','corrections','activity_settled_check','open_event_review']);
-      const evidence={},task={};
-      for(const [key,item] of Object.entries(value||{})){
+      let evidence={},task={};
+      for(let [key,item] of Object.entries(value||{})){
         if(key==='camera_revision')continue;
         (privateTaskKeys.has(key)?task:evidence)[key]=item;
       }
       if(evidence.first_frame_objects){
-        const source=evidence.first_frame_objects;
-        const fields=['label','name','id','track_id','camera','room','position','bbox_2d',
+        let source=evidence.first_frame_objects;
+        let fields=['label','name','id','camera','room','position','bbox_2d',
           'at_ms','status','color','feature','core','ongoing_event','last_seen_ms','moved_at_ms','motion','member_id','owner'];
-        const project=(row,key)=>{
-          const {track_id,object_id,id,archive_id,...rest}=row;
-          const handle=track_id||object_id||id||archive_id;
-          const compact={...rest,...(key==='candidates'?{object_id:handle}:{id:handle})};
+        let project=(row,key)=>{
+          let handle=row.track_id||row.object_id||row.id||row.archive_id;
+          let compact=Object.assign({},row);
+          delete compact.id;
+          delete compact.object_id;
+          compact[key==='candidates'?'object_id':'id']=handle;
           if(compact.camera===evidence.camera)delete compact.camera;
           if(compact.room===evidence.room)delete compact.room;
-          return Object.fromEntries([...fields,'object_id'].filter(field=>{
-            const item=compact[field];
+          return Object.fromEntries(fields.concat('object_id').filter(field=>{
+            let item=compact[field];
             return item!=null&&item!==''&&(!Array.isArray(item)||item.length>0);
           }).map(field=>[field,compact[field]]));
         };
-        evidence.first_frame_objects={...source};
-        for(const key of ['candidates','nearby_catalog','recent_other_cameras','motion']){
-          const rows=source[key];
+        evidence.first_frame_objects=Object.assign({},source);
+        for(let key of ['candidates','nearby_catalog','recent_other_cameras','motion']){
+          let rows=source[key];
           if(!Array.isArray(rows))continue;
           if(!rows.length)delete evidence.first_frame_objects[key];
           else if(key!=='motion')evidence.first_frame_objects[key]=rows.filter(row=>row&&typeof row==='object').map(row=>project(row,key));
         }
       }
       if(typeof task.corrections==='string'){
-        task.corrections=[...new Set(task.corrections.split('\n').map(line=>line.trim()).filter(Boolean))].join('\n');
+        task.corrections=Array.from(new Set(task.corrections.split('\n').map(line=>line.trim()).filter(Boolean))).join('\n');
       }
       return {evidence,task};
     },
 
     videoTaskContract(schema, prompt, context) {
-      const available = value => Array.isArray(value) && value.length > 0;
-      const review = available(context.stillness_review);
-      const activeStillness = available(context.active_stillness) || review;
-      const gated = {
+      let available = value => Array.isArray(value) && value.length > 0;
+      let review = available(context.stillness_review);
+      let activeStillness = available(context.active_stillness) || review;
+      let gated = {
         rule_matches: available(context.rules) || review,
         screen_region: context.screen_calibration_requested === true,
         control_gestures: available(context.controllable_lights),
@@ -572,16 +574,16 @@
         stillness_resolved: activeStillness,
         related_view_request: available((context.regional_baseline || {}).related)
       };
-      const properties = {};
+      let properties = {};
       for (let key of Object.keys(schema.properties)) {
         if (gated[key] !== false) properties[key] = schema.properties[key];
       }
-      const variants = schema.anyOf.filter(branch => branch.required.every(key => Object.prototype.hasOwnProperty.call(properties,key)));
+      let variants = schema.anyOf.filter(branch => branch.required.every(key => Object.prototype.hasOwnProperty.call(properties,key)));
       if (gated.room_approaches) variants.push({required:['room_approaches'],not:{required:['no_change']}});
-      const definitions = {};
+      let definitions = {};
       function collect(value) {
         if (!value || typeof value !== 'object') return;
-        const ref = typeof value.$ref === 'string' && value.$ref.startsWith('#/$defs/') ? value.$ref.slice(8) : '';
+        let ref = typeof value.$ref === 'string' && value.$ref.startsWith('#/$defs/') ? value.$ref.slice(8) : '';
         if (ref && !definitions[ref] && schema.$defs[ref]) {
           definitions[ref] = schema.$defs[ref];
           collect(definitions[ref]);
@@ -590,12 +592,12 @@
       }
       collect(properties);
       if(definitions.event&&!available(context.temporary)){
-        const event=definitions.event;
+        let event=definitions.event;
         definitions.event=Object.assign({},event,{properties:Object.assign({},event.properties,{
           review_interval_s:Object.assign({},event.properties.review_interval_s,{minimum:600})
         })});
       }
-      const scopedPrompt = prompt.split('\n').filter(line =>
+      let scopedPrompt = prompt.split('\n').filter(line =>
         (gated.screen_region || !line.startsWith('只有 screen_calibration_requested')) &&
         (gated.control_gestures || !line.startsWith('独立且明确的控制手势')) &&
         (gated.room_approaches || !line.startsWith('当上下文 night_lighting_rooms')) &&
@@ -604,55 +606,55 @@
       ).map(line => line.startsWith('监控任务包含 stillness') ?
         [gated.rule_matches ? line.split('。').slice(0,2).join('。')+'。' : '',
           activeStillness ? line.slice(line.indexOf('active_stillness')) : ''].join('') : line).join('\n');
-      const sharedStarts=['有需记录的新事件','物品匹配看场景基准','同一事件跨片段',
+      let sharedStarts=['有需记录的新事件','物品匹配看场景基准','同一事件跨片段',
         '跨片段对比后明确确认换人','pending_person_tracks 是','上一段没有 member_id','优先复用已有成员',
         'confirmed_person_tracks 是','只有本段证据确认同一人','确认人物必须有清楚面部','未确认身份时'];
-      const shared=[],specific=[];
-      for(const line of scopedPrompt.split('\n')){
+      let shared=[],specific=[];
+      for(let line of scopedPrompt.split('\n')){
         (sharedStarts.some(start=>line.startsWith(start))?shared:specific).push(line);
       }
-      const compactSchema=JSON.parse(JSON.stringify(
+      let compactSchema=JSON.parse(JSON.stringify(
         {type:schema.type,properties,additionalProperties:false,anyOf:variants,$defs:definitions},
         (key,value)=>((key==='title'||key==='$comment')&&typeof value==='string'||key==='examples'&&Array.isArray(value))?undefined:value));
       return {prompt:specific.filter(Boolean).join('\n'),shared:shared.join('\n'),fullPrompt:scopedPrompt,schema:compactSchema};
     },
 
     videoAssociationMessages(original, task, prefix) {
-      const messages=original?.request?.messages||rules.videoResponseMessages(original?.request,prefix);
+      let messages=original?.request?.messages||rules.videoResponseMessages(original?.request,prefix);
       if(!Array.isArray(messages)||!messages.length)return null;
       if(messages[0]?.role==='system'&&messages[1]?.role==='user'&&Array.isArray(messages[1].content)&&
         messages[2]?.role==='user'&&typeof messages[2].content==='string'&&messages[2].content.startsWith('本轮任务：视频理解')){
         return [messages[0],messages[1],task];
       }
-      const answer=original.response?.choices?.[0]?.message?.content;
+      let answer=original.response?.choices?.[0]?.message?.content;
       return answer?messages.concat([{role:'assistant',content:answer},task]):null;
     },
 
     videoResponseMessages(request, prefix) {
       if(!Array.isArray(request?.input)||request.input.length<2)return null;
-      const [evidence,task]=request.input.filter(item=>item.role==='user');
+      let [evidence,task]=request.input.filter(item=>item.role==='user');
       if(!Array.isArray(evidence?.content)||typeof task?.content!=='string'||
         !task.content.startsWith('本轮任务：视频理解'))return null;
-      const content=evidence.content.map(part=>{
+      let content=evidence.content.map(part=>{
         if(part.type==='input_text')return {type:'text',text:part.text};
         if(part.type==='input_image')return {type:'image_url',image_url:{url:part.image_url}};
         if(part.type==='input_video')return {type:'video_url',video_url:{url:part.video_url}};
         if(part.type==='input_audio'){
-          const {audio_url,format}=part;
+          let {audio_url,format}=part;
           return {type:'input_audio',input_audio:{data:audio_url,format}};
         }
         return part;
       });
-      const system=request.input.find(item=>item.role==='system');
+      let system=request.input.find(item=>item.role==='system');
       return [{role:'system',content:system?.content||request.instructions||prefix||''},{role:'user',content},{role:'user',content:task.content}];
     },
 
     videoSessionSource(context, request) {
-      const messages=request?.messages;
+      let messages=request?.messages;
       if(!context?.camera||!Number.isFinite(Date.parse(context.time))||messages?.length!==3||
         !messages[2]?.content?.startsWith?.('本轮任务：视频理解')||!Array.isArray(messages[1]?.content))return null;
-      const task=messages[2].content;
-      const configAt=task.indexOf('\n本轮专用配置：');
+      let task=messages[2].content;
+      let configAt=task.indexOf('\n本轮专用配置：');
       return {camera:context.camera,pose:context.camera_revision??0,
         room:context.room_id||context.room||'',time:Date.parse(context.time),
         events:(context.ongoing_events||[]).filter(row=>row.camera===context.camera).map(row=>row.id).filter(Boolean),
@@ -662,47 +664,48 @@
 
     videoSessionPlan(request, source, previous, association, now, tokens, blocked=false) {
       if(request?.model!=='qwen3.8-omni-flash'||!Array.isArray(request.messages)||!source&&!association)return null;
-      const usable=previous&&now>=previous.at&&now-previous.at<=120000;
+      let usable=previous&&now>=previous.at&&now-previous.at<=120000;
       // The quota estimator bills each still at its maximum size. Use actual prior usage
       // with a calibrated estimate for session selection; the quota reservation stays conservative.
-      const budget=usable&&previous.tokens<=24000&&previous.tokens+Math.ceil(tokens*.65)<=48000;
-      const contiguous=source&&previous?.source&&source.camera===previous.source.camera&&
+      let budget=usable&&previous.tokens<=24000&&previous.tokens+Math.ceil(tokens*.65)<=48000;
+      let contiguous=source&&previous?.source&&source.camera===previous.source.camera&&
         source.pose===previous.source.pose&&source.room===previous.source.room&&source.media===previous.source.media&&
         source.policy===previous.source.policy&&
         source.time>previous.source.time&&source.time-previous.source.time<=120000&&
         source.events.some(id=>previous.source.events.includes(id));
-      const parent=blocked?null:association?(usable&&previous.tokens+6000<=36000?previous:null):
+      let parent=blocked?null:association?(usable&&previous.tokens+6000<=36000?previous:null):
         (budget&&contiguous&&previous.depth<3?previous:null);
       if(association&&!parent)return null;
-      const head=request.messages[0];
+      let head=request.messages[0];
       let messages=association?request.messages.slice(-1):
         request.messages.slice(parent&&head.role==='system'?1:0);
       if(parent&&!association){
         // Relative frame numbers always restart. The prior frames are historical evidence.
         messages=messages.map((message,index)=>{
           if(index!==messages.length-1)return message;
-          const sameContract=source.contract&&source.contract===parent.source.contract;
-          const content=sameContract?'本轮任务：视频理解\n沿用最近一次视频理解的输出约定和 Schema。'+
+          let sameContract=source.contract&&source.contract===parent.source.contract;
+          let content=sameContract?'本轮任务：视频理解\n沿用最近一次视频理解的输出约定和 Schema。'+
             message.content.slice(source.contract.length):message.content;
-          return {...message,content:content+'\n本轮只处理最新上传片段与本轮配置。历史片段仅用于比较，框坐标和 frame_no 只指最新片段；P 编号只按本轮人物参考，不能沿用旧轮编号。'};
+          return Object.assign({},message,{content:content+'\n本轮只处理最新上传片段与本轮配置。历史片段仅用于比较，框坐标和 frame_no 只指最新片段；P 编号只按本轮人物参考，不能沿用旧轮编号。'});
         });
       }
-      const input=messages.map(({role,content})=>({role,content:Array.isArray(content)?content.map(part=>{
+      let input=messages.map(({role,content})=>({role,content:Array.isArray(content)?content.map(part=>{
         if(part.type==='text')return {type:'input_text',text:part.text};
         if(part.type==='image_url')return {type:'input_image',image_url:part.image_url.url};
         if(part.type==='video_url')return {type:'input_video',video_url:part.video_url.url};
         if(part.type==='input_audio')return {type:'input_audio',audio_url:part.input_audio.data,format:part.input_audio.format};
         return part;
       }):content}));
-      return {body:{model:request.model,input,store:true,stream:false,reasoning:{effort:'none'},
-        max_output_tokens:request.max_tokens||2200,
-        ...(parent?{previous_response_id:parent.id}:{})},
+      let body={model:request.model,input,store:true,stream:false,reasoning:{effort:'none'},
+        max_output_tokens:request.max_tokens||2200};
+      if(parent)body.previous_response_id=parent.id;
+      return {body,
         depth:parent&&!association?parent.depth+1:1,history:parent?.tokens||0,
         mode:association?'association':parent?'continue':'start'};
     },
 
     videoSessionReply(response) {
-      const text=(response.output||[]).filter(item=>item.type==='message').flatMap(item=>item.content||[])
+      let text=(response.output||[]).filter(item=>item.type==='message').flatMap(item=>item.content||[])
         .filter(part=>part.type==='output_text').map(part=>part.text).join('');
       return {id:response.id,model:response.model,usage:response.usage||{},
         choices:[{message:{role:'assistant',content:text},finish_reason:response.status==='completed'?'stop':
@@ -714,12 +717,12 @@
     },
 
     videoSessionCachePoor(plan, usage) {
-      const cached=usage?.input_tokens_details?.cached_tokens??0;
+      let cached=usage?.input_tokens_details?.cached_tokens??0;
       return plan.history>0&&cached<plan.history*.8;
     },
 
     videoSessionHead(plan, reply, source, now) {
-      const choice=reply.choices?.[0],usage=reply.usage||{};
+      let choice=reply.choices?.[0],usage=reply.usage||{};
       if(!source||choice?.finish_reason!=='stop'||typeof reply.id!=='string'||!Number.isFinite(usage.total_tokens))return null;
       let parsed;
       try{parsed=JSON.parse(choice.message.content.trim().replace(/^```(?:json)?\s*|\s*```$/gi,''))}catch{return null}
@@ -952,19 +955,19 @@
     },
 
     applyVideoObjectReview(answer,rows,items,objectIds) {
-      const parsed=portraitJson(answer),matches=Array.isArray(parsed?.matches)?parsed.matches:[];
-      for(const item of items){
-        const row=rows[item.index];
+      let parsed=portraitJson(answer),matches=Array.isArray(parsed?.matches)?parsed.matches:[];
+      for(let item of items){
+        let row=rows[item.index];
         if(row?.kind!=='object')continue;
         delete row.object_id;
         delete row.catalog_match_id;
         row.identity='uncertain';
-        const proposals=matches.filter(match=>match?.index===item.index);
+        let proposals=matches.filter(match=>match?.index===item.index);
         if(proposals.length!==1)continue;
-        const {id,confidence}=proposals[0];
+        let {id,confidence}=proposals[0];
         if(!Number.isFinite(confidence)||confidence<.5||confidence>1||!objectIds.includes(id))continue;
-        const same=matches.filter(other=>other?.id===id&&other.confidence>=.8);
-        const claimed=rows.some((other,index)=>other?.kind==='object'&&index!==item.index&&
+        let same=matches.filter(other=>other?.id===id&&other.confidence>=.8);
+        let claimed=rows.some((other,index)=>other?.kind==='object'&&index!==item.index&&
           (other.identity_basis==='event_continuity'||other.confidence>=.85)&&other.object_id===id);
         if(confidence<.8||same.length!==1||claimed){row.possible_identity={id,confidence};continue}
         row.identity_basis='identity_review';
