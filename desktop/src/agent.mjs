@@ -160,7 +160,8 @@ export class Agent {
   }
   if(runtime.reason!=='end_turn')throw Error('Harness 任务未完成：'+runtime.reason);
   if(archive&&!ctx.archiveCompleted)throw Error('Harness 归档缺少提交回执');
-  return {reply:archive||ignored?'':runtime.text,ignored:ignored||!!ctx.archiveNoChanges,
+  const response=archive||ignored?{reply:'',ignored}:agentOutput(runtime.text);
+  return {reply:response.reply,ignored:response.ignored||!!ctx.archiveNoChanges,
    archive_completed:!!ctx.archiveCompleted,agent_provider:'deepseek-harness'};
  }
 
