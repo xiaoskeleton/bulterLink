@@ -1,5 +1,5 @@
 import {readFileSync} from 'node:fs';
-import {observeNewMembers,verifyVideoPeople} from './observed-members.mjs';
+import {observeNewMembers,acceptVideoPeople} from './observed-members.mjs';
 import {parseAnalysis,resolveVideoMemberReferences} from './video-analysis.mjs';
 
 const prompt=readFileSync(new URL('../../app/src/main/assets/camera-inventory-prompt.txt',import.meta.url),'utf8');
@@ -35,7 +35,7 @@ export async function cameraInventory(node,camera,frame,{historical=false}={}){
  if(!Array.isArray(analysis.sightings))throw Error('物品盘点未返回 sightings 数组');
  for(const row of analysis.sightings)delete row.motion;
  if(!historical){
-  await verifyVideoPeople(node,analysis,[frame],at,sent?.member_reference_ids||[]);
+  acceptVideoPeople(node,analysis,[frame],sent?.member_reference_ids||[]);
   await observeNewMembers(node,analysis,[frame],camera,at);
  }
  if(historical)analysis.sightings=analysis.sightings.filter(row=>row.kind==='object'&&row.identity==='new');

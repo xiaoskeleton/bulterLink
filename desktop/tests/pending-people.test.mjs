@@ -5,7 +5,6 @@ import path from 'node:path';
 import {HomeNode} from '../src/node.mjs';
 import {PendingPeople} from '../src/pending-people.mjs';
 import {applyVideoEvents} from '../src/video-event-lifecycle.mjs';
-import {clearUnverifiedVideoPeople} from '../src/observed-members.mjs';
 import rules from '../../app/src/main/assets/core/mesh-rules.js';
 
 const person=(name,box,member_id)=>({kind:'person',name,person_bbox_2d:box,visible:true,confidence:.95,member_id});
@@ -14,14 +13,13 @@ const close=[418,190,584,765];
 const make=()=>new HomeNode({project:path.resolve('.'),root:fs.mkdtempSync(path.resolve('desktop/data/tests/pending-person-')),secret:'isolated-pending-person-testing-secret'});
 const frame=at=>({time_ms:at,jpeg:Buffer.concat([Buffer.from('P6\n320 240\n255\n'),Buffer.alloc(320*240*3,150)]).toString('base64')});
 
-test('a reviewed bystander cannot take over a continuing event when the actor’s face does not pass verification',()=>{
+test('a named bystander cannot take over a continuing event',()=>{
  const camera='nursery',event={id:'feeding',camera,member_id:'caregiver'};
  const analysis={sightings:[person('奶奶',box,'caregiver'),person('身份未确认人员',close,'bystander')],
   event_operations:[{action:'update',event_id:event.id,member_id:'caregiver',
    detail:'奶奶继续喂奶，一名穿灰色衣服的人站在旁边。'}]};
  const {anchors}=rules.videoEventActorAnchors(analysis,[event],camera,{caregiver:'奶奶'});
- clearUnverifiedVideoPeople(analysis,[{id:'caregiver',alias:'P1',profile:{name:'奶奶'}}]);
- assert.equal(analysis.sightings[0].member_id,'');
+ assert.equal(analysis.sightings[0].member_id,'caregiver');
  rules.restoreVideoEventActors(analysis,anchors);
  rules.attachVideoObservationPerson(analysis,1,{id:'bystander',member_id:'bystander',label:'身份未确认人员'});
  const op=analysis.event_operations[0];

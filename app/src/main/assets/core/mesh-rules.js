@@ -187,9 +187,28 @@
         b[2] - b[0] >= 25 && b[3] - b[1] >= 25;
     },
 
-    trustedVideoPerson(row, count, references) {
-      return !!row&&row.kind==='person'&&row.visible!==false&&row.person_track!=='left'&&
-        row.confidence>=.85&&row.confidence<=1&&count===1&&references.includes(row.member_id)&&!!rules.videoPersonHeadBox(row);
+    acceptVideoModelPeople(analysis, names) {
+      const namesFor=(name)=>Object.keys(names).filter(id=>names[id]===name);
+      for(const row of analysis.sightings||[]){
+        if(row?.kind!=='person')continue;
+        const matches=namesFor(row.name);
+        const id=matches.length===1?matches[0]:row.member_id;
+        if(!Object.prototype.hasOwnProperty.call(names,id))continue;
+        row.member_id=id;
+        row.name=names[id];
+        row.identity_basis='video_model';
+      }
+      for(const row of analysis.event_operations||[]){
+        if(!row||Object.prototype.hasOwnProperty.call(names,row.member_id))continue;
+        const exact=namesFor(row.subject);
+        const mentioned=typeof row.detail==='string'?Object.values(names).filter(name=>name&&row.detail.includes(name)):[];
+        const ids=exact.length?exact:mentioned.length===1&&row.detail.startsWith(mentioned[0])?namesFor(mentioned[0]):[];
+        if(ids.length===1){
+          row.member_id=ids[0];
+          row.subject=names[ids[0]];
+        }
+      }
+      return analysis;
     },
 
     renderVideoPersonText(row,field,profiles) {
@@ -333,6 +352,10 @@
         const previous=offered.find(row=>row.id===op.event_id&&row.camera===camera);
         const member=previous?.member_id,name=names[member];
         if(!member||!name)continue;
+        if(op.member_id&&op.member_id!==member){
+          op.person_changed=true;
+          continue;
+        }
         const token='[[p:'+member+']]';
         for(const field of ['detail','title']){
           const value=op[field];
@@ -362,7 +385,8 @@
     videoVerifiedSighting(row) {
       if(row.kind!=='person'||row.visible===false||row.person_track==='left'||!row.member_id||
         !Number.isInteger(row.frame_no)||!(row.person_bbox_2d||rules.videoPersonHeadBox(row)))return false;
-      return row.identity_basis==='face'||(row.identity_basis==='continuous_visual_track'&&row.face_anchored===true)||
+      return (row.identity_basis==='video_model'&&row.confidence>=.85)||
+        row.identity_basis==='face'||(row.identity_basis==='continuous_visual_track'&&row.face_anchored===true)||
         (row.identity_basis==='identity_review'&&row.identity_confidence>=.85&&row.identity_direct_match===true)||
         (row.identity_basis==='resolved_pending_track'&&row.confidence>=.9)||
         (row.identity_basis==='event_continuity'&&row.person_track==='continued'&&row.confidence>=.9&&!!row.person_bbox_2d);
@@ -371,7 +395,7 @@
     videoPreviousIdentitySafe(analysis) {
       const rows=Array.isArray(analysis.sightings)?analysis.sightings:[];
       const bad=rows.filter(row=>row&&row.kind==='person'&&row.member_id&&
-        !['face','continuous_visual_track','resolved_pending_track'].includes(row.identity_basis));
+        !['video_model','face','continuous_visual_track','resolved_pending_track'].includes(row.identity_basis));
       const names=bad.map(row=>row.name).filter(Boolean),ids=bad.map(row=>row.member_id);
       function scrub(value){
         if(typeof value==='string')return names.reduce((text,name)=>text.split(name).join('身份未确认人员'),value);
@@ -391,25 +415,12 @@
       return ['side','rear'].includes(row.view_angle)&&rules.videoVerifiedSighting(row);
     },
 
-    applyVideoEventContinuity(analysis, offered, camera, people) {
+    applyVideoEventContinuity(analysis, offered, camera) {
       const evidence=Array.isArray(analysis.event_operations)?analysis.event_operations:[];
       const continuing=evidence.filter(op=>op&&['update','end'].includes(op.action))
         .map(op=>({op,event:offered.find(event=>event.id===op.event_id)})).filter(pair=>pair.event);
       const rows=Array.isArray(analysis.sightings)?analysis.sightings:[];
-      const persons=rows.filter(row=>row&&row.kind==='person'&&row.visible!==false&&row.person_track!=='left');
-      const replacedPerson=rules.replacedVideoPerson;
-      for(let pair of continuing){
-        const op=pair.op,event=pair.event;
-        if(!replacedPerson(op)&&people[event.member_id]){op.member_id=event.member_id;op.subject=people[event.member_id]}
-      }
       const inView=continuing.filter(pair=>pair.event.camera===camera&&pair.op.action==='update');
-      const identities=Array.from(new Set(inView.filter(pair=>!replacedPerson(pair.op)).map(pair=>pair.event.member_id).filter(id=>people[id])));
-      const confirmed=[];
-      if(persons.length===1&&identities.length===1&&!inView.some(pair=>replacedPerson(pair.op))){
-        const row=persons[0],id=identities[0];
-        row.member_id=id;row.name=people[id];row.identity_basis='event_continuity';
-        confirmed.push(id);
-      }
       const normalize=text=>String(text||'').trim().toLowerCase().replace(/[\s，。]/g,'');
       const objects=Array.from(new Map(inView.flatMap(pair=>(pair.event.objects||[]).filter(item=>!rules.replacedVideoObject(pair.op,item.id)))
         .filter(item=>item.id&&item.name).map(item=>[item.id,item])).values());
@@ -421,7 +432,7 @@
         match.object_id=old.id;match.identity='existing';match.identity_evidence='同一持续事件中已关联唯一本类物品';
         match.identity_basis='event_continuity';
       }
-      return confirmed;
+      return analysis;
     },
 
     videoEventInView(op,event,camera,rows) {
@@ -934,59 +945,35 @@
       return analysis;
     },
 
-    videoIdentityReviewItems(rows, confirmed=[], probe=false) {
-      const items=[];
-      for(let index=0;index<rows.length&&items.length<8;index++){
-        const row=rows[index];
-        if(!row||row.visible===false||row.person_track==='left'||!Number.isFinite(row.confidence)||
-          row.confidence<0||row.confidence>1||confirmed.includes(row.member_id)||
-          row.identity_basis==='event_continuity'||row.member_identity==='new'&&!row.member_id)continue;
-        const person=row.kind==='person',head=person&&rules.videoPersonHeadBox(row);
-        const box=person?(row.person_bbox_2d||head):row.bbox_2d;
-        const grounded=!!box&&Number.isInteger(row.frame_no);
-        const extra=person&&row.confidence>=.85&&(!row.member_id||!head);
-        if(person?(!grounded||row.confidence>=.85&&(!extra||!probe)):row.kind!=='object'||row.confidence>=.85)continue;
-        items.push({index,kind:row.kind,label:row.name,position:row.position,frame_no:row.frame_no,frame_offset_ms:row.frame_offset_ms,box,probe:extra||undefined});
-      }
-      return items;
+    videoObjectReviewItems(rows) {
+      return rows.flatMap((row,index)=>row?.kind==='object'&&row.visible!==false&&
+        Number.isFinite(row.confidence)&&row.confidence>=0&&row.confidence<.85&&row.identity_basis!=='event_continuity'?
+        [{index,label:row.name,position:row.position,frame_no:row.frame_no}]:[]).slice(0,8);
     },
 
-    applyVideoIdentityReview(answer,rows,items,personIds,objectIds) {
-      const parsed=portraitJson(answer),matches=parsed&&parsed.matches;
-      const confirmed=[];
-      for(let item of items){
+    applyVideoObjectReview(answer,rows,items,objectIds) {
+      const parsed=portraitJson(answer),matches=Array.isArray(parsed?.matches)?parsed.matches:[];
+      for(const item of items){
         const row=rows[item.index];
-        if(!row)continue;
-        if(item.kind==='person')row.member_id='';
-        else{delete row.object_id;delete row.catalog_match_id;row.identity='uncertain'}
-        const proposals=Array.isArray(matches)?matches.filter(match=>match&&match.index===item.index):[];
+        if(row?.kind!=='object')continue;
+        delete row.object_id;
+        delete row.catalog_match_id;
+        row.identity='uncertain';
+        const proposals=matches.filter(match=>match?.index===item.index);
         if(proposals.length!==1)continue;
-        const match=proposals[0],confidence=match.confidence;
-        if(!Number.isFinite(confidence)||confidence<.5||confidence>1||typeof match.id!=='string')continue;
-        const alias=/^P([1-9][0-9]*)$/.exec(match.id);
-        const id=item.kind==='person'?(alias?personIds[Number(alias[1])-1]:''):(objectIds.includes(match.id)?match.id:'');
-        if(!id||item.kind==='person'&&!['face','clothing_pose'].includes(match.evidence))continue;
-        const same=matches.filter(other=>other&&other.id===match.id&&other.confidence>=.8);
-        const claimed=rows.some((other,index)=>other&&index!==item.index&&other.kind===item.kind&&
-          (other.identity_basis==='event_continuity'||other.confidence>=.85&&(item.kind!=='person'||rules.videoPersonHeadBox(other)))&&
-          (item.kind==='person'?other.member_id:other.object_id)===id);
+        const {id,confidence}=proposals[0];
+        if(!Number.isFinite(confidence)||confidence<.5||confidence>1||!objectIds.includes(id))continue;
+        const same=matches.filter(other=>other?.id===id&&other.confidence>=.8);
+        const claimed=rows.some((other,index)=>other?.kind==='object'&&index!==item.index&&
+          (other.identity_basis==='event_continuity'||other.confidence>=.85)&&other.object_id===id);
         if(confidence<.8||same.length!==1||claimed){row.possible_identity={id,confidence};continue}
-        row.identity_basis='identity_review';row.identity_confidence=confidence;
-        if(item.kind==='person')row.identity_direct_match=true;
-        if(item.kind==='person'){row.member_id=id;confirmed.push(id)}
-        else{row.object_id=id;row.identity='existing';row.identity_evidence='单独视觉复核确认物品'}
+        row.identity_basis='identity_review';
+        row.identity_confidence=confidence;
+        row.object_id=id;
+        row.identity='existing';
+        row.identity_evidence='单独视觉复核确认物品';
       }
-      return confirmed;
-    },
-
-    prepareVideoIdentityReview(analysis,offered,camera,people,probe) {
-      const confirmed=rules.applyVideoEventContinuity(analysis,offered,camera,people);
-      return {analysis,confirmed,items:rules.videoIdentityReviewItems(analysis.sightings||[],confirmed,probe)};
-    },
-
-    finishVideoIdentityReview(answer,rows,items,personIds,objectIds) {
-      const confirmed=rules.applyVideoIdentityReview(answer,rows,items,personIds,objectIds);
-      return {rows,confirmed};
+      return rows;
     },
 
     pendingPersonPlan(tracks, rows, at, pose, interrupted, camera, offeredImages = [], continuingEvents = []) {
@@ -1081,7 +1068,8 @@
 
     canImproveObservedPortrait(row, profile, appearance, samples = []) {
       return !!row && row.kind === 'person' && row.visible !== false && row.person_track !== 'left' &&
-        ['observed_head','continuous_visual_track','appearance_review','face'].includes(row.identity_basis) &&
+        ['video_model','observed_head','continuous_visual_track','appearance_review','face'].includes(row.identity_basis) &&
+        (row.identity_basis!=='video_model'||row.confidence>=.85) &&
         !!profile && (profile.status === 'observed' || (profile.status === 'family' && /^observed-/.test(profile.id || ''))) &&
         rules.observedHeadBounds(row.bbox_2d) && ['front','three_quarter','side','rear_oblique'].includes(row.head_view) &&
         !samples.some(photo=>photo.portrait_verified === true && photo.portrait_view === row.head_view) &&

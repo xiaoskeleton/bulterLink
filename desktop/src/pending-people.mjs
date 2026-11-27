@@ -58,15 +58,14 @@ export class PendingPeople{
   }
   for(const {index,id,box,spatial} of plan.matches){
    const row=rows[index];
-   const previous=prior.find(item=>item.id===id);
    const resolved=id&&this.store.value(resolvedPrefix+id);
-   const member=row.member_id||resolved?.member_id;
+   const previous=(!resolved||row.member_id===resolved.member_id)?prior.find(item=>item.id===id):null;
+   const member=row.member_id;
    const profile=member&&this.store.value('people/'+member+'/profile');
    let track=previous;
    const nextToSamePerson=!!profile&&rows.some((other,at)=>at!==index&&other?.kind==='person'&&other.visible!==false&&other.member_id===profile.id);
    if(profile?.kind==='person'&&!['removed','merged'].includes(profile.status)&&track&&!nextToSamePerson&&(!resolved||resolved.member_id===profile.id)){
     if(!resolved)this.store.put(resolvedPrefix+id,{member_id:profile.id,expires:Date.now()+2*idleMs});
-    if(!row.member_id){row.member_id=profile.id;row.name=profile.name;row.identity_basis='resolved_pending_track'}
     this.current.push({index,track,profile,labels:[originalLabels[index],label(row),track.label]});
    }else if(!row.member_id){
     const useId=track?.id||'U'+randomUUID().replaceAll('-','').slice(0,12);

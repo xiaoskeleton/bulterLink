@@ -27,6 +27,20 @@ export class VideoPersonTrack {
   const body=personBounds(row.person_bbox_2d);
   if(body)this.tracks.set(row.member_id,{member_id:row.member_id,at:frame.time_ms,bbox_2d:body,pose,face_anchored:false,jpeg:frame.jpeg});
  }
+ rememberModelPeople(analysis,frames,pose){
+  if(analysis.occupancy==='empty'||POSE_BREAKS.has(analysis.scene_comparison?.type)||analysis.lens_obstruction?.coverage>=.5){
+   this.clear();
+   return;
+  }
+  const rows=(analysis.sightings||[]).filter(row=>row?.kind==='person'&&row.identity_basis==='video_model');
+  for(const row of rows){
+   if(row.person_track==='left'){this.tracks.delete(row.member_id);continue}
+   const frame=frames[row.frame_no-1];
+   if(frame&&row.visible!==false&&row.confidence>=.85&&rows.filter(other=>other.member_id===row.member_id).length===1){
+    this.seedObserved(row,frame,pose);
+   }
+  }
+ }
  update(analysis,frames,start,pose,prior,faces,reidentified,observedHeads=new Set()){
   const rows=(analysis.sightings||[]).filter(row=>row?.kind==='person');
   const broken=analysis.occupancy==='empty'||POSE_BREAKS.has(analysis.scene_comparison?.type)||analysis.lens_obstruction?.coverage>=.5;

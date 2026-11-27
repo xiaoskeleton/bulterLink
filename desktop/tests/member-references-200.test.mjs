@@ -17,7 +17,7 @@ test('video description attaches cached multi-angle member sheets and metadata w
 test('inline primary survives an offline photo owner; unavailable members never silently vanish from audit',async()=>{const n=make();try{n.store.put('people/person/profile',{id:'person',name:'测试成员'});n.store.put('people/person/media/p',{id:'p',type:'image/jpeg',asset_owner_id:'offline'});n.store.put('people/person/appearance',{media_id:'p',data:photo});n.models.memberReferences.sheet=async()=>({data:'sheet',photo_count:1});const r=await n.models.memberReferences.build();assert.equal(r.members.length,1);assert.equal(r.members[0].photo_count,1);n.store.put('people/person/appearance',{media_id:'p'});const unavailable=await n.models.memberReferences.build();assert.equal(unavailable.members.length,0);assert.equal(unavailable.unavailable.length,1);}finally{n.store.close()}});
 
 test('complete side profiles register a stranger and can continue across a turn away',async()=>{
- const {observeNewMembers,verifyVideoPeople}=await import('../src/observed-members.mjs');
+ const {observeNewMembers,acceptVideoPeople}=await import('../src/observed-members.mjs');
  const {VideoPersonTrack}=await import('../src/video-person-track.mjs');
  const n=make(),track=new VideoPersonTrack(),camera=n.id,pose=3;
  const jpeg=Buffer.concat([Buffer.from('P6\n320 240\n255\n'),Buffer.alloc(320*240*3,128)]).toString('base64');
@@ -58,29 +58,28 @@ test('complete side profiles register a stranger and can continue across a turn 
   assert.equal(prior[0].face_anchored,false);
   const turned={kind:'person',name:side.name,member_id:side.member_id,person_track:'continued',confidence:.95,
    visible:true,person_bbox_2d:[105,155,445,901],frame_offset_ms:0};
-  await verifyVideoPeople(n,{sightings:[turned]},[next],next.time_ms,[],{track,pose,prior});
+  acceptVideoPeople(n,{sightings:[turned]},[next],[],{track,pose,prior});
   assert.equal(turned.member_id,side.member_id);
-  assert.equal(turned.identity_basis,'continuous_visual_track');
-  assert.equal(turned.face_anchored,false);
+  assert.equal(turned.identity_basis,'video_model');
   const later={...side,member_id:side.member_id,confidence:.94};
   delete later.member_identity;
-  await verifyVideoPeople(n,{sightings:[later]},[next],next.time_ms,[side.member_id],{track,pose,prior:[]});
-  assert.equal(later.identity_basis,'observed_head');
+  acceptVideoPeople(n,{sightings:[later]},[next],[side.member_id],{track,pose,prior:[]});
+  assert.equal(later.identity_basis,'video_model');
  }finally{n.store.close()}
 });
 
-test('a high-confidence name without localized identity evidence stays unconfirmed',async()=>{
- const {verifyVideoPeople}=await import('../src/observed-members.mjs');
+test('a main-analysis name does not require a valid face crop',async()=>{
+ const {acceptVideoPeople}=await import('../src/observed-members.mjs');
  const n=make(),id='fixture-known';
  try{
   n.store.put('people/'+id+'/profile',{id,kind:'person',status:'family',name:'家庭成员'});
   const sighting={kind:'person',name:'家庭成员',member_id:id,confidence:.85,bbox_2d:[470,190,580,330]};
-  await verifyVideoPeople(n,{sightings:[sighting]},[],Date.now(),[id]);
-  assert.equal(sighting.member_id,'');
-  assert.equal(sighting.identity_basis,undefined);
+  acceptVideoPeople(n,{sightings:[sighting]},[],[id]);
+  assert.equal(sighting.member_id,id);
+  assert.equal(sighting.identity_basis,'video_model');
   const uncertain={...sighting,confidence:.84};
-  await verifyVideoPeople(n,{sightings:[uncertain]},[],Date.now(),[id]);
-  assert.equal(uncertain.member_id,'');
+  acceptVideoPeople(n,{sightings:[uncertain]},[],[id]);
+  assert.equal(uncertain.member_id,id);
  }finally{n.store.close()}
 });
 

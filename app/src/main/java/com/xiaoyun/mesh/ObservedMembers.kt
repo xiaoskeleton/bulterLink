@@ -1,11 +1,6 @@
 package com.xiaoyun.mesh
 
 import android.util.Base64
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.PointF
-import android.media.FaceDetector
-import java.io.ByteArrayOutputStream
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -19,35 +14,6 @@ internal class ObservedMembers(private val node: MeshNode) {
  private fun hash(jpeg: String) = MessageDigest.getInstance("SHA-256")
   .digest(Base64.decode(jpeg, Base64.DEFAULT)).joinToString("") { "%02x".format(it) }
  private fun displayName(kind: String, number: Long) = (if(kind=="pet") "陌生宠物 " else "陌生人 ") + number
-
- private fun facePortrait(jpeg:String):String?{
-  val bytes=Base64.decode(jpeg,Base64.DEFAULT)
-  val image=BitmapFactory.decodeByteArray(bytes,0,bytes.size)?:return null
-  try{
-   val width=image.width and -2
-   if(width<48||image.height<48)return null
-   val even=Bitmap.createBitmap(image,0,0,width,image.height)
-   val rgb=even.copy(Bitmap.Config.RGB_565,false)
-   try{
-    val faces=arrayOfNulls<FaceDetector.Face>(2)
-    if(FaceDetector(width,image.height,faces.size).findFaces(rgb,faces)!=1)return null
-    val face=faces[0]?:return null
-    if(face.confidence()<.65f||face.eyesDistance()<17f)return null
-    val center=PointF();face.getMidPoint(center)
-    val distance=face.eyesDistance()
-    val left=(center.x-distance*1.15f).toInt()
-    val top=(center.y-distance).toInt()
-    val right=(center.x+distance*1.15f).toInt()
-    val bottom=(center.y+distance*1.55f).toInt()
-    if(left<0||top<0||right>width||bottom>image.height)return null
-    val portrait=Bitmap.createBitmap(image,left,top,right-left,bottom-top)
-    try{
-     val output=ByteArrayOutputStream()
-     return if(portrait.compress(Bitmap.CompressFormat.JPEG,85,output))Base64.encodeToString(output.toByteArray(),Base64.NO_WRAP) else null
-    }finally{if(portrait!==image)portrait.recycle()}
-   }finally{rgb.recycle();if(even!==image)even.recycle()}
-  }finally{image.recycle()}
- }
 
  private fun observedHeadBox(row:JSONObject):DoubleArray?{
   if(row.optString("head_view") !in setOf("front","three_quarter","side","rear_oblique"))return null
@@ -101,59 +67,19 @@ internal class ObservedMembers(private val node: MeshNode) {
   }.sortedByDescending { it.second }.map { it.first }.toList()
  }
 
- fun verifyPeople(analysis:JSONObject,frames:List<ContinuousCamera.Frame>,start:Long,references:JSONArray?,tracking:VideoPersonTrack?=null,pose:Long=0,prior:List<VideoPersonTrack.Anchor> = emptyList(),reidentified:Set<String> = emptySet(),reviewed:Set<String> = emptySet()){
-  val confirmed=HashSet(reviewed)
-  val faces=HashSet<String>()
-  val observedHeads=HashSet<String>()
-  val sightings=analysis.optJSONArray("sightings")?:JSONArray()
-  val roster=List(references?.length()?:0){references!!.optString(it)}
-  val occurrences=(0 until sightings.length()).mapNotNull(sightings::optJSONObject)
-   .filter{it.optString("kind")=="person"&&it.optBoolean("visible",true)&&it.optString("member_id").isNotBlank()}
-   .groupingBy{it.optString("member_id")}.eachCount()
-  for(i in 0 until sightings.length()){
-   val row=sightings.optJSONObject(i)?:continue
-   val id=row.optString("member_id")
-   if(row.optString("kind")!="person"||id.isBlank()||!row.optBoolean("visible",true)||(occurrences[id]?:0)>1)continue
-   val profile=value(profileKey(id))
-   if(id in reviewed){if(profile!=null)row.put("name",profile.optString("name"));continue}
-   if(row.optDouble("confidence") !in .85..1.0)continue
-   val direct=profile?.optString("kind")=="person"&&profile.optString("status") !in setOf("removed","merged")&&analysis.optString("occupancy")!="empty"&&
-    id in roster&&node.meshKernel.call("trustedVideoPerson",JSONArray().put(row).put(occurrences[id]?:0).put(JSONArray(roster)).toString())=="true"
-   val observedHead=if(profile?.optString("status")=="observed")observedHeadBox(row) else null
-   val box=observedHead?:(if(direct)node.timeline.sceneKnowledge.box(row.optJSONArray("bbox_2d")) else null)?:continue
-   val offset=row.optLong("frame_offset_ms",-1)
-   if(offset<0)continue
-   val frame=frames.minByOrNull{abs(it.time-start-offset)}?:continue
-   if(abs(frame.time-start-offset)>400)continue
-   val crop=node.timeline.sceneKnowledge.crop(frame.jpeg,box)?:continue
-   if(observedHead!=null)observedHeads.add(id)
-   else if(facePortrait(crop)!=null){faces.add(id);confirmed.add(id);row.put("identity_basis","face")}
-  }
-  tracking?.update(analysis,frames,start,pose,prior,faces,reidentified,observedHeads)?.let(confirmed::addAll)
-  confirmed.addAll(observedHeads)
-  for(id in (roster+prior.map{it.memberId}+reidentified).distinct()){
+ fun acceptVideoPeople(analysis:JSONObject,frames:List<ContinuousCamera.Frame>,references:JSONArray?,
+  tracking:VideoPersonTrack?=null,pose:Long=0,prior:List<VideoPersonTrack.Anchor> = emptyList()){
+  val ids=(List(references?.length()?:0){references!!.optString(it)}+prior.map{it.memberId}).distinct()
+  val names=JSONObject()
+  for(id in ids){
    val profile=value(profileKey(id))?:continue
-   if(id in confirmed||profile.optString("kind")!="person")continue
-   val name=profile.optString("name")
-   val alias=roster.indexOf(id).takeIf{it>=0}?.let{"P"+(it+1)}
-   fun visit(item:Any?){
-    when(item){
-     is JSONArray->for(j in 0 until item.length())visit(item.opt(j))
-     is JSONObject->{
-      if(item.optString("member_id")==id)item.put("member_id","")
-      for(field in item.keys().asSequence().toList()){
-       val entry=item.opt(field)
-       if(entry is String&&field in setOf("caption","summary","name","subject","detail","description","change","title","context","evidence","action_label")){
-        var text=if(alias==null)entry else entry.replace(Regex("[（(]\\s*$alias\\s*[）)]",RegexOption.IGNORE_CASE),"").replace(Regex("\\b$alias\\b",RegexOption.IGNORE_CASE),"身份未确认人员")
-        if(name.isNotBlank())text=text.replace(name,"身份未确认人员")
-        item.put(field,text)
-       }else visit(entry)
-      }
-     }
-    }
+   if(profile.optString("kind")=="person"&&profile.optString("status") !in setOf("removed","merged")){
+    names.put(id,profile.optString("name"))
    }
-   visit(analysis)
   }
+  val accepted=JSONObject(node.meshKernel.call("acceptVideoModelPeople",JSONArray().put(analysis).put(names).toString()))
+  for(field in listOf("sightings","event_operations"))accepted.optJSONArray(field)?.let{analysis.put(field,it)}
+  tracking?.rememberModelPeople(analysis,frames,pose)
  }
 
  private data class PortraitCrop(val row:JSONObject,val frame:ContinuousCamera.Frame,val region:DoubleArray,val selection:JSONObject?=null)

@@ -28,6 +28,24 @@ internal class VideoPersonTrack {
   val id=row.getString("member_id")
   tracks[id]=Anchor(id,frame.time,body,pose,false,frame.jpeg)
  }
+ @Synchronized fun rememberModelPeople(analysis:JSONObject,frames:List<ContinuousCamera.Frame>,pose:Long){
+  if(analysis.optString("occupancy")=="empty"||analysis.optJSONObject("scene_comparison")?.optString("type") in
+   setOf("camera_repositioned","camera_rotated")||(analysis.optJSONObject("lens_obstruction")?.optDouble("coverage")?:0.0)>=.5){
+   clear()
+   return
+  }
+  val sightings=analysis.optJSONArray("sightings")
+  val rows=(0 until (sightings?.length()?:0)).mapNotNull{sightings?.optJSONObject(it)}
+   .filter{it.optString("kind")=="person"&&it.optString("identity_basis")=="video_model"}
+  for(row in rows){
+   val id=row.getString("member_id")
+   if(row.optString("person_track")=="left"){tracks.remove(id);continue}
+   val frame=frames.getOrNull(row.optInt("frame_no")-1)?:continue
+   if(row.optBoolean("visible",true)&&row.optDouble("confidence")>=.85&&rows.count{it.optString("member_id")==id}==1){
+    seedObserved(row,frame,pose)
+   }
+  }
+ }
  @Synchronized fun update(analysis:JSONObject,frames:List<ContinuousCamera.Frame>,start:Long,pose:Long,prior:List<Anchor>,faces:Set<String>,reidentified:Set<String>,observedHeads:Set<String> = emptySet()):Set<String>{
   val sightings=analysis.optJSONArray("sightings")
   val rows=(0 until (sightings?.length()?:0)).mapNotNull{sightings?.optJSONObject(it)}.filter{it.optString("kind")=="person"}

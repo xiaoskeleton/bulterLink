@@ -1,8 +1,6 @@
-import {desktopPython} from './desktop-platform.mjs';
 import {createHash} from 'node:crypto';
 import {mkdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import path from 'node:path';
-import {spawn} from 'node:child_process';
 import {box,crop} from './scene-knowledge.mjs';
 import rules from '../../app/src/main/assets/core/mesh-rules.js';
 
@@ -12,19 +10,6 @@ const active=p=>p?.status==='observed';
 const displayName=(kind,number)=>(kind==='pet'?'陌生宠物':'陌生人')+' '+number;
 const portraitAttempts=new WeakMap();
 const anonymousChecks=new WeakMap();
-
-function facePortrait(project,jpeg){
- return new Promise(resolve=>{
-  const worker=spawn(desktopPython(project),[path.join(project,'desktop/src/observed-face.py')],{windowsHide:true,stdio:['pipe','pipe','ignore']});
-  let image='';
-  const timer=setTimeout(()=>worker.kill(),5000);
-  worker.stdout.on('data',part=>{image+=part;if(image.length>300000)worker.kill()});
-  worker.stdin.on('error',()=>{});
-  worker.once('error',()=>{clearTimeout(timer);resolve(null)});
-  worker.once('close',code=>{clearTimeout(timer);resolve(code===0?image.trim()||null:null)});
-  worker.stdin.end(Buffer.from(jpeg,'base64'));
- });
-}
 
 export function numberObservedMembers(store,kind){
  const rows=Object.values(store.prefix('people/%/profile',4096))
@@ -230,52 +215,15 @@ export async function observeNewMembers(node,analysis,frames,camera,start,tracki
  }
 }
 
-export async function verifyVideoPeople(node,analysis,frames,start,references,tracking,reviewed=new Set()){
- const roster=[...new Set([...references,...(tracking?.prior||[]).map(row=>row.member_id),...(tracking?.reidentified||[])])].map(id=>({id,alias:references.includes(id)?'P'+(references.indexOf(id)+1):'',profile:node.store.value(key(id))}))
-  .filter(({profile})=>profile?.kind==='person');
- const confirmed=new Set(reviewed),faces=new Set(),observedHeads=new Set();
- const rows=analysis.sightings||[], counts=new Map();
- for(const row of rows)if(row?.kind==='person'&&row.member_id&&row.visible!==false)counts.set(row.member_id,(counts.get(row.member_id)||0)+1);
- for(const row of rows){
-  if(row?.kind!=='person'||!row.member_id||row.visible===false||counts.get(row.member_id)>1)continue;
-  const profile=node.store.value(key(row.member_id));
-  if(reviewed.has(row.member_id)){if(profile)row.name=profile.name;continue}
-  if(!Number.isFinite(row.confidence)||row.confidence<.85||row.confidence>1)continue;
-  const observedHead=profile?.status==='observed'&&observedHeadBox(row);
-  const direct=profile?.kind==='person'&&!['removed','merged'].includes(profile.status)&&analysis.occupancy!=='empty'&&
-   rules.trustedVideoPerson(row,counts.get(row.member_id),references);
-  const region=observedHead||(direct?box(row.bbox_2d):null);
-  if(!region||!Number.isFinite(row.frame_offset_ms)||row.frame_offset_ms<0)continue;
-  const target=start+row.frame_offset_ms;
-  const frame=frames.reduce((best,f)=>!best||Math.abs(f.time_ms-target)<Math.abs(best.time_ms-target)?f:best,null);
-  if(!frame||Math.abs(frame.time_ms-target)>400)continue;
-  const candidate=await crop(node.project,Buffer.from(frame.jpeg,'base64'),region);
-  if(candidate&&observedHead)observedHeads.add(row.member_id);
-  else if(candidate&&await facePortrait(node.project,candidate)){faces.add(row.member_id);confirmed.add(row.member_id);row.identity_basis='face'}
- }
- if(tracking){
-  for(const id of tracking.track.update(analysis,frames,start,tracking.pose,tracking.prior,faces,tracking.reidentified||new Set(),observedHeads))confirmed.add(id);
- }
- for(const id of observedHeads)confirmed.add(id);
- clearUnverifiedVideoPeople(analysis,roster.filter(({id})=>!confirmed.has(id)));
-}
-
-export function clearUnverifiedVideoPeople(analysis,unverified){
- for(const {id,alias,profile} of unverified){
-  const names=[profile.name,alias].filter(Boolean);
-  const redact=value=>names.reduce((result,name)=>name===alias?
-   result.replace(new RegExp('([（(])\\s*'+alias+'\\s*[）)]','gi'),'').replace(new RegExp('\\b'+alias+'\\b','gi'),'身份未确认人员'):
-   result.replaceAll(name,'身份未确认人员'),value);
-  function visit(value){
-   if(!value||typeof value!=='object')return;
-   if(value.member_id===id)value.member_id='';
-   for(const [field,item] of Object.entries(value)){
-    if(typeof item==='string'&&['caption','summary','name','subject','detail','description','change','title','context','evidence','action_label'].includes(field))value[field]=redact(item);
-    else if(typeof item==='object')visit(item);
-   }
-  }
-  visit(analysis);
- }
+export function acceptVideoPeople(node,analysis,frames,references=[],tracking){
+ const ids=[...new Set([...references,...(tracking?.prior||[]).map(row=>row.member_id)])];
+ const names=Object.fromEntries(ids.flatMap(id=>{
+  const profile=node.store.value(key(id));
+  return profile?.kind==='person'&&!['removed','merged'].includes(profile.status)?[[id,profile.name]]:[];
+ }));
+ rules.acceptVideoModelPeople(analysis,names);
+ if(!tracking)return;
+ tracking.track.rememberModelPeople(analysis,frames,tracking.pose);
 }
 
 function rebindMemberEventHistory(store,source,target){

@@ -70,15 +70,14 @@ internal class PendingPeople(private val node:MeshNode,private val camera:String
   }
   for(match in items(plan.getJSONArray("matches"))){
    val index=match.getInt("index");val row=rows.getJSONObject(index);val id=match.optString("id")
-   val previous=prior.firstOrNull{it.optString("id")==id}
    val resolved=if(id.isBlank())null else value(node,resolvedPrefix+id)
-   val member=row.optString("member_id").ifBlank{resolved?.optString("member_id").orEmpty()}
+   val member=row.optString("member_id")
+   val previous=if(resolved==null||member==resolved.optString("member_id"))prior.firstOrNull{it.optString("id")==id}else null
    val profile=if(member.isBlank())null else value(node,"people/$member/profile")
    val nextToSamePerson=member.isNotBlank()&&(0 until rows.length()).any{i->i!=index&&rows.optJSONObject(i)?.let{other->other.optString("kind")=="person"&&other.optBoolean("visible",true)&&other.optString("member_id")==member}==true}
    if(profile?.optString("kind")=="person"&&profile.optString("status") !in setOf("removed","merged")&&previous!=null&&!nextToSamePerson&&
     (resolved==null||resolved.optString("member_id")==member)){
     if(resolved==null)put(node,resolvedPrefix+id,JSONObject().put("member_id",member).put("expires",System.currentTimeMillis()+2*idleMs))
-    if(row.optString("member_id").isBlank())row.put("member_id",member).put("name",profile.getString("name")).put("identity_basis","resolved_pending_track")
     current.add(Current(index,previous,profile,listOf(originalLabels.getOrElse(index){""},label(row),previous.optString("label"))))
    }else if(row.optString("member_id").isBlank()){
     val useId=previous?.optString("id")?:"U"+UUID.randomUUID().toString().replace("-","").take(12)

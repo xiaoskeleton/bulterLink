@@ -1,40 +1,39 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import rules from '../../app/src/main/assets/core/mesh-rules.js';
-import {reviewVideoIdentity} from '../src/video-identity-review.mjs';
+import {reviewVideoObjects} from '../src/video-identity-review.mjs';
 
-test('one targeted review considers alternative members and distinguishes confirmed and tentative identities',async()=>{
- const refs=[{type:'text',text:'P1'},{type:'text',text:'P2'}];
+test('object review ignores the identities of both named and unknown people',async()=>{
  let calls=0;
- const node={store:{value(){}},models:{memberReferences:{async build(){return {references:refs,members:[{member_id:'a'},{member_id:'b'}]}}},
-  async describe(_frames,prompt,options){
-   calls++;assert.deepEqual(options.references,refs);assert.match(prompt,/object-1/);
-   return '{"matches":[{"index":1,"id":"P2","confidence":0.8,"evidence":"face"},{"index":2,"id":"object-1","confidence":0.5}]}';
+ const node={models:{async describe(_frames,prompt,options){
+   calls++;
+   assert.deepEqual(options.references,[]);
+   assert.match(prompt,/object-1/);
+   return '{"matches":[{"index":1,"id":"P2","confidence":0.99},{"index":2,"id":"object-1","confidence":0.5}]}';
   }},log(_,message){throw Error(message)}};
- const analysis={sightings:[{kind:'person',member_id:'a',confidence:.85},{kind:'person',member_id:'a',confidence:.84,frame_no:1,person_bbox_2d:[120,150,340,730]},
-  {kind:'object',name:'水杯',object_id:'object-1',identity:'existing',confidence:.7}]};
- const confirmed=await reviewVideoIdentity(node,analysis,[{jpeg:'frame'}],'camera',[],{hints:{nearby_catalog:[{id:'object-1',name:'水杯'}]}});
+ const original=[{kind:'person',member_id:'a',confidence:.84},{kind:'person',name:'身份未确认人员',confidence:.95}];
+ const analysis={sightings:[...structuredClone(original),{kind:'object',name:'水杯',object_id:'object-1',identity:'existing',confidence:.7}]};
+ await reviewVideoObjects(node,analysis,[{jpeg:'frame'}],'camera',[],{hints:{nearby_catalog:[{id:'object-1',name:'水杯'}]}});
  assert.equal(calls,1);
- assert.deepEqual([...confirmed],['b']);
- assert.equal(analysis.sightings[0].member_id,'a');
- assert.equal(analysis.sightings[1].member_id,'b');
+ assert.deepEqual(analysis.sightings.slice(0,2),original);
  assert.equal(analysis.sightings[2].object_id,undefined);
  assert.deepEqual(analysis.sightings[2].possible_identity,{id:'object-1',confidence:.5});
+ await reviewVideoObjects(node,{sightings:original},[{jpeg:'frame'}],'camera',[],{hints:{}});
+ assert.equal(calls,1);
 });
 
 test('a continuing event preserves its unique people and objects unless a change is evidenced',()=>{
  const offered=[{id:'event-a',camera:'next-camera',member_id:'known',objects:[{id:'cup-a',name:'水杯'}]}];
  const base={sightings:[{kind:'person',member_id:'different',confidence:.91},
   {kind:'object',name:'水杯',visible:true,identity:'new',confidence:.94}],event_operations:[{action:'update',event_id:'event-a'}]};
- const people={known:'原人员'};
  const continued=structuredClone(base);
- assert.deepEqual(rules.applyVideoEventContinuity(continued,offered,'next-camera',people),['known']);
+ rules.applyVideoEventContinuity(continued,offered,'next-camera');
+ assert.equal(continued.sightings[0].member_id,'different');
  assert.equal(continued.sightings[1].object_id,'cup-a');
- assert.equal(continued.event_operations[0].member_id,'known');
  assert.deepEqual(rules.continuingVideoObjects(continued.event_operations[0],offered[0].objects,[{id:'cup-b',name:'水杯'}]),offered[0].objects);
  const changed=structuredClone(base);
  Object.assign(changed.event_operations[0],{person_changed:true,member_id:'different',replaced_object_ids:['cup-a']});
- assert.deepEqual(rules.applyVideoEventContinuity(changed,offered,'next-camera',people),[]);
+ rules.applyVideoEventContinuity(changed,offered,'next-camera');
  assert.equal(changed.sightings[1].object_id,undefined);
  assert.deepEqual(rules.continuingVideoObjects(changed.event_operations[0],offered[0].objects,[{id:'cup-b',name:'水杯'}]),[{id:'cup-b',name:'水杯'}]);
 });
@@ -44,7 +43,7 @@ test('a remote event cannot rename a local person or close from an unrelated vie
  const op={action:'update',event_id:event.id};
  const local={kind:'person',member_id:'resident',confidence:.91};
  const analysis={sightings:[local],event_operations:[op]};
- assert.deepEqual(rules.applyVideoEventContinuity(analysis,[event],'study',{other:'其他成员'}),[]);
+ rules.applyVideoEventContinuity(analysis,[event],'study');
  assert.equal(local.member_id,'resident');
  assert.equal(rules.videoEventInView(op,event,'study',[local]),false);
  const arrival={kind:'person',member_id:'other',confidence:.91,person_track:'entered'};
@@ -73,23 +72,25 @@ test('video geometry binds frames by number and derives the exact timestamp',()=
  assert.equal(analysis.sightings[1].bbox_2d,undefined);
 });
 
-test('a high-confidence bed-region guess has no identifying evidence',()=>{
- const row={kind:'person',member_id:'infant',visible:true,confidence:.95,frame_no:1,
-  view_angle:'side',bbox_2d:[390,440,720,650]};
- assert.equal(rules.trustedVideoPerson(row,1,['infant']),false);
- assert.deepEqual(rules.videoIdentityReviewItems([row],[],true),[]);
- const adult={kind:'person',visible:true,confidence:.95,frame_no:3,view_angle:'side',
-  person_bbox_2d:[625,10,838,950]};
- assert.deepEqual(rules.videoIdentityReviewItems([adult]),[]);
- const items=rules.videoIdentityReviewItems([adult],[],true);
- assert.equal(items[0].probe,true);
- assert.deepEqual(rules.applyVideoIdentityReview('{"matches":[{"index":0,"id":"P1","confidence":0.92}]}',
-  [adult],items,['adult'],[]),[]);
- assert.deepEqual(rules.applyVideoIdentityReview('{"matches":[{"index":0,"id":"P1","confidence":0.92,"evidence":"clothing_pose"}]}',
-  [adult],items,['adult'],[]),['adult']);
- assert.equal(rules.videoAppearanceCandidate(adult),true);
- assert.equal(rules.videoAppearanceCandidate({...adult,identity_basis:'event_continuity'}),false);
- assert.equal(rules.videoAppearanceCandidate({...adult,identity_basis:'resolved_pending_track'}),true);
+test('main analysis names are accepted without checking faces, and unknown people stay unknown',()=>{
+ const roster={caregiver:'奶奶',other:'其他家人'};
+ const body=[320,280,480,680];
+ const analysis={sightings:[{kind:'person',name:'奶奶',confidence:.72,frame_no:1,bbox_2d:body,person_bbox_2d:body},
+   {kind:'person',name:'身份未确认人员',confidence:.95}],
+  event_operations:[{event_id:'feeding',action:'update',detail:'奶奶继续喂奶。'}]};
+ rules.acceptVideoModelPeople(analysis,roster);
+ rules.validateVideoGeometry(analysis,[0]);
+ assert.equal(analysis.sightings[0].member_id,'caregiver');
+ assert.equal(analysis.sightings[0].bbox_2d,undefined);
+ assert.equal(analysis.sightings[1].member_id,undefined);
+ assert.equal(analysis.event_operations[0].member_id,'caregiver');
+ const anchors=rules.videoEventActorAnchors(analysis,[{id:'feeding',member_id:'other',camera:'living'}],'living',roster);
+ rules.restoreVideoEventActors(analysis,anchors.anchors);
+ assert.equal(analysis.event_operations[0].member_id,'caregiver');
+ assert.equal(analysis.event_operations[0].person_changed,true);
+ const ambiguous={event_operations:[{action:'update',detail:'其他家人站在一旁，奶奶继续喂奶。'}]};
+ rules.acceptVideoModelPeople(ambiguous,roster);
+ assert.equal(ambiguous.event_operations[0].member_id,undefined);
 });
 
 test('previous context preserves scene history without feeding back an ungrounded name',async()=>{
