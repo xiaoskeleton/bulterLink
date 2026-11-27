@@ -8,6 +8,42 @@
   }
 
   const rules = {
+    personAppearanceSupplementsEnabled() {
+      return false;
+    },
+
+    visualMemberLastSeen(reference) {
+      let {last_seen_cell,last_seen_at,last_seen_clothing}=reference;
+      if(!last_seen_cell||!Number.isFinite(last_seen_at)||last_seen_at<=0)return '';
+      let clothing=typeof last_seen_clothing==='string'?last_seen_clothing.replace(/\s+/g,' ').trim().slice(0,80):'';
+      return ' 第 '+last_seen_cell+' 格是最后所见，采集于 '+new Date(last_seen_at).toISOString()+
+        (clothing?'，当时衣着：'+clothing:'')+'。这是历史外观；核对本段衣物细节和事件时间线。';
+    },
+
+    videoClothingObservation(previous, clothing, at) {
+      let current=typeof clothing==='string'?clothing.replace(/\s+/g,' ').trim().slice(0,80):'';
+      let last=previous?.clothing_observation;
+      let elapsed=at-(last?.at||0);
+      let observed=!!current&&elapsed>=1800000&&(!last||current!==last.text||elapsed>=43200000);
+      return {clothing:current, observation:observed?{at,text:current}:last, observed};
+    },
+
+    recentVideoPersonEvents(records) {
+      let selected=new Map();
+      for(let row of records||[]){
+        if(!row?.person_id||!row.at||!row.text||selected.has(row.person_id))continue;
+        selected.set(row.person_id,{member_id:row.person_id,at:row.at,activity:String(row.text).slice(0,140)});
+        if(selected.size>=4)break;
+      }
+      return Array.from(selected.values());
+    },
+
+    clothingEvidenceKey(event, member) {
+      let rows=event?.analysis?.changes||[];
+      let photo=rows.find(row=>row?.member_id===member&&/^life\/clothing-proof\/[\w-]{1,100}\/\d{13}$/.test(row.photo_ref));
+      return photo?.photo_ref||'';
+    },
+
     visualMemberReference(profile, records, spouses, alias, photoCount) {
       const compact = (value, limit) => typeof value === 'string' ?
         value.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\s+/g, ' ').trim().slice(0, limit) : '';
@@ -651,12 +687,13 @@
 
     videoSessionSource(context, request) {
       let messages=request?.messages;
-      if(!context?.camera||!Number.isFinite(Date.parse(context.time))||messages?.length!==3||
+      let clipTime=Date.parse(context?.time||context?.ended_at);
+      if(!context?.camera||!Number.isFinite(clipTime)||messages?.length!==3||
         !messages[2]?.content?.startsWith?.('本轮任务：视频理解')||!Array.isArray(messages[1]?.content))return null;
       let task=messages[2].content;
       let configAt=task.indexOf('\n本轮专用配置：');
       return {camera:context.camera,pose:context.camera_revision??0,
-        room:context.room_id||context.room||'',time:Date.parse(context.time),
+        room:context.room_id||context.room||'',time:clipTime,
         events:(context.ongoing_events||[]).filter(row=>row.camera===context.camera).map(row=>row.id).filter(Boolean),
         policy:messages[0].content,contract:configAt<0?'':task.slice(0,configAt),
         media:messages[1].content.some(part=>part.type==='video_url')?'video':'frames'};

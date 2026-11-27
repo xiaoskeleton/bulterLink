@@ -386,8 +386,9 @@ class MeshNode(val app:android.content.Context):TextToSpeech.OnInitListener{
     val args=JSONArray().put(profile).put(records).put(spouses?:JSONArray())
      .put(if(shortIds)"P"+(attached+1)else member).put(photo.optInt("photo_count",1))
     val reference=JSONObject(meshKernel.call("visualMemberReference",args.toString()))
-    val cell=photo.optInt("last_seen_cell")
-    val latest=if(cell>0)" 第 $cell 格为该成员 "+java.time.Instant.ofEpochMilli(photo.optLong("last_seen_at"))+" 最后一次核实的现场外观，仅供历史对比。" else ""
+    val seen=JSONObject().put("last_seen_cell",photo.optInt("last_seen_cell"))
+     .put("last_seen_at",photo.optLong("last_seen_at")).put("last_seen_clothing",photo.optString("last_seen_clothing"))
+    val latest=JSONArray("["+meshKernel.call("visualMemberLastSeen",JSONArray().put(seen).toString())+"]").getString(0)
     content.put(JSONObject().put("type","text").put("text",reference.getString("text")+latest))
     content.put(JSONObject().put("type","image_url").put("image_url",JSONObject().put("url","data:image/jpeg;base64,"+data)))
     members.put(JSONObject().put("member_id",member).put("name",profile.optString("name"))
@@ -675,7 +676,7 @@ class MeshNode(val app:android.content.Context):TextToSpeech.OnInitListener{
  "life.object.photo.original"->timeline.sceneKnowledge.objectPhotoOriginal(b.getString("id"),b.getString("photo_id"))
  "life.object.detail"->timeline.sceneKnowledge.let{if(b.optBoolean("summary"))it.objectSummary(b.getString("id"),b.optBoolean("gallery"))else it.objectDetail(b.getString("id"))}
  "records.profile"->if(b.optString("kind")=="object"&&b.optString("id").startsWith("scene/object/"))timeline.sceneKnowledge.objectProfile(b.getString("id")) else knowledge.read(b)
- "records.evidence"->knowledge.evidence(b.optJSONArray("keys")?:JSONArray())
+ "records.evidence"->knowledge.evidence(b.optJSONArray("keys")?:JSONArray(),b.optString("member"))
  "life.object.list"->timeline.sceneKnowledge.objectList(b)
  "life.object.references"->timeline.sceneKnowledge.referenceList(b.getString("query"),b.optBoolean("include_images"))
  "scene.baseline.recalibrate"->timeline.sceneKnowledge.manualRecalibrate(b.optString("camera"))

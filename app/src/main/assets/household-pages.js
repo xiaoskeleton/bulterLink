@@ -835,8 +835,17 @@ async function showEntityRecords(parent,kind,id,name,view='all',aliases=[],inclu
    if(row.evidence?.length){
     const evidence=el('div');
     const button=btn('查看依据',async()=>{
-     const data=await api('records.evidence',{keys:row.evidence});
-     evidence.replaceChildren(...(data.records||[]).map(event=>el('p',[event.at?monitorDate(event.at):'',event.text||event.title||event.kind].filter(Boolean).join(' · '),'muted')));
+     const data=await api('records.evidence',{keys:row.evidence,...(kind==='person'?{member:id}:{})});
+     evidence.replaceChildren(...(data.records||[]).map(event=>{
+      const line=el('div'),stamp=event.at?monitorDate(event.at):'';
+      line.append(el('p',[stamp,event.text||event.title||event.kind].filter(Boolean).join(' · '),'muted'));
+      if(event.image?.jpeg){
+       const photo=el('div',undefined,'analysis-frames'),cell=el('div',undefined,'analysis-frame'),image=el('img');
+       image.alt='现场衣着截图';image.loading='lazy';image.src='data:image/jpeg;base64,'+event.image.jpeg;
+       cell.append(image,el('small',event.image.at_ms?monitorDate(new Date(event.image.at_ms).toISOString()):stamp));photo.append(cell);line.append(photo);
+      }
+      return line;
+     }));
      button.hidden=true;
     });
     body.append(button,evidence);

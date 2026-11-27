@@ -8,6 +8,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 internal class PersonAppearance(private val node:MeshNode){
+ val supplementsEnabled by lazy{node.meshKernel.call("personAppearanceSupplementsEnabled","[]")=="true"}
  private val next=ConcurrentHashMap<String,Long>()
  private val poses=listOf("rear","side")
  private val validId=Regex("[A-Za-z0-9_-]{1,100}")
@@ -50,6 +51,10 @@ internal class PersonAppearance(private val node:MeshNode){
   return node.timeline.sceneKnowledge.crop(frame.jpeg,region)
  }
  @Synchronized fun assets(b:JSONObject):JSONObject{
+  if(!supplementsEnabled){
+   require(b.optString("action","list")=="list"){"补充档案已暂停"}
+   return JSONObject().put("items",JSONArray())
+  }
   val id=b.optString("memberId")
   require(validId.matches(id)){"成员档案不存在"}
   val p=profile(id)
@@ -94,20 +99,32 @@ internal class PersonAppearance(private val node:MeshNode){
    val pose=row.optString("view_angle")
    if(!validId.matches(id)||node.meshKernel.call("videoVerifiedSighting",JSONArray().put(row).toString())!="true")continue
    val profile=profile(id)?:continue
-   if(profile.optString("status") in setOf("observed","merged","removed"))continue
+   if(profile.optString("kind")!="person"||profile.optString("status") in setOf("merged","removed"))continue
    val image=frame(row,frames,start)?:continue
    val lastKey="person-appearance/last/"+id
    val last=node.store.get(lastKey)?.optJSONObject("value")
    val lastAt=last?.optLong("at")?:0L
    val fresh=image.time>lastAt&&(last==null||last.optString("input_device_id")!=camera||image.time-lastAt>=60000)
-   val supplement=row.has("person_bbox_2d")&&pose in poses&&image.time>removed(id,pose)
+   val supplement=supplementsEnabled&&profile.optString("status")!="observed"&&row.has("person_bbox_2d")&&pose in poses&&image.time>removed(id,pose)
    if(!fresh&&!supplement)continue
    var captured:String?=null
    if(fresh){
     val bounds=node.timeline.sceneKnowledge.box(row.optJSONArray("person_bbox_2d")?:row.optJSONArray("bbox_2d"))
     captured=bounds?.let{node.timeline.sceneKnowledge.crop(image.jpeg,it)}
-    if(captured!=null&&captured.length<=100000)saveKey(lastKey,JSONObject().put("at",image.time).put("jpeg",captured)
-     .put("input_device_id",camera).put("pose",pose))
+    if(captured!=null&&captured.length<=100000){
+     val outfit=JSONObject(node.meshKernel.call("videoClothingObservation",
+      JSONArray().put(last?:JSONObject.NULL).put(row.optString("clothing")).put(image.time).toString()))
+     val clothing=outfit.optString("clothing")
+     saveKey(lastKey,JSONObject().put("at",image.time).put("jpeg",captured).put("input_device_id",camera)
+      .put("pose",pose).put("clothing",clothing).put("clothing_observation",outfit.optJSONObject("observation")))
+     if(outfit.optBoolean("observed")&&profile.optString("status")!="observed"&&!supplementsEnabled){
+      val changes=analysis.optJSONArray("changes")?:JSONArray().also{analysis.put("changes",it)}
+      val proof="life/clothing-proof/$id/"+image.time
+      saveKey(proof,JSONObject().put("jpeg",captured).put("at",image.time).put("input_device_id",camera))
+      changes.put(JSONObject().put("subject",profile.optString("name")).put("member_id",id)
+       .put("change","衣着观察：$clothing").put("frame_no",row.optInt("frame_no")).put("photo_ref",proof))
+     }
+    }
    }
    if(!supplement)continue
    val old=currentSample(id,pose)?.value
@@ -131,6 +148,7 @@ internal class PersonAppearance(private val node:MeshNode){
   }
  }
  @Synchronized fun recentReferences(memberIds:JSONArray,camera:String,at:Long,content:JSONArray){
+  if(!supplementsEnabled)return
   val recent=(0 until memberIds.length()).mapNotNull{i->
    poses.mapNotNull{currentSample(memberIds.getString(i),it,at)?.value}
     .filter{it.optString("input_device_id")==camera&&at-it.optLong("at")<=8*3600000L}
@@ -152,6 +170,7 @@ internal class PersonAppearance(private val node:MeshNode){
  }
  private data class AuditSample(val id:String,val pose:String,val source:String,val fresh:JSONObject,val old:JSONObject?)
  fun archive():Boolean{
+  if(!supplementsEnabled)return false
   val pending=node.store.prefix("person-appearance/pending/",4)
   val choices=pending.keys().asSequence().mapNotNull{source->
    val keys=source.split('/')
@@ -222,6 +241,7 @@ internal class PersonAppearance(private val node:MeshNode){
  }
  private data class Candidate(val id:String,val name:String,val pose:String,val sample:JSONObject,val signature:List<Int> = emptyList(),val score:Double=0.0)
  fun review(analysis:JSONObject,frames:List<ContinuousCamera.Frame>,start:Long,camera:String):Set<String>{
+  if(!supplementsEnabled)return emptySet()
   val now=System.currentTimeMillis()
   val people=rows(analysis).filter{it.optString("kind")=="person"&&it.optBoolean("visible",true)}
   val row=people.filter{it.optString("member_id").isBlank()&&it.optString("person_track") in poses&&it.optString("member_identity")!="new"}.singleOrNull()?:return emptySet()

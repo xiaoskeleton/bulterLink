@@ -142,7 +142,7 @@ test('a usable distant face that cannot be distinguished from a known person sta
  }finally{n.store.close()}
 });
 
-test('a usable portrait opens one stranger profile and a better frame upgrades its reference',async()=>{
+test('a usable portrait opens a stranger profile while supplementary upgrades are paused',async()=>{
  const {observeNewMembers}=await import('../src/observed-members.mjs');
  const {VideoPersonTrack}=await import('../src/video-person-track.mjs');
  const n=make(),track=new VideoPersonTrack(),start=Date.now();
@@ -167,46 +167,27 @@ test('a usable portrait opens one stranger profile and a better frame upgrades i
   assert.equal(calls,1);
   later.identity_basis='observed_head';
   await observeNewMembers(n,{sightings:[later]},[next],n.id,next.time_ms);
-  assert.equal(calls,2);
+  assert.equal(calls,1);
   assert.equal(later.member_id,id);
-  assert.equal(n.store.value(stem+'appearance').portrait_verified,true);
-  const sideId=n.store.value(stem+'appearance').media_id;
-  assert.match(sideId,/^portrait-/);
-  assert.equal(n.domain.media(id).find(m=>m.id===sideId).portrait_role,'avatar');
-  assert.equal(n.domain.media(id).find(m=>m.id===sideId+'-body').supplemental,true);
-  assert.equal(n.domain.memberSummary().members[id].photos,1);
-  assert.equal(n.store.value(stem+'media/first').enabled,false);
+  assert.equal(n.store.value(stem+'appearance').portrait_verified,false);
+  assert.equal(n.store.value(stem+'appearance').media_id,'first');
+  assert(!n.domain.media(id).some(item=>item.supplemental));
   assert.equal(n.store.value(stem+'profile').first_seen_ms,start);
-  await observeNewMembers(n,{sightings:[later]},[next],n.id,next.time_ms+40000);
-  assert.equal(calls,2);
-  const front=frame(175,start+45000);
-  await observeNewMembers(n,{sightings:[{...later,head_view:'front'}]},[front],n.id,front.time_ms);
-  const frontId=n.store.value(stem+'appearance').media_id;
-  assert.notEqual(frontId,sideId);
-  assert.equal(n.store.value(stem+'appearance').portrait_view,'front');
-  await n.domain.memberUpdate({memberId:id,id:frontId+'-body',action:'media.promote'});
-  assert.equal(n.domain.media(id).find(m=>m.id===frontId+'-body').supplemental,false);
-  await n.domain.memberUpdate({memberId:id,id:frontId+'-body',action:'media.primary'});
-  assert.equal(n.store.value(stem+'appearance').media_id,frontId);
-  assert.equal(n.domain.memberSummary().members[id].photos,2);
  }finally{n.store.close()}
 });
 
-test('promoting a body supplement preserves the original and removes it from supplements',async()=>{
+test('paused supplementary photos are retained without reading, promoting, or archiving',async()=>{
  const n=make(),id='fixture-member',at=Date.now();
  const source='person-appearance/pending/'+id+'/side/'+at;
  const jpeg=Buffer.from('example photograph').toString('base64');
  n.store.put('people/'+id+'/profile',{id,kind:'person',name:'测试成员'});
  n.store.put(source,{at,jpeg,pose:'side',input_device_id:'fixture-camera'});
  try{
-  const request={memberId:id,pose:'side',at,action:'promote'};
-  const result=n.personAppearance.assets(request);
-  assert.deepEqual(n.personAppearance.assets(request),result);
+  assert.throws(()=>n.personAppearance.assets({memberId:id,pose:'side',at,action:'promote'}),/已暂停/);
   assert.deepEqual(n.personAppearance.assets({memberId:id}).items,[]);
-  assert(!n.store.value('people/'+id+'/appearance'));
-  assert.equal(n.domain.memberSummary().members[id].photos,1);
-  const media=await n.domain.assetRead({memberId:id,id:result.id,kind:'media'});
-  assert.equal(media.data,jpeg);
+  assert.deepEqual(n.personAppearance.recentReferences([id],'fixture-camera',at),[]);
+  assert.equal(await n.personAppearance.archive(),false);
+  assert.equal(n.store.value(source).jpeg,jpeg);
  }finally{n.store.close()}
 });
 
@@ -289,17 +270,17 @@ test('the last verified appearance is an explicitly dated cell in the formal ref
  try{
   n.store.put('people/'+id+'/profile',{id,kind:'person',name:'成员',status:'family'});
   n.store.put('people/'+id+'/appearance',{data:'formal-jpeg'});
-  n.store.put('person-appearance/last/'+id,{at:1_790_000_000_000,jpeg:'last-jpeg'});
+  n.store.put('person-appearance/last/'+id,{at:1_790_000_000_000,jpeg:'last-jpeg',clothing:'灰色格纹睡衣'});
   n.models.memberReferences.sheet=async photos=>{
    assert.deepEqual(photos,['formal-jpeg','last-jpeg']);
    return {data:'sample',photo_count:2,indices:[0,1]};
   };
   const bundle=await n.models.memberReferences.build('test-camera');
-  assert.match(bundle.references[0].text,/第 2 格.*最后一次核实/);
+  assert.match(bundle.references[0].text,/第 2 格.*最后所见.*灰色格纹睡衣/);
  }finally{n.store.close()}
 });
 
-test('a stranger merges into a family member as a supplement and deletion requires confirmation',async()=>{
+test('a stranger merges without moving retained photos into the paused supplement',async()=>{
  const {manageObservedMember}=await import('../src/observed-members.mjs');
  const n=make();
  try{
@@ -310,12 +291,37 @@ test('a stranger merges into a family member as a supplement and deletion requir
   n.domain.assetRead=async()=>({data:Buffer.from('fixture-jpeg').toString('base64')});
   await manageObservedMember(n,source.id,{action:'merge_family',target:target.id});
   const samples=n.domain.media(target.id);
-  assert.equal(samples.length,1);
-  assert.equal(samples[0].supplemental,true);
+  assert.equal(samples.length,0);
+  assert.equal(n.domain.media(source.id).length,1);
   assert.equal(n.store.value('people/'+source.id+'/profile').merged_into,target.id);
   assert.deepEqual(n.store.value('people/'+target.id+'/profile').merged_ids,[source.id]);
   await assert.rejects(()=>manageObservedMember(n,target.id,{action:'remove_family'}),/确认/);
   await manageObservedMember(n,target.id,{action:'remove_family',confirm:true});
   assert.equal(n.store.value('people/'+target.id+'/profile').status,'removed');
+ }finally{n.store.close()}
+});
+
+test('last seen updates with clothes and lets an archived event show its photo on demand',async()=>{
+ const n=make(),id='clothing-fixture',at=Date.now();
+ try{
+  n.store.put('people/'+id+'/profile',{id,kind:'person',name:'测试家人',status:'family'});
+  const row={kind:'person',member_id:id,identity_basis:'video_model',confidence:.93,
+   person_bbox_2d:[110,180,450,870],view_angle:'rear',frame_no:1,frame_offset_ms:0,clothing:'灰色格纹外套'};
+  const jpeg=Buffer.concat([Buffer.from('P6\n320 240\n255\n'),Buffer.alloc(320*240*3,120)]).toString('base64');
+  const analysis={sightings:[row]};
+  await n.personAppearance.save(analysis,[{time_ms:at,jpeg}],at,n.id);
+  assert.equal(n.store.value('person-appearance/last/'+id).clothing,row.clothing);
+  assert.equal(analysis.changes[0].member_id,id);
+  const event=n.record('video_observation',{at:new Date(at).toISOString(),camera:n.id,analysis});
+  const proof=n.store.value(analysis.changes[0].photo_ref);
+  assert(proof?.jpeg);
+  assert.equal(n.knowledge.evidence([event.key]).records[0].image,undefined);
+  assert.equal(n.knowledge.evidence([event.key],id).records[0].image.jpeg,proof.jpeg);
+  assert.equal(n.knowledge.evidence([event.key],'another-person').records[0].image,undefined);
+  const second={sightings:[row]};
+  await n.personAppearance.save(second,[{time_ms:at+120000,jpeg}],at+120000,n.id);
+  assert.equal(n.store.value('person-appearance/last/'+id).at,at+120000);
+  assert.equal(second.changes,undefined);
+  assert.equal(Object.keys(n.store.prefix('person-appearance/pending/'+id+'/')).length,0);
  }finally{n.store.close()}
 });

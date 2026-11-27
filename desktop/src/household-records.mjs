@@ -1,5 +1,6 @@
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
+import rules from '../../app/src/main/assets/core/mesh-rules.js';
 
 const kinds=new Set(['household','person','room','device','object']);
 const roots={人物:'person',people:'person',房间:'room',rooms:'room',设备:'device',devices:'device',物品:'object',objects:'object'};
@@ -95,9 +96,19 @@ export class HouseholdRecords{
   }
   return {...result,records:records.slice(0,size),has_more:records.length>size,next_offset:start+size};
  }
- evidence(keys){
+ evidence(keys,member){
+  let images=0;
   return {records:(Array.isArray(keys)?keys:[]).slice(0,8).filter(key=>typeof key==="string"&&key.startsWith("events/")).flatMap(key=>{
-   const event=this.store.value(key);return event?[{key,kind:event.kind,at:event.at,text:clean(event.text||event.analysis?.caption||event.title,1500)}]:[];
+   const event=this.store.value(key);
+   if(!event)return [];
+   const record={key,kind:event.kind,at:event.at,text:clean(event.text||event.analysis?.caption||event.title,1500)};
+   const photoKey=member&&images<2?rules.clothingEvidenceKey(event,member):'';
+   const photo=photoKey?this.store.value(photoKey):null;
+   if(photo?.jpeg&&photo.jpeg.length<=100000){
+    record.image={jpeg:photo.jpeg,at_ms:photo.at};
+    images++;
+   }
+   return [record];
   })};
  }
  importDocument(path,text,updated=0){

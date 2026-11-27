@@ -54,6 +54,10 @@ export class PersonAppearance {
   return [...this.samples(id,pose,true),...this.samples(id,pose,false)].sort((a,b)=>b.at-a.at).find(s=>s.at<=at);
  }
  assets({memberId,pose,action='list',at}){
+  if(!rules.personAppearanceSupplementsEnabled()){
+   if(action==='list')return {items:[]};
+   throw Error('补充档案已暂停');
+  }
   if(!validId(memberId)||nodeProfileInactive(this.n.store.value('people/'+memberId+'/profile')))throw Error('成员档案不存在');
   if(action==='list')return {items:poses.flatMap(angle=>{
    return [...this.samples(memberId,angle,true),...this.samples(memberId,angle,false)]
@@ -88,6 +92,7 @@ export class PersonAppearance {
   throw Error('补充档案样本不存在');
  }
  recentReferences(memberIds,camera,at){
+  if(!rules.personAppearanceSupplementsEnabled())return [];
   const recent=memberIds.map((id,index)=>{
    const candidates=poses.map(pose=>this.currentSample(id,pose,at))
     .filter(sample=>sample?.input_device_id===camera&&at-sample.at<=8*3600000);
@@ -98,22 +103,33 @@ export class PersonAppearance {
    image(sample.jpeg)]);
  }
  async save(analysis,frames,start,camera){
+  const enabled=rules.personAppearanceSupplementsEnabled();
   for(const row of analysis.sightings||[]){
    const id=row.member_id;
-   if(!rules.videoVerifiedSighting(row)||!validId(id)||nodeProfileInactive(this.n.store.value('people/'+id+'/profile')))continue;
+   if(!rules.videoVerifiedSighting(row)||!validId(id))continue;
+   const profile=this.n.store.value('people/'+id+'/profile');
+   if(profile?.kind!=='person'||['removed','merged'].includes(profile.status))continue;
    const angle=row.view_angle,body=personBounds(row.person_bbox_2d);
    const rect=body||personBounds(rules.videoPersonHeadBox(row)),frame=frameAt(row,frames,start);
    if(!rect||!frame)continue;
    const lastKey='person-appearance/last/'+id,last=this.n.store.value(lastKey);
    const fresh=frame.time_ms>(last?.at||0)&&(!last||last.input_device_id!==camera||frame.time_ms-last.at>=60000);
-   const supplement=body&&rules.videoAppearanceCandidate(row)&&
+   const supplement=enabled&&profile.status!=='observed'&&body&&rules.videoAppearanceCandidate(row)&&
     frame.time_ms>(this.n.store.value('person-appearance/removed/'+id+'/'+angle)?.at||0);
    if(!fresh&&!supplement)continue;
    let jpeg;
    if(fresh){
     jpeg=await crop(this.n.project,Buffer.from(frame.jpeg,'base64'),region(rect));
-    if(jpeg&&jpeg.length<=100000&&frame.time_ms>(this.n.store.value(lastKey)?.at||0))
-     this.n.store.put(lastKey,{at:frame.time_ms,jpeg,input_device_id:camera,pose:angle});
+    if(jpeg&&jpeg.length<=100000&&frame.time_ms>(this.n.store.value(lastKey)?.at||0)){
+     const {clothing,observation,observed}=rules.videoClothingObservation(last,row.clothing,frame.time_ms);
+     this.n.store.put(lastKey,{at:frame.time_ms,jpeg,input_device_id:camera,pose:angle,clothing,clothing_observation:observation});
+     if(observed&&profile.status!=='observed'&&!enabled){
+      analysis.changes??=[];
+      const photo_ref='life/clothing-proof/'+id+'/'+frame.time_ms;
+      this.n.store.put(photo_ref,{jpeg,at:frame.time_ms,input_device_id:camera});
+      analysis.changes.push({subject:profile.name,member_id:id,change:'衣着观察：'+clothing,frame_no:row.frame_no,photo_ref});
+     }
+    }
    }
    if(!supplement)continue;
    const key=this.key(id,angle,true)+'/'+frame.time_ms,old=this.currentSample(id,angle);
@@ -138,6 +154,7 @@ export class PersonAppearance {
   }
  }
  async archive(){
+  if(!rules.personAppearanceSupplementsEnabled())return false;
   const choices=[];
   for(const [source,sample] of Object.entries(this.n.store.prefix('person-appearance/pending/',4))){
    const [, ,id,pose]=source.split('/');
@@ -203,6 +220,7 @@ export class PersonAppearance {
   return true;
  }
  async review(analysis,frames,start,camera){
+  if(!rules.personAppearanceSupplementsEnabled())return new Set();
   const confirmed=new Set(),people=(analysis.sightings||[]).filter(s=>s?.kind==='person'&&s.visible!==false);
   const unresolved=people.filter(s=>!s.member_id&&poses.includes(s.person_track)&&s.member_identity!=='new');
   if(unresolved.length!==1||analysis.occupancy==='empty'||Date.now()<(this.next.get(camera)||0))return confirmed;

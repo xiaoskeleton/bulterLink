@@ -182,10 +182,10 @@ internal class ObservedMembers(private val node: MeshNode) {
    it.optString("kind") in setOf("person", "pet") && it.optString("member_identity") == "new" && it.optString("member_id").isBlank()
   }
   portraitAttempts.entries.removeAll{start>=it.value}
-  val upgrades=rows.filter{row->
+  val upgrades=if(node.personAppearance.supplementsEnabled)rows.filter{row->
    val id=row.optString("member_id")
    id.isNotBlank()&&id !in portraitAttempts&&canImprove(row,id)
-  }
+  }else emptyList()
   val crops=ArrayList<PortraitCrop>()
   val nominations=ArrayList<JSONObject>()
   val reviewFrames=portraitFrames.distinctBy{it.time}.sortedBy{it.time}
@@ -335,7 +335,7 @@ internal class ObservedMembers(private val node: MeshNode) {
     }
     for (key in media.keys()) {
      val meta = media.getJSONObject(key)
-     if (meta.optString("type") != "image/jpeg") continue
+     if (meta.optString("type") != "image/jpeg" || toFamily&&!node.personAppearance.supplementsEnabled) continue
      val asset = node.memberAssets.read(JSONObject().put("memberId", id).put("id", meta.getString("id")).put("kind", "media"))
      val sid = hash(asset.getString("data")).take(24)
      if (value("people/$targetId/media/$sid") == null) {
@@ -345,7 +345,7 @@ internal class ObservedMembers(private val node: MeshNode) {
      }
     }
     if(toFamily){
-     for(state in listOf("pending","approved")){
+     if(node.personAppearance.supplementsEnabled)for(state in listOf("pending","approved")){
       val prefix="person-appearance/$state/$id/"
       val samples=node.store.prefix(prefix,24)
       for(source in samples.keys()){

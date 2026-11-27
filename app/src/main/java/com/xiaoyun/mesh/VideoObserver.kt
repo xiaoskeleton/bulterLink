@@ -297,6 +297,11 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
    .put(node.rooms.location(feed.sourceId,node.inputContext(feed.sourceId).optString("room")))
    .put(node.timeline.sceneKnowledge.summary(feed.sourceId).optJSONArray("coverage")?:JSONArray()).toString())+"]").getString(0)
   val context=JSONObject().put("ongoing_events",JSONArray(ongoingEvents)).put("screen_calibration_requested",screenProbe).put("camera_revision",pose).put("camera",feed.sourceId).put("device_name",node.terminals.name(feed.sourceId)).put("room_id",node.store.get("room-assignments/"+feed.sourceId)?.optJSONObject("value")?.optString("room_id")).put("started_at",Instant.ofEpochMilli(clip.start)).put("ended_at",Instant.ofEpochMilli(clip.end)).put("previous",VideoAnalysis.briefPrevious(previous,node.meshKernel)?:JSONObject.NULL).put("elapsed_seconds",if(previousAt>0)(clip.end-previousAt)/1000 else JSONObject.NULL).put("guidance",settings.optString("guidance")).put("regional_baseline",node.timeline.sceneKnowledge.context(feed.sourceId,compact)).put("temporary",JSONArray(focuses)).put("rules",rules).put("audio",audioMeta).apply{if(!compact){put("ongoing",node.timeline.context(feed.sourceId));put("corrections",node.knowledge.corrections())}}
+  val recent=node.store.eventDb.query(JSONObject().put("kind","life_activity").put("device",feed.sourceId)
+   .put("from",Instant.ofEpochMilli(clip.end-900000).toString()).put("to",Instant.ofEpochMilli(clip.end).toString())
+   .put("limit",12)).optJSONArray("records")?:JSONArray()
+  val history=JSONArray(node.meshKernel.call("recentVideoPersonEvents",JSONArray().put(recent).toString()))
+  if(history.length()>0)context.put("recent_person_events",history)
   if(personAnchors.isNotEmpty())context.put("confirmed_person_tracks",JSONArray(personAnchors.map{anchor->JSONObject().put("member_id",anchor.memberId).put("at",Instant.ofEpochMilli(anchor.at).toString()).put("bbox_2d",JSONArray(anchor.box)).put("name",node.store.get("people/${anchor.memberId}/profile")?.optJSONObject("value")?.optString("name"))}))
   val pendingContext=pendingPeople.context(clip.end,pose)
   if(pendingContext.tracks.length()>0)context.put("pending_person_tracks",pendingContext.tracks)

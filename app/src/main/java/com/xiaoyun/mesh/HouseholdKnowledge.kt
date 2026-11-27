@@ -122,14 +122,26 @@ internal class HouseholdKnowledge(private val node:MeshNode){
   if(more)page.remove(limit)
   return output.put("records",page).put("has_more",more).put("next_offset",offset+limit)
  }
- fun evidence(keys:JSONArray):JSONObject{
+ fun evidence(keys:JSONArray,member:String=""):JSONObject{
   val records=JSONArray()
+  var images=0
   for(i in 0 until minOf(8,keys.length())){
    val key=keys.optString(i)
    if(!key.startsWith("events/"))continue
    val event=node.store.get(key)?.optJSONObject("value")?:continue
    val text=event.optString("text").ifBlank{event.optJSONObject("analysis")?.optString("caption").orEmpty()}.ifBlank{event.optString("title")}
-   records.put(JSONObject().put("key",key).put("kind",event.optString("kind")).put("at",event.optString("at")).put("text",text.take(1500)))
+   val record=JSONObject().put("key",key).put("kind",event.optString("kind")).put("at",event.optString("at")).put("text",text.take(1500))
+   if(member.isNotBlank()&&images<2){
+    val changes=JSONObject().put("analysis",JSONObject().put("changes",event.optJSONObject("analysis")?.optJSONArray("changes")))
+    val proof=JSONArray("["+node.meshKernel.call("clothingEvidenceKey",JSONArray().put(changes).put(member).toString())+"]").getString(0)
+    val photo=if(proof.isNotBlank())node.store.get(proof)?.optJSONObject("value")else null
+    val jpeg=photo?.optString("jpeg").orEmpty()
+    if(jpeg.length in 1..100000){
+     record.put("image",JSONObject().put("jpeg",jpeg).put("at_ms",photo?.optLong("at")))
+     images++
+    }
+   }
+   records.put(record)
   }
   return JSONObject().put("records",records)
  }

@@ -126,8 +126,8 @@ export async function observeNewMembers(node,analysis,frames,camera,start,tracki
  portraitAttempts.set(node,attempts);
  for(const [id,until] of attempts)if(start>=until)attempts.delete(id);
  const additions=(analysis.sightings||[]).filter(x=>x&&['person','pet'].includes(x.kind)&&x.member_identity==='new'&&!x.member_id);
- const upgrades=(analysis.sightings||[]).filter(row=>row?.member_id&&!attempts.has(row.member_id)&&
-  rules.canImproveObservedPortrait(row,node.store.value(key(row.member_id)),node.store.value('people/'+row.member_id+'/appearance'),node.domain.media(row.member_id)));
+ const upgrades=rules.personAppearanceSupplementsEnabled()?(analysis.sightings||[]).filter(row=>row?.member_id&&!attempts.has(row.member_id)&&
+  rules.canImproveObservedPortrait(row,node.store.value(key(row.member_id)),node.store.value('people/'+row.member_id+'/appearance'),node.domain.media(row.member_id))):[];
  for(const row of [...additions,...upgrades].slice(0,4)){
   const person=row.kind==='person';
   if(row.frame_offset_ms<0||!Number.isFinite(row.frame_offset_ms)||!Number.isFinite(row.confidence)||
@@ -263,7 +263,7 @@ export async function manageObservedMember(node,id,b){
   const target=node.store.value(key(b.target)),toFamily=b.action==='merge_family';
   const targetValid=toFamily?target?.kind==='person'&&!['observed','removed','merged'].includes(target.status):active(target);
   if(!(active(profile)||toFamily&&family)||!targetValid||target.id===id||target.kind!==profile.kind)throw Error('请选择另一个可合并的同类档案');
-  for(const media of node.domain.media(id).filter(x=>x.type==='image/jpeg')){
+  for(const media of node.domain.media(id).filter(x=>x.type==='image/jpeg'&&(!toFamily||rules.personAppearanceSupplementsEnabled()))){
    const sample=await node.domain.assetRead({memberId:id,id:media.id,kind:'media'});
    const bytes=Buffer.from(sample.data,'base64'),fingerprint=hash(bytes),sid=fingerprint.slice(0,24);
    if(node.domain.media(target.id).some(x=>x.id===sid||x.content_sha256===fingerprint))continue;
@@ -273,7 +273,7 @@ export async function manageObservedMember(node,id,b){
     ...(toFamily?{portrait_role:'body',supplemental:true,avatar_media_id:undefined}:{})});
   }
   if(toFamily){
-   for(const state of ['pending','approved'])for(const [source,sample] of Object.entries(node.store.prefix('person-appearance/'+state+'/'+id+'/',24))){
+   if(rules.personAppearanceSupplementsEnabled())for(const state of ['pending','approved'])for(const [source,sample] of Object.entries(node.store.prefix('person-appearance/'+state+'/'+id+'/',24))){
     const destination=source.replace('/'+id+'/','/'+target.id+'/');
     if(sample?.jpeg&&!node.store.op(destination))node.store.put(destination,sample);
    }

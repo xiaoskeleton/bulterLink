@@ -20,7 +20,7 @@ function manageObservedMember(person,dialog,action){
   const label=el('label',undefined,'form-field');
   label.append(el('span','保留档案','form-label'),target);confirmation.append(label);
  }
- confirmation.append(el('p',merge?'合入家人时，照片会放到补充档案，历史记录会保留。':family?
+ confirmation.append(el('p',merge?(window.MeshRules?.personAppearanceSupplementsEnabled()?'合入家人时，照片会放到补充档案，历史记录会保留。':'合并后保留原始照片和历史记录。'):family?
   '将从家庭成员中移除「'+person.name+'」。已记录的历史事件会保留。':
   '将移除「'+person.name+'」及其档案照片，已记录的历史事件会保留。','form-help'));
  const submit=btn(merge?'确认合并':'确认删除',async()=>{
@@ -124,7 +124,7 @@ async function memberAssetsPanel(memberId){
   if(active==='声纹'){sourceChoice('audio','录音来源',audioDevice,v=>audioDevice=v);pane.append(toolbar(btn('录入声纹',async()=>{if(!audioDevice)throw Error('没有在线收音设备');await memberVoiceCapture(memberId,audioDevice,reload)},'primary'),btn('停止收听',()=>api('member.assets.stop'))),el('h3','已录入 '+info.voices.length+' 段'));
    for(const sample of info.voices){const row=el('section',undefined,'asset-row');row.append(el('strong',date(sample.recorded_at)+(sample.enabled?'':' · 已停用')),el('p',sample.source_label||sample.input_device_id||'来源设备未知','muted'));if(sample.duration_ms)row.append(el('small',(sample.duration_ms/1000).toFixed(1)+' 秒'));const play=btn('收听原录音',()=>api('member.assets.play',{memberId,id:sample.id,kind:'voice'}));play.disabled=!sample.has_audio;if(sample.audio_note)row.append(el('small',sample.audio_note));row.append(toolbar(play,btn(sample.enabled?'停用':'启用',async()=>{await api('member.assets.update',{memberId,id:sample.id,action:'voice.enable',enabled:!sample.enabled});await reload()}),removeButton('移除','voice.remove',sample.id)));pane.append(row)}return}
   const formalMedia=info.media.filter(item=>!item.supplemental&&item.portrait_role!=='avatar');
-  if(person.kind!=='pet'){
+  if(person.kind!=='pet'&&window.MeshRules?.personAppearanceSupplementsEnabled()){
    const switcher=el('div',undefined,'member-tabs member-appearance-tabs');
    switcher.setAttribute('aria-label','形象资料分类');
    for(const [key,label] of [['gallery','照片与视频'],['supplement','补充档案']]){

@@ -32,7 +32,7 @@ class VideoGateChecks(val node:MeshNode){
   turned.put("head_view","front").put("bbox_2d",JSONArray(listOf(130,170,400,480)))
   node.observedMembers.observe(JSONObject().put("sightings",JSONArray(listOf(turned))),listOf(next),node.id,next.time,track,1){ObservedMembers.PortraitReview(accepted=setOf(1))}
   val portrait=node.store.get("people/$id/appearance")!!.getJSONObject("value")
-  require(portrait.getBoolean("portrait_verified")&&portrait.getString("media_id").startsWith("portrait-"))
+  require(!portrait.getBoolean("portrait_verified")&&portrait.getString("media_id")=="first")
  }
  private fun checkExposureAndContext(){
   val width=448

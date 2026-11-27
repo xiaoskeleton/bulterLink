@@ -80,8 +80,7 @@ test('synced pending history survives a restart and resolves across camera posit
   assert.equal(resolved.member_id,'person-1');
   assert.equal(n.store.value(observation.key).analysis.sightings[0].member_id,'person-1');
   const sample=n.store.value('person-appearance/pending/person-1/side/'+at);
-  assert.ok(sample?.jpeg);
-  assert.equal(sample.input_device_id,camera);
+  assert.equal(sample,undefined);
   assert.equal(Object.values(n.store.prefix('life/event-current/'))[0].subject,'[[p:person-1]]');
   assert.equal(pending.context(at+5000,1).tracks.length,0);
  }finally{n.store.close();peer.store.close()}

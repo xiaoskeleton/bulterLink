@@ -209,7 +209,7 @@ internal class PendingPeople(private val node:MeshNode,private val camera:String
     val profile=resolved?.optString("member_id")?.let{value(node,"people/$it/profile")}
     val expired=rows.all{it.second.optLong("expires")+grace<=now}
     if(!expired&&profile==null)continue
-    if(profile?.optString("kind")=="person"&&profile.optString("status") !in setOf("observed","removed","merged")){
+    if(node.personAppearance.supplementsEnabled&&profile?.optString("kind")=="person"&&profile.optString("status") !in setOf("observed","removed","merged")){
      for(sample in values(node.store.prefix(samplePrefix+id+"/",16))){
       val angle=sample.optString("angle");val at=sample.optLong("captured_at")
       if(angle !in listOf("side","rear")||at<=0||sample.optString("jpeg").isBlank())continue

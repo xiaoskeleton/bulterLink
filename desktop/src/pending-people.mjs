@@ -168,7 +168,7 @@ export class PendingPeople{
    if(!expired&&!profile)continue;
    const linked=Object.entries(store.prefix(linkPrefix+id+'/',50000));
    if(profile?.kind==='person'&&!['removed','merged'].includes(profile.status)){
-    if(profile.status!=='observed')for(const sample of Object.values(store.prefix(samplePrefix+id+'/',16))){
+    if(rules.personAppearanceSupplementsEnabled()&&profile.status!=='observed')for(const sample of Object.values(store.prefix(samplePrefix+id+'/',16))){
      if(!['side','rear'].includes(sample.angle)||!sample.jpeg||!Number.isSafeInteger(sample.captured_at))continue;
      const key='person-appearance/pending/'+profile.id+'/'+sample.angle+'/'+sample.captured_at;
      if(!store.op?.(key))store.put(key,{at:sample.captured_at,pose:sample.angle,jpeg:sample.jpeg,clothing:sample.clothing,input_device_id:sample.input_device_id});
