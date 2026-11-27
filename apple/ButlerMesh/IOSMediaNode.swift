@@ -63,6 +63,7 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
     var openEventReviewDue: ((Int64) -> Bool)?
     private var lastOpenEventCheck: Int64 = 0
     var onClip: (([CaptureFrame], Int64, Int64, String) async -> Bool)?
+    var usesHomeVideoBatch: (() -> Bool)?
     var onSpeech: (([SpeechPiece], Data, Int64) async -> Void)?
     var saveVoice: ((String, [Float], Data, Int64) throws -> Void)?
     var onRecording: ((CaptureSegment) -> Void)?
@@ -249,7 +250,7 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
                 policy["changeThreshold"] = thresholds.forProperty("global")?.toDouble()
             }
         }
-        if let reference = reviewedFrame,
+        if usesHomeVideoBatch?() != true, let reference = reviewedFrame,
            let thresholds = sensors?.invokeMethod("motionZoneThresholds", withArguments: [base, true, sensitivity]) {
             let threshold = thresholds.forProperty("global")?.toDouble() ?? 0.18
             func unweightedDifference(_ old: CaptureFrame) -> Double {

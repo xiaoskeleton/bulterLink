@@ -160,6 +160,9 @@ final class MeshNode {
         media.onSpeech = { [weak self] pieces, pcm, at in await self?.processSpeech(pieces, pcm: pcm, start: at) }
         media.openEventReviewDue = { [weak self] at in self?.openEventReviewDue(at) ?? false }
         media.onClip = { [weak self] frames, from, to, reason in await self?.sendClip(frames, from: from, to: to, reason: reason) ?? false }
+        media.usesHomeVideoBatch = { [weak self] in
+            self?.live.contains { $0.1.resources["harness_video_coordinator"] as? Bool == true } ?? false
+        }
         media.saveVoice = { [weak self] member, embedding, pcm, at in try self?.saveVoice(member, embedding, pcm: pcm, at: at) }
         media.onRecording = { [weak self] segment in self?.indexRecording(segment) }
 
@@ -1443,9 +1446,11 @@ final class MeshNode {
     }
 
     private func sendClip(_ frames: [CaptureFrame], from: Int64, to: Int64, reason: String) async -> Bool {
-        guard running, let peer = live.first(where: {
+        guard running, let peer = (live.first {
+            $0.1.resources["harness_video_coordinator"] as? Bool == true
+        } ?? live.first(where: {
             $0.1.resources["ios_capture_analysis"] as? Bool == true && $0.1.resources["vision"] as? Bool == true
-        }) else { return false }
+        })) else { return false }
         let payload: Fields = ["start_ms":from,"end_ms":to,"reason":reason,"frames":frames.map{
             ["time_ms":$0.time,"jpeg":$0.jpeg.base64EncodedString(),"score":$0.difference]
         }]

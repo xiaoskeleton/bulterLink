@@ -33,6 +33,12 @@ export async function receiveIOSClip(node, payload, sender) {
  const reason=['stable_change_since_review','open_event_review'].includes(payload.reason)?payload.reason:'ios_foreground';
  const openEvents=reason==='open_event_review'?dueVideoEventReviews(node.store,sender,end,!!attention.length):undefined;
  if(openEvents&&!openEvents.length)return {accepted:false};
+ if(node.harnessVideo?.enabled()){
+  if(reason==='stable_change_since_review')return {accepted:true};
+  entry.end=end;
+  node.harnessVideo.collect({frames,start,end,reason,openEvents},entry.media,attention);
+  return {accepted:true};
+ }
  if(openEvents)markVideoEventReview(node.store,sender,end);
  entry.end=end;
  entry.job=entry.media.analyze(attention,{frames,start,end,reason,openEvents,remoteKeyframes:true},

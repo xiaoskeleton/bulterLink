@@ -8,6 +8,15 @@
   }
 
   const rules = {
+    dailyArchiveDue(now, completedAt, attemptedAt) {
+      if (!Number.isFinite(now)) return false;
+      // The configured household schedule is 03:00 in Asia/Shanghai (UTC+08:00).
+      const day = 86400000, zone = 8 * 3600000, start = Math.floor((now + zone) / day) * day - zone;
+      const dueAt = start + 3 * 3600000;
+      return now >= dueAt && (Number(completedAt) || 0) < dueAt &&
+        ((Number(attemptedAt) || 0) < dueAt || now - attemptedAt >= 15 * 60000);
+    },
+
     personAppearanceSupplementsEnabled() {
       return false;
     },

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import core from '../../app/src/main/assets/core/home-video-batch.js';
 import sampling from '../../app/src/main/assets/core/video-sampling.js';
+import meshRules from '../../app/src/main/assets/core/mesh-rules.js';
 import {cameraEvidence} from '../src/camera-evidence.mjs';
 import {reviewPreview, ffmpeg} from '../src/video-tools.mjs';
 import {execFileSync} from 'node:child_process';
@@ -112,4 +113,14 @@ test('range sampling has an inclusive schedule and retains the most informative 
  const candidates=[0,2,7,7,8].map((signature,index)=>({signature:[signature],identity:index,requested_at_ms:index}));
  assert.deepEqual(sampling.selectChanges(candidates,2,(a,b)=>Math.abs(a[0]-b[0])).map(row=>row.requested_at_ms),[1,2]);
  assert.throws(()=>sampling.samplingPlan({mode:'fixed',from_ms:0,to_ms:100,count:13},0));
+});
+
+test('daily archive opens at 03:00 in Shanghai, survives leader changes and retries failures', () => {
+ const due=Date.parse('2026-11-28T03:00:00+08:00');
+ assert.equal(meshRules.dailyArchiveDue(due-1,0,0),false);
+ assert.equal(meshRules.dailyArchiveDue(due,0,0),true);
+ assert.equal(meshRules.dailyArchiveDue(due+1000,0,due),false);
+ assert.equal(meshRules.dailyArchiveDue(due+15*60000,0,due),true);
+ assert.equal(meshRules.dailyArchiveDue(due+3600000,due+1000,due),false);
+ assert.equal(meshRules.dailyArchiveDue(due+86400000,due+1000,due),true);
 });

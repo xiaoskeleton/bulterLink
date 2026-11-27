@@ -16,6 +16,12 @@
 - 批次完成后移出已用图片和长工具回执，保存证据引用。完整保留上一批已提交结果。较早历史按事件压缩，未结束事件、复查、待核身份和归档进度可从数据库重新装载。
 - 归档每天 03:00 由主设备执行，使用独立长期会话。从上次成功游标读取增量，必要时复查历史，更新详细档案、合并重复资料、总结规律和建立关系。独立记录处理进度。
 
+桌面内置运行路径为 `desktop/vendor/deepseek-harness`，在发布包制作时可用
+`npm install --prefix desktop/vendor/deepseek-harness --no-audit --no-fund @deepseek-ai/dsh@0.2.2-rc.5`
+安装。运行时通过本机 ACP 和带鉴权的 MCP 与 ButlerLink 对接。桌面私有配置的
+`harnessActive` 启用任务和归档会话，`harnessVideo` 启用全屋画面批次。`harnessModel`
+省略时使用 `deepseek-flash`。供应商密钥仍由本机独立配置提供。
+
 ## 按需取帧
 
 桌面协调端提供 `household.video.sample`，任务工具为 `read_camera_frames`。请求必须包含稳定机位 ID 和取帧方式。
