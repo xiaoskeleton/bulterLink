@@ -17,9 +17,9 @@ export class VideoAssociation {
    const request=rules.videoAssociationRequest(prefix,input,prompt);
    if(!source?.call_id||!source.route)return;
    const original=await this.readOriginal(source.call_id,source.route.provider);
-   const messages=rules.videoAssociationMessages(original,request.messages[1]);
+   const messages=rules.videoAssociationMessages(original,request.messages[1],prefix);
    if(!messages)return;
-   const review=await n.models.run('vision',{_stage:'vision',_route_stage:'vision',_vision_route:source.route,request:{
+   const review=await n.models.run('vision',{_stage:'vision',_route_stage:'vision',_vision_route:source.route,_video_association_source:source.call_id,request:{
     messages,
     max_tokens:request.max_tokens
    }});

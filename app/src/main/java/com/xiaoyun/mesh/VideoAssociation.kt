@@ -24,10 +24,10 @@ class VideoAssociation(private val node: MeshNode) {
     val route=audit.optJSONObject("route")?:return@submit
     val trace=readOriginal(audit.optString("call_id"),route.optString("provider"))?:return@submit
     val history=node.meshKernel.call("videoAssociationMessages",JSONArray().put(trace)
-     .put(request.getJSONArray("messages").getJSONObject(1)).toString())
+     .put(request.getJSONArray("messages").getJSONObject(1)).put(prefix).toString())
     if(history=="null")return@submit
     val messages=JSONArray(history)
-    val review=node.route("vision",JSONObject().put("_stage","vision").put("_route_stage","vision").put("_vision_route",route)
+    val review=node.route("vision",JSONObject().put("_stage","vision").put("_route_stage","vision").put("_vision_route",route).put("_video_association_source",audit.optString("call_id"))
      .put("request",JSONObject().put("messages",messages).put("max_tokens",request.getInt("max_tokens"))))
     val text=review.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content").trim()
     val fence=Char(96).toString().repeat(3)

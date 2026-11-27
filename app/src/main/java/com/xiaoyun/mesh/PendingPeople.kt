@@ -118,9 +118,10 @@ internal class PendingPeople(private val node:MeshNode,private val camera:String
    val hint=op.optString("pending_person_id").ifBlank{op.optJSONObject("person_refs")?.keys()?.asSequence()?.firstOrNull{valid.matches(it)}.orEmpty()};op.remove("pending_person_id")
    if(op.optString("member_id").isNotBlank())continue
    val entry=current.singleOrNull{
-    if(hint.isNotBlank())it.track.optString("id")==hint
-    else (label(op).isNotBlank()&&label(op) in it.labels)||op.optString("event_id") in it.events||
-     op.optString("event_id") in strings(it.track.optJSONArray("events"))
+    val actor=JSONObject().put("subject",label(op)).put("event_id",op.optString("event_id"))
+    val events=it.events+strings(it.track.optJSONArray("events"))
+    node.meshKernel.call("videoPendingEventMatch",JSONArray().put(actor).put(hint).put(it.track.optString("id"))
+     .put(JSONArray(it.labels)).put(JSONArray(events)).put(singlePerson).toString())=="true"
    }?:continue
    val ref=JSONObject().put("id",entry.track.getString("id")).put("label",label(op).ifBlank{entry.track.optString("label")})
     .put("display",entry.track.optString("label")).put("member_id",entry.profile?.optString("id")).put("name",entry.profile?.optString("name"))

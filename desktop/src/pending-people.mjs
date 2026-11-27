@@ -97,9 +97,8 @@ export class PendingPeople{
    if(!op||typeof op!=='object')continue;
    const hint=op.pending_person_id||Object.keys(op.person_refs||{}).find(valid);delete op.pending_person_id;
    if(op.member_id)continue;
-   const same=this.current.filter(entry=>hint?entry.track.id===hint:
-    (label(op)&&entry.labels.includes(label(op)))||
-    (op.event_id&&(Array.isArray(entry.track.events)?entry.track.events.includes(op.event_id):entry.track.events.has(op.event_id))));
+   const same=this.current.filter(entry=>rules.videoPendingEventMatch({...op,subject:label(op)},hint,entry.track.id,
+    entry.labels,[...(entry.track.events||[])],this.singlePerson));
    if(same.length!==1)continue;
    const {track,profile}=same[0];
    const ref={id:track.id,label:label(op)||track.label,display:track.label,...(profile?{member_id:profile.id,name:profile.name}:{})};

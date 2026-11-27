@@ -293,6 +293,17 @@
       return clothing?'穿'+clothing.slice(0,45)+'的人':name||prior||'身份未确认人员';
     },
 
+    specificVideoPersonLabel(label) {
+      return typeof label==='string'&&!!label.trim()&&
+        !/^(?:身份未确认人员|未知人员|床上人员|陌生人|某人|男子|女子|男性|女性|人员|一人|一名人员)$/.test(label.trim());
+    },
+
+    videoPendingEventMatch(op, hint, track, labels, events, single) {
+      if(hint)return track===hint;
+      if(rules.specificVideoPersonLabel(op.subject)&&labels.includes(op.subject))return true;
+      return single&&!!op.event_id&&events.includes(op.event_id);
+    },
+
     attachVideoObservationPerson(analysis,index,ref) {
       const rows=Array.isArray(analysis.sightings)?analysis.sightings:[];
       const row=rows[index];
@@ -305,11 +316,39 @@
         for(let item of analysis[field]||[]){
           if(!item)continue;
           const linked=item.pending_person_id===ref.id||(!!item.person_refs?.[ref.id]||!!item.person_refs?.[ref.member_id])||(ref.member_id&&item.member_id===ref.member_id)||
-            (label&&item.subject===label);
+            ((single||rules.specificVideoPersonLabel(label))&&label&&item.subject===label);
           if(linked){
             rules.attachVideoPersonText(item,matched,['title','subject','detail','change','description','location'],true);
             if(ref.member_id&&(!item.member_id||item.member_id===ref.member_id))item.member_id=ref.member_id;
           }
+        }
+      }
+      return analysis;
+    },
+
+    videoEventActorAnchors(analysis, offered, camera, names) {
+      const anchors={};
+      for(const op of analysis.event_operations||[]){
+        if(!op||!['update','end'].includes(op.action)||rules.replacedVideoPerson(op))continue;
+        const previous=offered.find(row=>row.id===op.event_id&&row.camera===camera);
+        const member=previous?.member_id,name=names[member];
+        if(!member||!name)continue;
+        const token='[[p:'+member+']]';
+        for(const field of ['detail','title']){
+          const value=op[field];
+          if(typeof value==='string'&&value.startsWith(name))op[field]=token+value.slice(name.length);
+        }
+        anchors[op.event_id]=member;
+      }
+      return {analysis,anchors};
+    },
+
+    restoreVideoEventActors(analysis, anchors) {
+      for(const op of analysis.event_operations||[]){
+        const member=op&&anchors[op.event_id];
+        if(member&&!rules.replacedVideoPerson(op)){
+          op.member_id=member;
+          op.subject='[[p:'+member+']]';
         }
       }
       return analysis;
@@ -477,7 +516,36 @@
       const privateTaskKeys=new Set(['guidance','temporary','rules','active_stillness','stillness_review','screen_calibration_requested',
         'night_lighting_rooms','controllable_lights','household_followups','corrections','activity_settled_check','open_event_review']);
       const evidence={},task={};
-      for(let key of Object.keys(value||{}))(privateTaskKeys.has(key)?task:evidence)[key]=value[key];
+      for(const [key,item] of Object.entries(value||{})){
+        if(key==='camera_revision')continue;
+        (privateTaskKeys.has(key)?task:evidence)[key]=item;
+      }
+      if(evidence.first_frame_objects){
+        const source=evidence.first_frame_objects;
+        const fields=['label','name','id','track_id','camera','room','position','bbox_2d',
+          'at_ms','status','color','feature','core','ongoing_event','last_seen_ms','moved_at_ms','motion','member_id','owner'];
+        const project=(row,key)=>{
+          const {track_id,object_id,id,archive_id,...rest}=row;
+          const handle=track_id||object_id||id||archive_id;
+          const compact={...rest,...(key==='candidates'?{object_id:handle}:{id:handle})};
+          if(compact.camera===evidence.camera)delete compact.camera;
+          if(compact.room===evidence.room)delete compact.room;
+          return Object.fromEntries([...fields,'object_id'].filter(field=>{
+            const item=compact[field];
+            return item!=null&&item!==''&&(!Array.isArray(item)||item.length>0);
+          }).map(field=>[field,compact[field]]));
+        };
+        evidence.first_frame_objects={...source};
+        for(const key of ['candidates','nearby_catalog','recent_other_cameras','motion']){
+          const rows=source[key];
+          if(!Array.isArray(rows))continue;
+          if(!rows.length)delete evidence.first_frame_objects[key];
+          else if(key!=='motion')evidence.first_frame_objects[key]=rows.filter(row=>row&&typeof row==='object').map(row=>project(row,key));
+        }
+      }
+      if(typeof task.corrections==='string'){
+        task.corrections=[...new Set(task.corrections.split('\n').map(line=>line.trim()).filter(Boolean))].join('\n');
+      }
       return {evidence,task};
     },
 
@@ -525,11 +593,21 @@
       ).map(line => line.startsWith('监控任务包含 stillness') ?
         [gated.rule_matches ? line.split('。').slice(0,2).join('。')+'。' : '',
           activeStillness ? line.slice(line.indexOf('active_stillness')) : ''].join('') : line).join('\n');
-      return {prompt:scopedPrompt,schema:{type:schema.type,properties,additionalProperties:false,anyOf:variants,$defs:definitions}};
+      const sharedStarts=['有需记录的新事件','物品匹配看场景基准','同一事件跨片段',
+        '跨片段对比后明确确认换人','pending_person_tracks 是','上一段没有 member_id','优先复用已有成员',
+        'confirmed_person_tracks 是','只有本段证据确认同一人','确认人物必须有清楚面部','未确认身份时'];
+      const shared=[],specific=[];
+      for(const line of scopedPrompt.split('\n')){
+        (sharedStarts.some(start=>line.startsWith(start))?shared:specific).push(line);
+      }
+      const compactSchema=JSON.parse(JSON.stringify(
+        {type:schema.type,properties,additionalProperties:false,anyOf:variants,$defs:definitions},
+        (key,value)=>((key==='title'||key==='$comment')&&typeof value==='string'||key==='examples'&&Array.isArray(value))?undefined:value));
+      return {prompt:specific.filter(Boolean).join('\n'),shared:shared.join('\n'),fullPrompt:scopedPrompt,schema:compactSchema};
     },
 
-    videoAssociationMessages(original, task) {
-      const messages=original?.request?.messages;
+    videoAssociationMessages(original, task, prefix) {
+      const messages=original?.request?.messages||rules.videoResponseMessages(original?.request,prefix);
       if(!Array.isArray(messages)||!messages.length)return null;
       if(messages[0]?.role==='system'&&messages[1]?.role==='user'&&Array.isArray(messages[1].content)&&
         messages[2]?.role==='user'&&typeof messages[2].content==='string'&&messages[2].content.startsWith('本轮任务：视频理解')){
@@ -537,6 +615,109 @@
       }
       const answer=original.response?.choices?.[0]?.message?.content;
       return answer?messages.concat([{role:'assistant',content:answer},task]):null;
+    },
+
+    videoResponseMessages(request, prefix) {
+      if(!Array.isArray(request?.input)||request.input.length<2)return null;
+      const [evidence,task]=request.input.filter(item=>item.role==='user');
+      if(!Array.isArray(evidence?.content)||typeof task?.content!=='string'||
+        !task.content.startsWith('本轮任务：视频理解'))return null;
+      const content=evidence.content.map(part=>{
+        if(part.type==='input_text')return {type:'text',text:part.text};
+        if(part.type==='input_image')return {type:'image_url',image_url:{url:part.image_url}};
+        if(part.type==='input_video')return {type:'video_url',video_url:{url:part.video_url}};
+        if(part.type==='input_audio'){
+          const {audio_url,format}=part;
+          return {type:'input_audio',input_audio:{data:audio_url,format}};
+        }
+        return part;
+      });
+      const system=request.input.find(item=>item.role==='system');
+      return [{role:'system',content:system?.content||request.instructions||prefix||''},{role:'user',content},{role:'user',content:task.content}];
+    },
+
+    videoSessionSource(context, request) {
+      const messages=request?.messages;
+      if(!context?.camera||!Number.isFinite(Date.parse(context.time))||messages?.length!==3||
+        !messages[2]?.content?.startsWith?.('本轮任务：视频理解')||!Array.isArray(messages[1]?.content))return null;
+      const task=messages[2].content;
+      const configAt=task.indexOf('\n本轮专用配置：');
+      return {camera:context.camera,pose:context.camera_revision??0,
+        room:context.room_id||context.room||'',time:Date.parse(context.time),
+        events:(context.ongoing_events||[]).filter(row=>row.camera===context.camera).map(row=>row.id).filter(Boolean),
+        policy:messages[0].content,contract:configAt<0?'':task.slice(0,configAt),
+        media:messages[1].content.some(part=>part.type==='video_url')?'video':'frames'};
+    },
+
+    videoSessionPlan(request, source, previous, association, now, tokens, blocked=false) {
+      if(request?.model!=='qwen3.8-omni-flash'||!Array.isArray(request.messages)||!source&&!association)return null;
+      const usable=previous&&now>=previous.at&&now-previous.at<=120000;
+      // The quota estimator bills each still at its maximum size. Use actual prior usage
+      // with a calibrated estimate for session selection; the quota reservation stays conservative.
+      const budget=usable&&previous.tokens<=24000&&previous.tokens+Math.ceil(tokens*.65)<=48000;
+      const contiguous=source&&previous?.source&&source.camera===previous.source.camera&&
+        source.pose===previous.source.pose&&source.room===previous.source.room&&source.media===previous.source.media&&
+        source.policy===previous.source.policy&&
+        source.time>previous.source.time&&source.time-previous.source.time<=120000&&
+        source.events.some(id=>previous.source.events.includes(id));
+      const parent=blocked?null:association?(usable&&previous.tokens+6000<=36000?previous:null):
+        (budget&&contiguous&&previous.depth<3?previous:null);
+      if(association&&!parent)return null;
+      const head=request.messages[0];
+      let messages=association?request.messages.slice(-1):
+        request.messages.slice(parent&&head.role==='system'?1:0);
+      if(parent&&!association){
+        // Relative frame numbers always restart. The prior frames are historical evidence.
+        messages=messages.map((message,index)=>{
+          if(index!==messages.length-1)return message;
+          const sameContract=source.contract&&source.contract===parent.source.contract;
+          const content=sameContract?'本轮任务：视频理解\n沿用最近一次视频理解的输出约定和 Schema。'+
+            message.content.slice(source.contract.length):message.content;
+          return {...message,content:content+'\n本轮只处理最新上传片段与本轮配置。历史片段仅用于比较，框坐标和 frame_no 只指最新片段；P 编号只按本轮人物参考，不能沿用旧轮编号。'};
+        });
+      }
+      const input=messages.map(({role,content})=>({role,content:Array.isArray(content)?content.map(part=>{
+        if(part.type==='text')return {type:'input_text',text:part.text};
+        if(part.type==='image_url')return {type:'input_image',image_url:part.image_url.url};
+        if(part.type==='video_url')return {type:'input_video',video_url:part.video_url.url};
+        if(part.type==='input_audio')return {type:'input_audio',audio_url:part.input_audio.data,format:part.input_audio.format};
+        return part;
+      }):content}));
+      return {body:{model:request.model,input,store:true,stream:false,reasoning:{effort:'none'},
+        max_output_tokens:request.max_tokens||2200,
+        ...(parent?{previous_response_id:parent.id}:{})},
+        depth:parent&&!association?parent.depth+1:1,history:parent?.tokens||0,
+        mode:association?'association':parent?'continue':'start'};
+    },
+
+    videoSessionReply(response) {
+      const text=(response.output||[]).filter(item=>item.type==='message').flatMap(item=>item.content||[])
+        .filter(part=>part.type==='output_text').map(part=>part.text).join('');
+      return {id:response.id,model:response.model,usage:response.usage||{},
+        choices:[{message:{role:'assistant',content:text},finish_reason:response.status==='completed'?'stop':
+          response.incomplete_details?.reason==='max_output_tokens'?'length':response.status||'incomplete'}]};
+    },
+
+    videoSessionRejected(error) {
+      return /HTTP (400|404|405|422|501)\b/.test(String(error||''));
+    },
+
+    videoSessionCachePoor(plan, usage) {
+      const cached=usage?.input_tokens_details?.cached_tokens??0;
+      return plan.history>0&&cached<plan.history*.8;
+    },
+
+    videoSessionHead(plan, reply, source, now) {
+      const choice=reply.choices?.[0],usage=reply.usage||{};
+      if(!source||choice?.finish_reason!=='stop'||typeof reply.id!=='string'||!Number.isFinite(usage.total_tokens))return null;
+      let parsed;
+      try{parsed=JSON.parse(choice.message.content.trim().replace(/^```(?:json)?\s*|\s*```$/gi,''))}catch{return null}
+      if(!parsed||typeof parsed!=='object'||Array.isArray(parsed)||
+        !Object.keys(parsed).some(key=>['no_change','caption','event_operations','changes','sightings','risks','occupancy',
+          'baseline_updates','rule_matches','activities','household_signals','related_view_request','room_approaches',
+          'control_gestures','stillness_resolved','lens_obstruction','screen_region'].includes(key)))return null;
+      return {id:reply.id,source,at:now,depth:plan.depth,history:plan.history,
+        tokens:usage.total_tokens,cached:usage.input_tokens_details?.cached_tokens||0};
     },
 
     videoAssociationSignature(sightings) {
