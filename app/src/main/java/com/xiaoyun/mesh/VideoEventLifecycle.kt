@@ -87,7 +87,7 @@ class VideoEventLifecycle(private val node:MeshNode){
   return JSONObject().put("id",id).put("nodes",nodes).put("before",next)
  }
 
- data class Result(val lowUpdatesOnly:Boolean=false,val highPriority:Boolean=false,val motionEvents:JSONArray=JSONArray(),val associationEvents:List<VideoAssociation.Entry> = emptyList())
+ data class Result(val routineUpdatesOnly:Boolean=false,val highPriority:Boolean=false,val motionEvents:JSONArray=JSONArray(),val associationEvents:List<VideoAssociation.Entry> = emptyList())
 
  internal fun apply(analysis:JSONObject,clip:VideoClipGate.Clip,camera:String,observation:String,offered:List<JSONObject>,objectHints:JSONObject=JSONObject(),pendingPeople:PendingPeople?=null):Result{
   val ops=analysis.optJSONArray("event_operations")?:return Result()
@@ -108,10 +108,10 @@ class VideoEventLifecycle(private val node:MeshNode){
   val motionEvents=JSONArray()
   val associationEvents=mutableListOf<VideoAssociation.Entry>()
   var highPriority=false
-  var lowUpdatesOnly=ops.length()<=16
+  var routineUpdatesOnly=ops.length()<=16
   for(i in 0 until minOf(16,ops.length())){
    val op=ops.optJSONObject(i)
-   if(op==null){lowUpdatesOnly=false;continue}
+   if(op==null){routineUpdatesOnly=false;continue}
    val action=op.optString("action");val create=action=="create";val instant=action=="instant";val fresh=create||instant
    val id=if(fresh)ScheduledTasks.hash("$observation:$i").take(32) else op.optString("event_id")
    val old=if(fresh)null else available[id]
@@ -119,13 +119,13 @@ class VideoEventLifecycle(private val node:MeshNode){
    val priority=priorities.indexOf(op.optString("importance"))
    if(action !in listOf("create","instant","update","end")||priority<0||detail.isEmpty()||
     (if(fresh)title.isEmpty() else old==null||id !in permitted||id in seen)){
-    lowUpdatesOnly=false;continue
+    routineUpdatesOnly=false;continue
    }
-   if(old!=null&&old.optString("camera")!=camera&&node.meshKernel.call("videoEventInView",JSONArray().put(op).put(old).put(camera).put(analysis.optJSONArray("sightings")).toString())!="true"){lowUpdatesOnly=false;continue}
+   if(old!=null&&old.optString("camera")!=camera&&node.meshKernel.call("videoEventInView",JSONArray().put(op).put(old).put(camera).put(analysis.optJSONArray("sightings")).toString())!="true"){routineUpdatesOnly=false;continue}
    seen.add(id)
    val offset=op.optDouble("offset_ms").takeIf{it.isFinite()}?.coerceIn(0.0,(clip.end-clip.start).toDouble())
    val observed=offset?.let{clip.start+kotlin.math.round(it).toLong()}?:clip.end
-   if(old!=null&&observed<old.optLong("observed_ms")){lowUpdatesOnly=false;continue}
+   if(old!=null&&observed<old.optLong("observed_ms")){routineUpdatesOnly=false;continue}
    val importance=priorities[priority]
    pendingPeople?.bindExistingEvent(op,old)
    val member=op.optString("member_id");val profile=node.store.get("people/$member/profile")?.takeUnless{it.optBoolean("deleted")}?.optJSONObject("value")
@@ -167,7 +167,7 @@ class VideoEventLifecycle(private val node:MeshNode){
    val withObjects=JSONObject(node.meshKernel.call("attachVideoObjectText",JSONArray().put(row).toString()))
    for(field in withObjects.keys())row.put(field,withObjects.get(field))
    val key=prefix+id+"/"+at+"-"+ScheduledTasks.hash(observation).take(16)
-   if(node.store.get(key)?.optBoolean("deleted")==false){lowUpdatesOnly=false;continue}
+   if(node.store.get(key)?.optBoolean("deleted")==false){routineUpdatesOnly=false;continue}
    node.route("put",JSONObject().put("key",key).put("value",row))
    val associationKeys=mutableListOf(key)
    pendingPeople?.rememberEvent(op,key,id)
@@ -194,9 +194,9 @@ class VideoEventLifecycle(private val node:MeshNode){
      .put("objects",ids).put("replaced_objects",op.optJSONArray("replaced_object_ids")))
    }
    highPriority=highPriority||importance=="high"
-   lowUpdatesOnly=lowUpdatesOnly&&action=="update"&&importance=="low"
+   if(routineUpdatesOnly)routineUpdatesOnly=node.meshKernel.call("videoUpdateAllowsBackoff",JSONArray().put(action).put(importance).toString())=="true"
   }
-  return Result(lowUpdatesOnly,highPriority,motionEvents,associationEvents)
+  return Result(routineUpdatesOnly,highPriority,motionEvents,associationEvents)
  }
 
  private fun put(key:String,value:JSONObject){node.route("put",JSONObject().put("key",key).put("value",value))}

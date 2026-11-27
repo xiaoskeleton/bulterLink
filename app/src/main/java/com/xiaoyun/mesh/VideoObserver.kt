@@ -320,7 +320,7 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
     for(index in 0 until items.length())associationObjects.put(items.get(index))
    }
    videoAssociation.enqueue(commonPrefix,lifecycle.associationEvents,sightings,associationObjects,audit)
-   exerciseGate.analyzed(parsed,clip.end,lifecycle.lowUpdatesOnly,lifecycle.highPriority)
+   exerciseGate.analyzed(parsed,clip.end,lifecycle.routineUpdatesOnly,lifecycle.highPriority)
    node.timeline.observe(event,eventKey,pendingPeople)
    pendingPeople.flush(selected,clip.start)
    node.householdAssist.observe(event,eventKey)

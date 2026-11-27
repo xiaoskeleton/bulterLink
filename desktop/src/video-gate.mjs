@@ -82,10 +82,10 @@ export class OngoingExerciseGate {
 
  inconclusive(end){this.lastAnalyzedEnd=end}
 
- analyzed(analysis,end,lowUpdatesOnly,highPriority=false){
+ analyzed(analysis,end,routineUpdatesOnly,highPriority=false){
   this.lastAnalyzedEnd=end;
   if(highPriority)this.highUntil=Math.max(this.highUntil,end+60000);
-  const safe=lowUpdatesOnly===true&&!analysis?.risks?.length&&
+  const safe=routineUpdatesOnly===true&&!analysis?.risks?.length&&
    !analysis?.possible_incident&&!analysis?.deep_analysis?.needed;
   this.confirmations=safe?Math.min(this.confirmations+1,reviewIntervals.length+1):0;
   if(!safe)this.lastSpikeReview=0;

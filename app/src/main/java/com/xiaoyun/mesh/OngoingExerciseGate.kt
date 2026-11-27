@@ -29,10 +29,10 @@ class OngoingExerciseGate {
 
  fun inconclusive(end:Long){lastAnalyzedEnd=end}
 
- fun analyzed(analysis:JSONObject?,end:Long,lowUpdatesOnly:Boolean=false,highPriority:Boolean=false){
+ fun analyzed(analysis:JSONObject?,end:Long,routineUpdatesOnly:Boolean=false,highPriority:Boolean=false){
   lastAnalyzedEnd=end
   if(highPriority)highUntil=maxOf(highUntil,end+60000)
-  val safe=lowUpdatesOnly&&analysis!=null&&
+  val safe=routineUpdatesOnly&&analysis!=null&&
    (analysis.optJSONArray("risks")?.length()?:0)==0&&analysis.optJSONObject("possible_incident")==null&&
    analysis.optJSONObject("deep_analysis")?.optBoolean("needed")!=true
   confirmations=if(safe)(confirmations+1).coerceAtMost(reviewIntervals.size+1) else 0

@@ -143,7 +143,7 @@ test('one clip maintains multiple events across cameras and retains every eviden
  const clip={camera:'study',start:1000,end:5000};
  const action=(action,title,detail,event_id,importance='low')=>({action,title,detail,event_id,importance});
  try{
-  assert.equal(applyVideoEvents(n,{event_operations:[{...action('create','学习','坐在桌前'),object_ids:['book','unknown']},action('create','猫活动','跳上椅子'),{...action('instant','喝水','喝了一口水'),offset_ms:1000,end_offset_ms:2100,object_ids:['book']}]},clip,'events/video/one',[],[{id:'book',track_id:'tracked-book',name:'书'}]).lowUpdatesOnly,false);
+  assert.equal(applyVideoEvents(n,{event_operations:[{...action('create','学习','坐在桌前'),object_ids:['book','unknown']},action('create','猫活动','跳上椅子'),{...action('instant','喝水','喝了一口水'),offset_ms:1000,end_offset_ms:2100,object_ids:['book']}]},clip,'events/video/one',[],[{id:'book',track_id:'tracked-book',name:'书'}]).routineUpdatesOnly,false);
   const observationKey='events/video/one';
   n.store.put(observationKey,{kind:'video_observation',started_ms:clip.start,ended_ms:clip.end,analysis:{event_operations:[action('create','学习','坐在桌前'),action('create','猫活动','跳上椅子'),{action:'instant',offset_ms:1000,end_offset_ms:2100}]}});
   const instant=videoObservationEvents(n.store,observationKey).nodes.find(row=>row.phase==='instant');
@@ -158,11 +158,11 @@ test('one clip maintains multiple events across cameras and retains every eviden
   const study=offered.find(row=>row.title==='学习').id,cat=offered.find(row=>row.title==='猫活动').id;
   const observations={sightings:[{kind:'object',object_id:'tracked-book',confidence:.93}],
    event_operations:[action('update','','带书来到走廊继续阅读',study),action('update','','走过走廊',cat)]};
-  assert.equal(applyVideoEvents(n,observations,other,'events/video/two',offered).lowUpdatesOnly,false);
+  assert.equal(applyVideoEvents(n,observations,other,'events/video/two',offered).routineUpdatesOnly,false);
   assert.equal(activeVideoEvents(n.store,'hall',10000).find(row=>row.id===study).camera,'hall');
   assert.equal(activeVideoEvents(n.store,'hall',10000).find(row=>row.id===cat).camera,'study');
   const last={camera:'hall',start:11000,end:15000};
-  assert.equal(applyVideoEvents(n,{event_operations:[action('end','','离开桌前并收起书本',study),action('create','猫活动','在门边停留',undefined,'normal')]},last,'events/video/three',activeVideoEvents(n.store,last.camera,last.end)).lowUpdatesOnly,false);
+  assert.equal(applyVideoEvents(n,{event_operations:[action('end','','离开桌前并收起书本',study),action('create','猫活动','在门边停留',undefined,'normal')]},last,'events/video/three',activeVideoEvents(n.store,last.camera,last.end)).routineUpdatesOnly,false);
   assert.deepEqual(activeVideoEvents(n.store,'study',16000).map(row=>row.importance),['low','normal']);
   n.store.put('events/video/three',{kind:'video_observation',started_ms:last.start,ended_ms:last.end,analysis:{event_operations:[{action:'end',event_id:study},{action:'create'}]}});
   assert.deepEqual(videoObservationEvents(n.store,'events/video/three').nodes.map(row=>[row.phase,row.importance]),[['end','low'],['start','normal']]);
@@ -173,6 +173,31 @@ test('one clip maintains multiple events across cameras and retains every eviden
  }finally{n.store.close()}
 });
 
+
+test('continued medium priority events enter backoff, while new or high priority events do not',()=>{
+ const n=new HomeNode({project:path.resolve('.'),root:fs.mkdtempSync(path.resolve('desktop/data/tests/video-medium-')),secret:'test-only-video-medium-priority-secret'});
+ const gate=new OngoingExerciseGate();
+ const camera='hall';
+ const apply=(end,op)=>{
+  const analysis={event_operations:[{title:'在客厅照看婴儿',detail:'继续在椅子旁照看婴儿',...op}]};
+  const offered=activeVideoEvents(n.store,camera,end);
+  const result=applyVideoEvents(n,analysis,{camera,start:end-4000,end},'events/video/medium-'+end,offered);
+  gate.analyzed(analysis,end,result.routineUpdatesOnly,result.highPriority);
+  return result;
+ };
+ try{
+  assert.equal(apply(4000,{action:'create',importance:'normal'}).routineUpdatesOnly,false);
+  const [{id}]=activeVideoEvents(n.store,camera,5000);
+  assert.equal(apply(8000,{action:'update',event_id:id,importance:'normal'}).routineUpdatesOnly,true);
+  assert.equal(apply(12000,{action:'update',event_id:id,importance:'normal'}).routineUpdatesOnly,true);
+  assert.equal(gate.shouldAnalyze(13000,17000,.05,false),false);
+  assert.equal(gate.shouldAnalyze(13000,17000,.05,true),true);
+  const critical=apply(18000,{action:'update',event_id:id,importance:'high'});
+  assert.equal(critical.routineUpdatesOnly,false);
+  assert.equal(critical.highPriority,true);
+  assert.equal(gate.shouldAnalyze(19000,23000,.05,false),true);
+ }finally{n.store.close()}
+});
 
 test('monitor matches leave cadence alone and high importance temporarily halves the frame threshold',()=>{
  const gate=new OngoingExerciseGate();

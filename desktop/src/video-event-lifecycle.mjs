@@ -81,23 +81,23 @@ export function videoObservationEvents(store,key){
 
 export function applyVideoEvents(node,analysis,clip,observationKey,offered,objectCandidates=[],pendingPeople){
  const operations=analysis.event_operations;
- if(!Array.isArray(operations))return {lowUpdatesOnly:false,highPriority:false};
+ if(!Array.isArray(operations))return {routineUpdatesOnly:false,highPriority:false};
  const available=new Map(active(node.store,clip.end).map(row=>[row.id,row]));
  const objects=new Map(objectCandidates.flatMap(candidate=>[candidate.object_id,candidate.id,candidate.track_id].filter(Boolean).map(id=>[id,{id:candidate.track_id||candidate.id||candidate.object_id,name:candidate.name}])));
  const permitted=new Set(offered.map(row=>row.id)),seen=new Set();
  const motionEvents=[],associationEvents=[];
  let highPriority=false;
- let lowUpdatesOnly=operations.length>0&&operations.length<=16;
+ let routineUpdatesOnly=operations.length>0&&operations.length<=16;
  for(const [i,op] of operations.slice(0,16).entries()){
   const action=op?.action,create=action==='create',instant=action==='instant',fresh=create||instant,id=fresh?digest(`${observationKey}:${i}`).slice(0,32):op?.event_id;
   const old=fresh?null:available.get(id);
   const title=text(op?.title,80),detail=text(op?.detail,300);
   if(!['create','instant','update','end'].includes(action)||!priorities.includes(op?.importance)||!detail||
-    (fresh?!title:!old||!permitted.has(id)||seen.has(id))){lowUpdatesOnly=false;continue;}
-  if(old&&!rules.videoEventInView(op,old,clip.camera,analysis.sightings)){lowUpdatesOnly=false;continue;}
+    (fresh?!title:!old||!permitted.has(id)||seen.has(id))){routineUpdatesOnly=false;continue;}
+  if(old&&!rules.videoEventInView(op,old,clip.camera,analysis.sightings)){routineUpdatesOnly=false;continue;}
   seen.add(id);
   const observed_ms=Number.isFinite(op.offset_ms)?Math.round(clip.start+Math.max(0,Math.min(clip.end-clip.start,op.offset_ms))):clip.end;
-  if(old&&observed_ms<old.observed_ms){lowUpdatesOnly=false;continue;}
+  if(old&&observed_ms<old.observed_ms){routineUpdatesOnly=false;continue;}
   const importance=op.importance;
   const evidence={event_key:observationKey,source_device_id:clip.camera,owner_node_id:node.id,from_ms:clip.start,to_ms:clip.end};
   pendingPeople?.bindExistingEvent(op,old);
@@ -118,7 +118,7 @@ export function applyVideoEvents(node,analysis,clip,observationKey,offered,objec
   rules.attachVideoPersonText(row,ref,['activity_label','activity_context','subject'],!!ref);
   if(ref){row.subject='[[p:'+(ref.member_id||ref.id)+']]';row.person_refs??={};row.person_refs[ref.member_id||ref.id]??=ref;}
   rules.attachVideoObjectText(row);
-  if(node.store.value(prefix+id+'/'+row.at+'-'+digest(observationKey).slice(0,16))){lowUpdatesOnly=false;continue;}
+  if(node.store.value(prefix+id+'/'+row.at+'-'+digest(observationKey).slice(0,16))){routineUpdatesOnly=false;continue;}
   const edge=prefix+id+'/'+row.at+'-'+digest(observationKey).slice(0,16);
   node.store.put(edge,row);
   const associationKeys=[edge];
@@ -140,7 +140,7 @@ export function applyVideoEvents(node,analysis,clip,observationKey,offered,objec
    pending_person_id:op.pending_person_id,subject:row.subject,person_changed:rules.replacedVideoPerson(op),
    objects:[...requested,...event_objects.map(item=>item.id)],replaced_objects:op.replaced_object_ids});
   highPriority||=importance==='high';
-  lowUpdatesOnly&&=action==='update'&&importance==='low';
+  routineUpdatesOnly&&=rules.videoUpdateAllowsBackoff(action,importance);
  }
- return {lowUpdatesOnly,highPriority,motionEvents,associationEvents};
+ return {routineUpdatesOnly,highPriority,motionEvents,associationEvents};
 }

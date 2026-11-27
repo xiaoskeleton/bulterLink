@@ -90,7 +90,7 @@ class VideoGateChecks(val node:MeshNode){
    val firstClip=clip(stamp)
    val firstAnalysis=payload(operation("create","阅读"),operation("create","宠物活动"),
     operation("instant","喝水").put("offset_ms",1000).put("end_offset_ms",2100))
-   require(!lifecycle.apply(firstAnalysis,firstClip,"fixture-study",first,emptyList()).lowUpdatesOnly)
+   require(!lifecycle.apply(firstAnalysis,firstClip,"fixture-study",first,emptyList()).routineUpdatesOnly)
    val instant=lifecycle.read(JSONObject().put("id",ids[2])).getJSONArray("nodes")
    require(instant.length()==1&&instant.getJSONObject(0).getString("phase")=="instant")
    require(instant.getJSONObject(0).getLong("started_ms")==stamp+1000&&instant.getJSONObject(0).getLong("ended_ms")==stamp+2100)
@@ -100,8 +100,8 @@ class VideoGateChecks(val node:MeshNode){
    require((0 until shown.length()).any{shown.getJSONObject(it).optString("id")==ids[2]&&shown.getJSONObject(it).optString("phase")=="instant"})
    val offered=lifecycle.context("fixture-hall",stamp+8000).filter{it.optString("id") in ids}
    require(offered.size==2&&offered.all{it.optString("camera")=="fixture-study"})
-   require(lifecycle.apply(payload(operation("update","",ids[0]),operation("update","",ids[1])),clip(stamp+5000),"fixture-hall",second,offered).lowUpdatesOnly)
-   require(!lifecycle.apply(payload(operation("end","",ids[0]),operation("update","",ids[1],"normal")),clip(stamp+10000),"fixture-hall",third,offered).lowUpdatesOnly)
+   require(lifecycle.apply(payload(operation("update","",ids[0]),operation("update","",ids[1],"normal")),clip(stamp+5000),"fixture-hall",second,offered).routineUpdatesOnly)
+   require(!lifecycle.apply(payload(operation("end","",ids[0]),operation("update","",ids[1],"normal")),clip(stamp+10000),"fixture-hall",third,offered).routineUpdatesOnly)
    require(lifecycle.context("fixture-study",stamp+15000).none{it.optString("id")==ids[0]})
    val history=lifecycle.read(JSONObject().put("id",ids[0])).getJSONArray("nodes")
    require(history.length()==3&&history.getJSONObject(0).optString("phase")=="end"&&history.getJSONObject(1).optString("camera")=="fixture-hall")

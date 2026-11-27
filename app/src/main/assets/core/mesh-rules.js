@@ -413,6 +413,10 @@
       return Number.isSafeInteger(seconds)&&seconds>=(temporary?5:600);
     },
 
+    videoUpdateAllowsBackoff(action,importance) {
+      return action==='update'&&(importance==='low'||importance==='normal');
+    },
+
     videoReviewInterval(value,previous) {
       if(rules.validVideoReviewInterval(value))return value;
       return rules.validVideoReviewInterval(previous)?previous:600;
