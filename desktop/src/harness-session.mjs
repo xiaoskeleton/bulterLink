@@ -68,7 +68,7 @@ export class HarnessSession {
    protocolVersion:1,clientCapabilities:{},clientInfo:{name:'butlerlink',version:'1'}
   });
   if (savedId) {
-   await this.rpc('session/load',{sessionId:savedId,cwd:this.cwd,mcpServers:this.mcpServers});
+   await this.rpc('session/resume',{sessionId:savedId,cwd:this.cwd,mcpServers:this.mcpServers});
    this.sessionId=savedId;
   } else {
    const created=await this.rpc('session/new',{cwd:this.cwd,mcpServers:this.mcpServers});
@@ -106,6 +106,16 @@ export class HarnessSession {
   this.send({method:'session/cancel',params:{sessionId:this.sessionId}});
   const result=await current.done;
   return result.stopReason==='cancelled';
+ }
+
+ async shutdown() {
+  if(this.sessionId&&!this.failure){
+   const timer=setTimeout(()=>this.close(),3000);
+   try {await this.rpc('session/close',{sessionId:this.sessionId});}
+   catch {}
+   finally {clearTimeout(timer);}
+  }
+  this.close();
  }
 
  close() {

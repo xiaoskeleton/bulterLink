@@ -89,7 +89,7 @@ export class HouseholdHarness {
   this.lanes.clear();
   await Promise.allSettled(pending.map(async item=>{
    const lane=await item;
-   lane.runtime.close();
+   await lane.runtime.shutdown();
    await lane.bridge.close();
   }));
  }

@@ -17,7 +17,7 @@ test('a cancelled video prompt and a resident request use the same ACP session',
   messages.push(message);
   switch(message.method){
    case 'initialize':respond(message.id,{protocolVersion:1});break;
-   case 'session/load':respond(message.id,{});break;
+   case 'session/resume':respond(message.id,{});break;
    case 'session/prompt':
     if(message.params.prompt[0].text==='video') pending=message.id;
     else{
