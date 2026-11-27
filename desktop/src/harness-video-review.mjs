@@ -175,8 +175,8 @@ export class HarnessVideoReview {
   }
   if(this.preempt){this.queue.requeue(batch.id);this.save();return;}
   const tools=this.n.agent.tools('task');
-  const start=Date.now(),ticket=await this.n.modelLimits.reserve('vision',estimateModelTokens({content},'vision')+
-   314*batch.frames.length+3200);
+  const tokenEstimate=estimateModelTokens({content},'vision')+314*batch.frames.length+3200;
+  const start=Date.now(),ticket=await this.n.modelLimits.reserve('vision',tokenEstimate);
   let run, answer;
   const call=async(name,args)=>{
    if(!readTools.has(name))throw Error('画面批次仅授权读取工具');
@@ -184,11 +184,11 @@ export class HarnessVideoReview {
    return this.n.agent.callTool(ctx,name,args,randomUUID());
   };
   try{
-   run=await this.n.householdHarness.run('realtime',{tools,content,call});
+   run=await this.n.householdHarness.run('realtime',{stage:'vision',tokenEstimate,tools,content,call});
    if(!this.preempt&&run.reason==='end_turn'){
     try{answer=parseHomeVideoReports(run.text,cameras);}
     catch(error){
-     run=await this.n.householdHarness.run('realtime',{tools,call,content:[
+     run=await this.n.householdHarness.run('realtime',{stage:'vision',tokenEstimate,tools,call,content:[
       {type:'text',text:'上条返回未通过校验：'+error.message+'。保留原证据和任务，改为一个 JSON 对象：'+
        '{"reports":[{"camera":"真实机位ID","analysis":{"no_change":true}}]}。机位ID从 '+JSON.stringify(cameras)+' 选取。'}
      ]});
@@ -197,8 +197,8 @@ export class HarnessVideoReview {
    }
   }
   finally{
-   await this.n.modelLimits.finish(ticket,run?.usage);
-   this.n.record('model_call',{stage:'vision',capability:'vision',model:this.n.householdHarness.model(),
+   await this.n.modelLimits.finish(ticket,run?.fallback?undefined:run?.usage);
+   this.n.record('model_call',{stage:'vision',capability:'vision',model:run?.model||this.n.householdHarness.model(),
     status:run?.reason==='end_turn'?'ok':run?.reason==='cancelled'?'cancelled':'error',
     call_id:batch.id,elapsed_ms:Date.now()-start,usage:run?.usage||{}});
   }

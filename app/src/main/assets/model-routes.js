@@ -11,27 +11,22 @@ function modelPriority(stage,m){return m.vendor==='local'?(['asr','speaker'].inc
 function activeHarnessRoute(s,stage){
  const key=stage==='video'?'vision':stage;
  const local=s.resources?.harness_route;
- if(local?.stages?.includes(key))return local;
+ if(local?.stages?.includes(key))return harnessStageRoute(local,key);
  if(key!=='vision')return null;
  const coordinator=(s.peers||[]).filter(peer=>peer.trusted&&peer.online!==false&&
   peer.resources?.harness_video_coordinator&&peer.resources.harness_route?.stages?.includes(key))
   .sort((a,b)=>a.id.localeCompare(b.id))[0];
- return coordinator?.resources.harness_route||null;
+ return coordinator?harnessStageRoute(coordinator.resources.harness_route,key):null;
 }
-function harnessRouteLabel(route){return (route.model==='deepseek-flash'?'DeepSeek Flash':route.model)+'（云端）'}
+function harnessStageRoute(route,key){return {...(route.active?.[key]||route),routes:route.routes?.[key],options:route.options}}
+function harnessRouteLabel(route){return route.model?(route.model==='deepseek-flash'?'DeepSeek Flash':route.label||route.model)+'（云端）':'无可用模型'}
 function modelRouteEditor(parent,stage){
  const active=activeHarnessRoute(state,stage);
- if(active){
-  const box=el('section',undefined,'route-editor');
-  box.append(el('h3','当前执行模型'),el('p',harnessRouteLabel(active)),
-   el('p','由家庭 Harness 执行。当前模型由 Harness 运行配置指定。','muted'));
-  parent.append(box);
-  return;
- }
- const routeStage=stage==='video'?'vision':stage,settings=cfg('pipeline'),catalog=householdModelCatalog().filter(m=>modelSupportsStage(m,routeStage));let entries=modelUniqueRoutes(structuredClone(settings.stagesByNode?.[state.id]?.[routeStage]||settings.stages?.[routeStage]||(routeStage==='task'?(settings.stagesByNode?.[state.id]?.deep||settings.stages?.deep||settings.stages?.fast):null)||[]));const box=el('section',undefined,'route-editor');parent.append(box);
- function paint(){box.replaceChildren();const head=el('div',undefined,'route-editor-heading');head.append(el('h3','模型优先级'),btn('恢复推荐顺序',()=>{entries=catalog.filter(m=>m.kind!=='agent'&&!m.protocol?.startsWith('xiaoyun-')).filter(m=>routeStage!=='archive'||!['qwen-deep','deepseek-deep'].includes(m.id)).sort((a,b)=>modelPriority(routeStage,a)-modelPriority(routeStage,b)||modelDisplayLabel(a).localeCompare(modelDisplayLabel(b))).map(m=>({...modelRouteValue(m),catalogId:m.id}));paint()}));box.append(head,el('p','按顺序尝试模型。云端模型由当前终端直接请求；本地模型按来源终端调用。','muted'));
+ if(active)parent.append(el('p','当前执行模型　'+harnessRouteLabel(active),'muted'));
+ const routeStage=stage==='video'?'vision':stage,settings=cfg('pipeline'),catalog=(active?.options?.map(m=>({...modelRouteValue(m),key:modelIdentityKey(m)}))||householdModelCatalog()).filter(m=>modelSupportsStage(m,routeStage)&&(!active||routeStage!=='vision'||m.inputs?.includes('image')));let entries=modelUniqueRoutes(structuredClone((active&&(settings.harnessStages?.[routeStage]||active.routes))||settings.stagesByNode?.[state.id]?.[routeStage]||settings.stages?.[routeStage]||(routeStage==='task'?(settings.stagesByNode?.[state.id]?.deep||settings.stages?.deep||settings.stages?.fast):null)||[]));const box=el('section',undefined,'route-editor');parent.append(box);
+ function paint(){box.replaceChildren();const head=el('div',undefined,'route-editor-heading');head.append(el('h3','模型优先级'),btn('恢复推荐顺序',()=>{entries=catalog.filter(m=>m.kind!=='agent'&&!m.protocol?.startsWith('xiaoyun-')).filter(m=>routeStage!=='archive'||!['qwen-deep','deepseek-deep'].includes(m.id)).sort((a,b)=>active?(Number(b.model==='deepseek-flash')-Number(a.model==='deepseek-flash')||modelDisplayLabel(a).localeCompare(modelDisplayLabel(b))):(modelPriority(routeStage,a)-modelPriority(routeStage,b)||modelDisplayLabel(a).localeCompare(modelDisplayLabel(b)))).map(m=>({...modelRouteValue(m),catalogId:m.id}));paint()}));box.append(head,el('p','按顺序尝试模型。云端模型由当前终端直接请求；本地模型按来源终端调用。','muted'));
  entries.forEach((entry,index)=>{const row=el('div',undefined,'route-row'),select=el('select');select.setAttribute('aria-label','第'+(index+1)+'优先模型');const match=catalog.find(m=>modelRouteMatches(m,entry)),placeholder=el('option',match?'请选择具体模型':entry.model?modelDisplayLabel(entry):({self:'本机默认模型',local:'本机默认模型',peer:'其他在线终端',pool:'组网自动选择'})[entry.kind]||'请选择具体模型');placeholder.value='';placeholder.disabled=!!match;placeholder.hidden=!!match;select.append(placeholder);for(const m of catalog){const o=el('option',modelDisplayLabel(m));o.value=m.key;select.append(o)}select.value=catalog.find(m=>modelRouteMatches(m,entry))?.key||'';select.onchange=()=>{const m=catalog.find(m=>m.key===select.value);if(m){entries[index]={...modelRouteValue(m),catalogId:m.id};entries=modelUniqueRoutes(entries);paint()}};row.append(el('span',index===0?'首选':String(index+1),'route-priority'),select,btn('上移',()=>{if(index){[entries[index-1],entries[index]]=[entries[index],entries[index-1]];paint()}}),btn('下移',()=>{if(index<entries.length-1){[entries[index+1],entries[index]]=[entries[index],entries[index+1]];paint()}}),btn('移除',()=>{entries.splice(index,1);paint()}));box.append(row)});
- if(!catalog.length)box.append(el('p','暂时没有适用的已授权模型，请配置云端授权或连接本地模型终端。','muted'));const bar=toolbar();bar.append(btn('添加模型',()=>{const candidate=catalog.find(m=>!entries.some(e=>modelRouteMatches(e,m)));if(!candidate)return notify('所有适用模型都已加入');entries.push({...modelRouteValue(candidate),catalogId:candidate.id});paint()}),btn('保存优先级',async()=>{if(!entries.length||entries.some(e=>!genericModelRoute(e)&&(!e.model||!modelCloud(e)&&!e.node||!catalog.some(m=>modelRouteMatches(m,e)))))throw Error('请选择具体且适用于此节点的模型');entries=modelUniqueRoutes(entries);await api('configure',{key:'pipeline',value:routeStage==='asr'?{stagesByNode:{[state.id]:{[routeStage]:entries}}}:{stages:{[routeStage]:entries}},patch:true});notify('模型优先级已保存')},'primary'));box.append(bar)
+ if(!catalog.length)box.append(el('p','暂时没有适用的已授权模型，请配置云端授权或连接本地模型终端。','muted'));const bar=toolbar();bar.append(btn('添加模型',()=>{const candidate=catalog.find(m=>!entries.some(e=>modelRouteMatches(e,m)));if(!candidate)return notify('所有适用模型都已加入');entries.push({...modelRouteValue(candidate),catalogId:candidate.id});paint()}),btn('保存优先级',async()=>{if(!entries.length||entries.some(e=>!genericModelRoute(e)&&(!e.model||!modelCloud(e)&&!e.node||!catalog.some(m=>modelRouteMatches(m,e)))))throw Error('请选择具体且适用于此节点的模型');entries=modelUniqueRoutes(entries);await api('configure',{key:'pipeline',value:active?{harnessStages:{[routeStage]:entries}}:routeStage==='asr'?{stagesByNode:{[state.id]:{[routeStage]:entries}}}:{stages:{[routeStage]:entries}},patch:true});notify('模型优先级已保存')},'primary'));box.append(bar)
  }paint()
 }
 

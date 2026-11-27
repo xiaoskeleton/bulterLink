@@ -142,8 +142,9 @@ export class Agent {
   let ticket;
   const started=Date.now();
   try {
-   ticket=await this.n.modelLimits.reserve(archive?'archive':'task',Math.ceil((prompt.length+current.content.length)/2)+2500);
-   const payload={tools,call,content:[{type:'text',text:prompt+'\n当前任务：\n'+current.content}]};
+   const stage=archive?'archive':'task',tokenEstimate=Math.ceil((prompt.length+current.content.length)/2)+2500;
+   ticket=await this.n.modelLimits.reserve(stage,tokenEstimate);
+   const payload={stage,tokenEstimate,tools,call,content:[{type:'text',text:prompt+'\n当前任务：\n'+current.content}]};
    if(archive)runtime=await this.n.householdHarness.run(kind,payload);
    else {
     const previous=this.harnessUserTail||Promise.resolve();
@@ -152,10 +153,10 @@ export class Agent {
     runtime=await pending;
    }
   }finally{
-   await this.n.modelLimits.finish(ticket,runtime?.usage);
+   await this.n.modelLimits.finish(ticket,runtime?.fallback?undefined:runtime?.usage);
    if(!archive)this.n.harnessVideo.endUser();
    if(ticket)this.n.record('model_call',{stage:archive?'archive':'task',capability:'model',
-    model:this.n.householdHarness.model(),status:runtime?.reason==='end_turn'?'ok':'error',
+    model:runtime?.model||this.n.householdHarness.model(),status:runtime?.reason==='end_turn'?'ok':'error',
     call_id:ctx.turn,elapsed_ms:Date.now()-started,usage:runtime?.usage||{}});
   }
   if(runtime.reason!=='end_turn')throw Error('Harness 任务未完成：'+runtime.reason);
