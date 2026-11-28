@@ -134,16 +134,13 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
    val watch=stillnessClip(f)
    if(harnessHost!=null){
     val selected=watch?:openEventReviewClip(f.time,focuses.isNotEmpty())?:gate.push(scored,gatePolicy,focuses.isNotEmpty())?:continue
-    val frames=JSONArray()
-    listOfNotNull(selected.frames.firstOrNull(),selected.frames.lastOrNull()).distinctBy{it.time}.forEach{
-     frames.put(JSONObject().put("time",it.time).put("jpeg",android.util.Base64.encodeToString(it.jpeg,android.util.Base64.NO_WRAP)))
-    }
-    if(frames.length()>0){
-     val payload=JSONObject().put("camera",feed.sourceId).put("frames",frames).put("reason",selected.reason)
-     node.pool.submit{runCatching{node.http(harnessHost.getString("url")+"/resource",
-      JSONObject().put("capability","capture.harness.candidates").put("payload",payload),node.key())}
-      .onFailure{android.util.Log.w("HarnessVideo","Unable to forward frame candidates",it)}}
-    }
+    val candidate=selected.frames.lastOrNull()?:continue
+    val frames=JSONArray().put(JSONObject().put("time",candidate.time)
+     .put("jpeg",android.util.Base64.encodeToString(candidate.jpeg,android.util.Base64.NO_WRAP)))
+    val payload=JSONObject().put("camera",feed.sourceId).put("frames",frames).put("reason",selected.reason)
+    node.pool.submit{runCatching{node.http(harnessHost.getString("url")+"/resource",
+     JSONObject().put("capability","capture.harness.candidates").put("payload",payload),node.key())}
+     .onFailure{android.util.Log.w("HarnessVideo","Unable to forward frame candidate",it)}}
     continue
    }
    val clip=watch?:reviewedFrameClip(f,baseThreshold,screenRegion,layout,luma,attentionScale)?:openEventReviewClip(f.time,focuses.isNotEmpty())?:gate.push(scored,gatePolicy,focuses.isNotEmpty())?:(if(!reviewedFrameGate.hasReference)activitySettledClip(f.time)else null)?:continue

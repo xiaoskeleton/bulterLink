@@ -79,9 +79,10 @@ export class HarnessVideoReview {
     throw Error('候选帧时间或图片无效');
   }
   const media={sourceId:camera,ring:[]};
-  for(const frame of frames)await this.add(media,frame,frameName(camera,frame.time),[]);
+  const frame=frames.reduce((latest,item)=>item.time>=latest.time?item:latest);
+  await this.add(media,frame,frameName(camera,frame.time),[]);
   if(['open_event_review','stillness_review'].includes(reason)){
-   const at=frames.at(-1).time;
+   const at=frame.time;
    this.queue.trigger({id:camera+':'+at,kind:'review',at,camera,reason});
    this.save();
   }
@@ -97,15 +98,13 @@ export class HarnessVideoReview {
     openEvents:clip.openEvents,stillness:clip.stillness});
    this.save();
   }
-  const frames=clip.frames.filter(f=>f.jpeg);
-  const consider=frames.length>1?[frames[0],frames.at(-1)]:frames;
-  for(const frame of consider){
-   const id=frameName(camera,frame.time);
-   if(this.reading.has(id))continue;
-   this.reading.add(id);
-   void this.add(media,frame,id,attentions).catch(error=>this.n.log('harness_video_frame',error.message))
-    .finally(()=>this.reading.delete(id));
-  }
+  const frame=clip.frames.findLast(frame=>frame.jpeg);
+  if(!frame)return;
+  const id=frameName(camera,frame.time);
+  if(this.reading.has(id))return;
+  this.reading.add(id);
+  void this.add(media,frame,id,attentions).catch(error=>this.n.log('harness_video_frame',error.message))
+   .finally(()=>this.reading.delete(id));
  }
 
  async add(media,frame,id,attentions){

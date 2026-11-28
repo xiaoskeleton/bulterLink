@@ -1451,7 +1451,8 @@ final class MeshNode {
         } ?? live.first(where: {
             $0.1.resources["ios_capture_analysis"] as? Bool == true && $0.1.resources["vision"] as? Bool == true
         })) else { return false }
-        let payload: Fields = ["start_ms":from,"end_ms":to,"reason":reason,"frames":frames.map{
+        let candidates = peer.1.resources["harness_video_coordinator"] as? Bool == true ? Array(frames.suffix(1)) : frames
+        let payload: Fields = ["start_ms":from,"end_ms":to,"reason":reason,"frames":candidates.map{
             ["time_ms":$0.time,"jpeg":$0.jpeg.base64EncodedString(),"score":$0.difference]
         }]
         do {
