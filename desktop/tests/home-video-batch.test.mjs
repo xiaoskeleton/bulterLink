@@ -67,6 +67,24 @@ test('claims and restored oversized batches preserve remaining frames without ex
  assert.deepEqual(rest.frames.map(f=>f.at),[15,16,17,18,19,20,21,22]);
 });
 
+test('closed windows roll a thirty-second merge wait capped by the oldest window',()=>{
+ const windowFrame=(id,at,camera)=>({...frame(id,at,camera),window:{id}});
+ const queue=new HomeVideoBatch();
+ queue.add(windowFrame('a',1,'room-a'),1000);
+ assert.equal(queue.ready(30999),null);
+ queue.add(windowFrame('b',2,'room-b'),29000);
+ assert.equal(queue.ready(31000),null);
+ assert.equal(queue.ready(59000),'window_wait');
+ const saved=new HomeVideoBatch(JSON.parse(JSON.stringify(queue.snapshot())));
+ assert.equal(saved.claim('mixed',59000).frames.length,2);
+
+ const long=new HomeVideoBatch();
+ long.add(windowFrame('old',10,'room-a'),1000);
+ long.add(windowFrame('recent',20,'room-a'),DEFAULT_INTERVAL-1000);
+ assert.equal(long.ready(DEFAULT_INTERVAL),null);
+ assert.equal(long.ready(DEFAULT_INTERVAL+1000),'interval');
+});
+
 test('local movement keeps its own frame, while duplicate-only windows still expire', () => {
  const queue = new HomeVideoBatch();
  const changed = [...luma];

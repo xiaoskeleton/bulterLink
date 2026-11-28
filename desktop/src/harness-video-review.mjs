@@ -49,7 +49,10 @@ export class HarnessVideoReview {
  constructor(node) {
   this.n=node;
   const config=node.store.value('config/harness_video',{});
-  this.queue=new batches.HomeVideoBatch(node.store.meta(key,undefined),{limit:config.limit,interval:config.interval_ms});
+  this.queue=new batches.HomeVideoBatch(node.store.meta(key,undefined),{
+   limit:Math.min(config.limit??batches.DEFAULT_LIMIT,batches.DEFAULT_LIMIT),
+   interval:Math.min(config.interval_ms??batches.DEFAULT_INTERVAL,batches.DEFAULT_INTERVAL)
+  });
   this.path=path.join(node.root,'frames');
   this.suppression=new suppression.KeyframeSuppression(visual.visualScore);
   this.reading=new Set();

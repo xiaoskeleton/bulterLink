@@ -2,7 +2,8 @@
 (function () {
   const DEFAULT_LIMIT = 15;
   const MAX_BATCH_IMAGES = 20;
-  const DEFAULT_INTERVAL = 30 * 60 * 1000;
+  const DEFAULT_INTERVAL = 20 * 60 * 1000;
+  const WINDOW_WAIT = 30 * 1000;
   const WIDTH = 64;
   const HEIGHT = 36;
 
@@ -43,6 +44,8 @@
       this.pending = saved?.pending || null;
       this.pendingGroups = saved?.pendingGroups || [];
       this.pendingOpenedAt = saved?.pendingOpenedAt ?? null;
+      for(const group of this.groups)group.receivedAt ??= this.openedAt ?? group.representative.at;
+      for(const group of this.pendingGroups)group.receivedAt ??= this.pendingOpenedAt ?? group.representative.at;
       if (this.pending?.frames.length > this.limit) {
         const kept = new Set(this.pending.frames.slice(0, this.limit).map(frame => frame.id));
         this.groups = [...this.pendingGroups.filter(group => !kept.has(group.representative.id)), ...this.groups];
@@ -64,7 +67,7 @@
         match.occurrences.push(occurrence(frame));
         if (compareFrames(frame, match.representative) < 0) match.representative = frame;
       }
-      else this.groups.push({ representative: frame, occurrences: [occurrence(frame)] });
+      else this.groups.push({ representative: frame, occurrences: [occurrence(frame)], receivedAt });
       this.openedAt ??= receivedAt;
       return true;
     }
@@ -82,7 +85,9 @@
       if (!this.groups.length) return null;
       if (this.interrupts.some(signal => signal.kind === 'user')) return 'user';
       if (this.groups.length >= this.limit) return 'capacity';
-      return now - this.openedAt >= interval ? 'interval' : null;
+      if(now-this.openedAt>=interval)return 'interval';
+      const lastWindowAt=this.groups.reduce((last,group)=>group.representative.window?Math.max(last,group.receivedAt):last,-Infinity);
+      return Number.isFinite(lastWindowAt)&&now-lastWindowAt>=WINDOW_WAIT?'window_wait':null;
     }
 
     claim(id, now, interval = this.interval) {
@@ -98,7 +103,7 @@
       this.pendingGroups = selected;
       this.pendingOpenedAt = this.openedAt;
       this.interrupts = [];
-      if (!this.groups.length) this.openedAt = null;
+      this.openedAt=this.groups.length?this.groups.reduce((oldest,group)=>Math.min(oldest,group.receivedAt),Infinity):null;
       return this.pending;
     }
 
@@ -118,7 +123,7 @@
       this.interrupts = [...this.pending.signals, ...this.interrupts];
       this.complete(id);
       for (const group of newer) {
-        for (const row of group.occurrences) this.add({ ...group.representative, ...row });
+        for (const row of group.occurrences) this.add({ ...group.representative, ...row },group.receivedAt);
       }
       return true;
     }
