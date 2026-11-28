@@ -393,7 +393,7 @@ async function showVideoEventLifecycle(row){
    const fragment=document.createDocumentFragment();
    for(const item of nodes){
     const node=el('li',undefined,'event-lifecycle-node'),meta=el('div',undefined,'life-meta');
-    meta.append(el('time',recordTimestamp(item.at)),el('span',lifecyclePhases[item.phase]||(item.phase==='context'?'情境变化':'记录')));
+    meta.append(el('time',recordTimestamp(item.at)),el('span',item.closure_reason==='manual'?'手动结束':lifecyclePhases[item.phase]||(item.phase==='context'?'情境变化':'记录')));
     const badge=eventImportanceBadge(item.importance||'unrated');if(badge)meta.append(badge);
     if(item.room&&item.room!=='未设置房间')meta.append(el('span',item.room));
     node.append(meta);
@@ -478,7 +478,15 @@ function lifeActivityCard(row){
  }
  return card;
 }
-async function lifeEventsPage(main){
+function lifeTimelineFrom(){
+ const now=new Date();now.setSeconds(0,0);return new Date(+now-7*86400000).toISOString();
+}
+function prefetchLifeTimeline(){
+ const from=lifeTimelineFrom(),promise=Promise.resolve().then(()=>api('events.activities',{kind:'life_activity',from,limit:20}))
+  .then(data=>({data}),error=>({error}));
+ return {from,promise};
+}
+async function lifeEventsPage(main,initialTimeline){
  const shell=el('section',undefined,'records-workspace records-life');main.append(shell);
  const list=el('div',undefined,'life-timeline'),more=scrollMore(()=>loadSummary()),status=el('p','','muted');
  const summaryImportance=eventImportanceSelect();
@@ -506,32 +514,59 @@ async function lifeEventsPage(main){
   }
  }
  const timeline=el('section',undefined,'record-life-panel'),chooser=el('select',undefined,'event-filter-select'),records=el('div'),timelineStatus=el('p','','muted'),lookup=el('div',undefined,'record-life-search'),search=el('input'),result=el('p','','muted');search.placeholder='查找成员、宠物或物品';search.setAttribute('aria-label','查找最后所见');lookup.append(search,btn('查找',async()=>{const r=await api('life.find',{query:search.value.trim()});const x=r.latest;result.textContent=x?`最后在 ${x.room||'未知房间'}${x.position?' · '+x.position:''} 看见 · ${new Date(x.at).toLocaleString(window.interfaceLanguage.language(),{hour12:false})}`:'目前没有可靠的观察记录'}));
- const now=new Date();now.setSeconds(0,0);const from=new Date(+now-7*86400000).toISOString();
+ const from=initialTimeline?.from||lifeTimelineFrom();
  for(const [key,label] of [['life_activity','活动事件'],['life_journey','跨房间观察']]){
   const option=el('option',label);option.value=key;chooser.append(option);
  }
  chooser.setAttribute('aria-label','时间线类别');
  const room=eventRoomSelect(),importance=eventImportanceSelect();
- let before=null,revision=0;
+ let before=null,revision=0,paged=false,inFlight=null;
+ const cards=new Map();
  const next=scrollMore(()=>loadTimeline());next.hidden=true;
- async function loadTimeline(){
-  const rev=revision;next.disabled=true;timeline.setAttribute('aria-busy','true');
-  if(!before)timelineStatus.textContent='正在读取生活事件…';
+ async function loadTimeline({fresh=false}={}){
+  const rev=revision;
+  if(inFlight===rev)return;
+  inFlight=rev;
+  const cursor=fresh?null:before;
+  next.disabled=true;timeline.setAttribute('aria-busy','true');
+  if(!fresh&&!cursor)timelineStatus.textContent='正在读取生活事件…';
   try{
-   const data=await api('events.activities',{kind:chooser.value,room:room.value,importance:importance.value,from,limit:20,before});
+   const first=initialTimeline;initialTimeline=null;
+   let data;
+   if(first){const result=await first.promise;if(result.error)throw result.error;data=result.data;}
+   else data=await api('events.activities',{kind:chooser.value,room:room.value,importance:importance.value,from,limit:20,before:cursor});
    if(rev!==revision)return;
    lifeRoomFilter(room,data.rooms||[]);next.textContent=SCROLL_MORE_LABEL;
-   const page=document.createDocumentFragment();
-   for(const row of data.records||[])page.append(lifeActivityCard(row));
+   const seen=new Set(),page=document.createDocumentFragment();
+   let firstNode=records.firstElementChild;
+   for(const row of data.records||[]){
+    const key=row.activity_group||row.source_key,signature=JSON.stringify(row);
+    seen.add(key);
+    let item=cards.get(key);
+    if(item?.signature!==signature){
+     const node=lifeActivityCard(row);
+     if(item?.node===firstNode)firstNode=node;
+     item?.node.replaceWith(node);
+     item={node,signature};cards.set(key,item);
+    }
+    if(fresh){
+     if(item.node!==firstNode)records.insertBefore(item.node,firstNode);
+     firstNode=item.node.nextElementSibling;
+    }else if(!item.node.parentElement)page.append(item.node);
+   }
+   if(fresh&&!paged)for(const [key,item] of cards)if(!seen.has(key)){
+    item.node.remove();cards.delete(key);
+   }
    records.append(page);
-   before=data.before||null;next.hidden=!data.has_more;
+   if(cursor)paged=true;
+   if(!fresh||!paged){before=data.before||null;next.hidden=!data.has_more;}
    timelineStatus.textContent=records.childNodes.length?'':data.index_ready===false?'生活事件索引正在更新。':'近七天暂无符合条件的记录。';
   }catch(e){
-   if(rev===revision){timelineStatus.textContent=e.message;next.textContent=SCROLL_MORE_LABEL;next.hidden=false;}
-  }finally{if(rev===revision){next.disabled=false;timeline.removeAttribute('aria-busy')}}
+   if(rev===revision&&!fresh){timelineStatus.textContent=e.message;next.textContent=SCROLL_MORE_LABEL;next.hidden=false;}
+  }finally{if(rev===revision){inFlight=null;next.disabled=false;timeline.removeAttribute('aria-busy')}}
  }
  function resetTimeline(){
-  revision++;before=null;next.hidden=true;next.textContent=SCROLL_MORE_LABEL;records.replaceChildren();loadTimeline();
+  revision++;before=null;paged=false;next.hidden=true;next.textContent=SCROLL_MORE_LABEL;cards.clear();records.replaceChildren();loadTimeline();
  }
  chooser.onchange=()=>{lifeRoomFilter(room,[]);resetTimeline()};room.onchange=importance.onchange=resetTimeline;
  const filter=el('div',undefined,'record-life-tools');filter.append(chooser,room,importance,lookup);
@@ -542,6 +577,7 @@ async function lifeEventsPage(main){
  const {addTab,activate}=detailTabs(tabHost,{label:'生活事件',prefix:'life-record',className:'terminal-detail-tabs record-life-nav'});
  addTab('timeline','家庭时间线',panel=>{panel.append(timeline);return loadTimeline()});
  addTab('summary','生活摘要',panel=>{panel.append(summary);return loadSummary()});activate(0);
+ window.refreshLifeTimeline=()=>{if(shell.isConnected&&!document.hidden&&!timeline.parentElement?.hidden)void loadTimeline({fresh:true})};
 }
 function settingsPage(main,s){
  const list=el('div',undefined,'settings-overview');
