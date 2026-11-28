@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import core from '../../app/src/main/assets/core/home-video-batch.js';
 import sampling from '../../app/src/main/assets/core/video-sampling.js';
+import suppression from '../../app/src/main/assets/core/keyframe-suppression.js';
 import meshRules from '../../app/src/main/assets/core/mesh-rules.js';
 import {cameraEvidence} from '../src/camera-evidence.mjs';
 import {reviewPreview, ffmpeg} from '../src/video-tools.mjs';
@@ -13,6 +14,24 @@ const {HomeVideoBatch, DEFAULT_INTERVAL} = core;
 const luma = Array(64 * 36).fill(100);
 const frame = (id, at, camera = 'camera-1', pose = 1, signature = luma) =>
  ({id, at, camera, pose, signature, room: '书房', device: 'Mate 30', original: 'original/' + id, before: 'before/' + id});
+
+test('repeated motion suppresses a camera locally and recovers after quiet', () => {
+ const gate=new suppression.KeyframeSuppression((before,after,width,mask,earlier,changed)=>{
+  for(let row=0;row<3;row++)changed.fill(1,row*width,row*width+8);
+  return .06;
+ });
+ const input={pose:1,signature:luma,threshold:.02};
+ const first=gate.inspect('living',{...input,at:1000});
+ assert.equal(first.keep,true);
+ gate.accept(first);
+ const second=gate.inspect('living',{...input,at:2000,before:luma});
+ assert.equal(second.keep,true);
+ gate.accept(second);
+ assert.equal(gate.inspect('living',{...input,at:3000,before:luma}).keep,false);
+ assert.equal(gate.inspect('bedroom',{...input,at:3000,before:luma}).keep,true);
+ assert.equal(gate.inspect('living',{...input,at:4000,before:luma,priority:true}).keep,true);
+ assert.equal(gate.inspect('living',{...input,at:180000,before:luma}).keep,true);
+});
 
 test('whole-home capacity counts only distinct camera/pose representatives', () => {
  const queue = new HomeVideoBatch();

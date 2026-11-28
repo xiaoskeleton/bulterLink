@@ -2,6 +2,8 @@ import path from 'node:path';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {createHash,randomUUID} from 'node:crypto';
 import batches from '../../app/src/main/assets/core/home-video-batch.js';
+import suppression from '../../app/src/main/assets/core/keyframe-suppression.js';
+import visual from '../../app/src/main/assets/core/visual-gate.js';
 import videoRules from '../../app/src/main/assets/core/mesh-rules.js';
 import {reviewPreview,reviewSignature} from './video-tools.mjs';
 import {monitorRules} from './stillness-watch.mjs';
@@ -44,6 +46,7 @@ export class HarnessVideoReview {
   const config=node.store.value('config/harness_video',{});
   this.queue=new batches.HomeVideoBatch(node.store.meta(key,undefined),{limit:config.limit,interval:config.interval_ms});
   this.path=path.join(node.root,'frames');
+  this.suppression=new suppression.KeyframeSuppression(visual.visualScore);
   this.reading=new Set();
   this.remoteMedia=new Map();
   this.foreground=0;
@@ -80,8 +83,9 @@ export class HarnessVideoReview {
   }
   const media={sourceId:camera,ring:[]};
   const frame=frames.reduce((latest,item)=>item.time>=latest.time?item:latest);
-  await this.add(media,frame,frameName(camera,frame.time),[]);
-  if(['open_event_review','stillness_review'].includes(reason)){
+  const forced=['open_event_review','stillness_review'].includes(reason);
+  await this.add(media,frame,frameName(camera,frame.time),[],forced||reason==='attention_visual_change');
+  if(forced){
    const at=frame.time;
    this.queue.trigger({id:camera+':'+at,kind:'review',at,camera,reason});
    this.save();
@@ -103,24 +107,33 @@ export class HarnessVideoReview {
   const id=frameName(camera,frame.time);
   if(this.reading.has(id))return;
   this.reading.add(id);
-  void this.add(media,frame,id,attentions).catch(error=>this.n.log('harness_video_frame',error.message))
+  void this.add(media,frame,id,attentions,forced).catch(error=>this.n.log('harness_video_frame',error.message))
    .finally(()=>this.reading.delete(id));
  }
 
- async add(media,frame,id,attentions){
+ async add(media,frame,id,attentions,forced=false){
   const data=Buffer.from(frame.jpeg,'base64');
   const signature=frame.luma||await reviewSignature(this.n.project,data);
   if(!this.enabled())return;
   const camera=media.sourceId,pose=this.n.store.value('scene/pose/'+camera,{})?.revision||0;
+  const source=this.n.inputs.source(camera);
+  const before=media.ring.findLast(x=>x.time<frame.time);
+  const after=media.ring.find(x=>x.time>frame.time);
+  const video=this.n.store.value('config/video',{});
+  const decision=this.suppression.inspect(camera,{at:frame.time,pose,signature,before:before?.luma,
+   threshold:video.cameras?.[camera]?.changeThreshold??video.changeThreshold??.02,
+   priority:forced||attentions.length>0});
+  if(!decision.keep)return;
   mkdirSync(this.path,{recursive:true});
   writeFileSync(path.join(this.path,id),data);
-  const source=this.n.inputs.source(camera);
-  const before=media.ring.filter(x=>x.time<frame.time).at(-1);
-  const after=media.ring.find(x=>x.time>frame.time);
+  const previousGroupCount=this.queue.groups.length;
   if(this.queue.add({camera,id,at:frame.time,pose,room:source?.room||this.n.domain.room(camera),
    device:source?.name||this.n.domain.terminalName(camera),original:id,signature:[...signature],
    before:before?{camera,at_ms:before.time}:null,after:after?{camera,at_ms:after.time}:null,
-   attention:attentions?.length>0},Date.now()))this.save();
+   attention:attentions?.length>0},Date.now())){
+   if(this.queue.groups.length>previousGroupCount)this.suppression.accept(decision);
+   this.save();
+  }
  }
 
  async beginUser(){
