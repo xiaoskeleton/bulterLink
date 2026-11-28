@@ -56,8 +56,8 @@
       if (!frame.id || !frame.camera || !Number.isFinite(frame.at) || !frame.original) return false;
       if (this.groups.some(group => group.occurrences.some(row => row.id === frame.id)) ||
           this.pending?.frames.some(group => group.occurrences.some(row => row.id === frame.id))) return false;
-      const match = this.groups.find(group =>
-        group.representative.camera === frame.camera &&
+      const match = !frame.window && this.groups.find(group =>
+        !group.representative.window && group.representative.camera === frame.camera &&
         group.representative.pose === frame.pose &&
         similarPreview(group.representative.signature, frame.signature));
       if (match) {

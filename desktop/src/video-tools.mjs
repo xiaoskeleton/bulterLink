@@ -25,6 +25,18 @@ export async function reviewPreview(project, file) {
  return stdout;
 }
 
+export async function windowPreview(project,images){
+ const cmd=executeFile(ffmpeg(project),['-v','error','-f','image2pipe','-c:v','mjpeg','-i','pipe:0',
+  '-vf','scale=532:300:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=532:300:(ow-iw)/2:(oh-ih)/2,setsar=1,tile=3x3,pad=1600:900:0:0',
+  '-frames:v','1','-q:v','4','-f','image2pipe','-vcodec','mjpeg','pipe:1'],
+  {encoding:'buffer',windowsHide:true,maxBuffer:2*1024*1024,timeout:15000});
+ cmd.child.stdin.on('error',()=>{});
+ cmd.child.stdin.end(Buffer.concat(images));
+ const {stdout}=await cmd;
+ if(stdout.length<4||stdout.readUInt16BE()!==0xffd8)throw Error('变化窗口拼图生成失败');
+ return stdout;
+}
+
 export function reviewSignature(project, image) {
  return frameConvert(project,image,'scale=64:36,format=gray',['-f','rawvideo']);
 }

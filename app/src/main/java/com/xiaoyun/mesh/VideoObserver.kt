@@ -135,7 +135,7 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
    if(harnessHost!=null){
     val selected=watch?:openEventReviewClip(f.time,focuses.isNotEmpty())?:gate.push(scored,gatePolicy,focuses.isNotEmpty())?:continue
     val candidate=selected.frames.lastOrNull()?:continue
-    val frames=JSONArray().put(JSONObject().put("time",candidate.time)
+    val frames=JSONArray().put(JSONObject().put("time",candidate.time).put("score",candidate.score.coerceIn(0.0,1.0))
      .put("jpeg",android.util.Base64.encodeToString(candidate.jpeg,android.util.Base64.NO_WRAP)))
     val payload=JSONObject().put("camera",feed.sourceId).put("frames",frames).put("reason",selected.reason)
     node.pool.submit{runCatching{node.http(harnessHost.getString("url")+"/resource",

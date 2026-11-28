@@ -5,7 +5,8 @@ import batches from '../../app/src/main/assets/core/home-video-batch.js';
 import suppression from '../../app/src/main/assets/core/keyframe-suppression.js';
 import visual from '../../app/src/main/assets/core/visual-gate.js';
 import videoRules from '../../app/src/main/assets/core/mesh-rules.js';
-import {reviewPreview,reviewSignature} from './video-tools.mjs';
+import {reviewPreview,reviewSignature,windowPreview} from './video-tools.mjs';
+import {MotionWindow,WINDOW_QUIET} from './motion-window.mjs';
 import {monitorRules} from './stillness-watch.mjs';
 import {activeVideoEvents,applyVideoEvents,markVideoEventReview} from './video-event-lifecycle.mjs';
 import {parseAnalysis,briefPreviousAnalysis,routineVideoPrompt} from './video-analysis.mjs';
@@ -14,11 +15,15 @@ import {estimateModelTokens} from './model-limits.mjs';
 
 const stamp=ms=>new Date(ms).toISOString();
 const key='harness-video-batch';
+const windowsKey='harness-video-open-windows';
 const readTools=new Set(['read_camera_frames','query_household_events','read_entity_profile','read_entity_relation',
  'query_entity_relations','read_event_evidence','read_context','read_events','read_scene_baseline']);
 export const baselineReadTool={type:'function',function:{name:'read_scene_baseline',
  description:'按机位读取已保存的场景基准，包括区域、空间设置和证据引用。需要核对陈设时再查询。',
  parameters:{type:'object',properties:{camera:{type:'string'}},required:['camera'],additionalProperties:false}}};
+const tilesOf=frame=>frame.tiles||[frame];
+const numberedTiles=batch=>batch.frames.flatMap(frame=>tilesOf(frame).map(tile=>({...tile,camera:frame.camera})))
+ .map((tile,index)=>({...tile,index:index+1}));
 const frameName=(camera,at)=>createHash('sha256').update(camera+':'+at).digest('hex').slice(0,24)+'.jpg';
 
 export function parseHomeVideoReports(reply,cameras){
@@ -49,6 +54,9 @@ export class HarnessVideoReview {
   this.suppression=new suppression.KeyframeSuppression(visual.visualScore);
   this.reading=new Set();
   this.remoteMedia=new Map();
+  this.windows=new Map(node.store.meta(windowsKey,[]).map(([camera,data])=>[camera,MotionWindow.restore(data)]));
+  this.continuations=new Map();
+  this.nextWindowSave=0;
   this.foreground=0;
  }
 
@@ -78,13 +86,14 @@ export class HarnessVideoReview {
   const now=Date.now();
   for(const frame of frames){
    if(!Number.isSafeInteger(frame.time)||frame.time>now+5000||frame.time<now-1800000||
-      typeof frame.jpeg!=='string'||frame.jpeg.length>800000||!frame.jpeg.startsWith('/9j/'))
+      typeof frame.jpeg!=='string'||frame.jpeg.length>800000||!frame.jpeg.startsWith('/9j/')||
+      frame.score!=null&&(!Number.isFinite(frame.score)||frame.score<0||frame.score>1))
     throw Error('候选帧时间或图片无效');
   }
   const media={sourceId:camera,ring:[]};
   const frame=frames.reduce((latest,item)=>item.time>=latest.time?item:latest);
   const forced=['open_event_review','stillness_review'].includes(reason);
-  await this.add(media,frame,frameName(camera,frame.time),[],forced||reason==='attention_visual_change');
+  await this.add(media,frame,frameName(camera,frame.time),[],forced||reason==='attention_visual_change',{local:false});
   if(forced){
    const at=frame.time;
    this.queue.trigger({id:camera+':'+at,kind:'review',at,camera,reason});
@@ -107,11 +116,13 @@ export class HarnessVideoReview {
   const id=frameName(camera,frame.time);
   if(this.reading.has(id))return;
   this.reading.add(id);
-  void this.add(media,frame,id,attentions,forced).catch(error=>this.n.log('harness_video_frame',error.message))
+  const local=media.ring.length>0;
+  const start=(clip.frames.find(frame=>frame.score>=clip.threshold)?.time??clip.start)-3000;
+  void this.add(media,frame,id,attentions,forced,{local,start,clip}).catch(error=>this.n.log('harness_video_frame',error.message))
    .finally(()=>this.reading.delete(id));
  }
 
- async add(media,frame,id,attentions,forced=false){
+ async add(media,frame,id,attentions,forced=false,{local=false,start,clip}={}){
   const data=Buffer.from(frame.jpeg,'base64');
   const signature=frame.luma||await reviewSignature(this.n.project,data);
   if(!this.enabled())return;
@@ -120,20 +131,71 @@ export class HarnessVideoReview {
   const before=media.ring.findLast(x=>x.time<frame.time);
   const after=media.ring.find(x=>x.time>frame.time);
   const video=this.n.store.value('config/video',{});
+  const priority=forced||attentions.length>0;
+  const ongoing=this.windows.get(camera);
+  if(ongoing&&!priority){
+   if(!ongoing.local){
+    const previous=ongoing.buckets.get(Math.floor((ongoing.lastSeen-ongoing.start)/3000));
+    const score=frame.score??visual.visualScore(previous?.signature,signature,64);
+    ongoing.observe(frame.time,1,.03);
+    this.windowsChanged=true;
+    this.sampleWindow(ongoing,{...frame,score},signature);
+   }
+   return;
+  }
+  const continuation=this.continuations.get(camera);
+  const carry=!priority&&continuation&&frame.time-continuation.end<WINDOW_QUIET;
   const decision=this.suppression.inspect(camera,{at:frame.time,pose,signature,before:before?.luma,
    threshold:video.cameras?.[camera]?.changeThreshold??video.changeThreshold??.02,
-   priority:forced||attentions.length>0});
-  if(!decision.keep)return;
-  mkdirSync(this.path,{recursive:true});
-  writeFileSync(path.join(this.path,id),data);
-  const previousGroupCount=this.queue.groups.length;
-  if(this.queue.add({camera,id,at:frame.time,pose,room:source?.room||this.n.domain.room(camera),
+   priority});
+  if(!decision.keep&&!carry)return;
+  const seed={camera,id,at:frame.time,pose,room:source?.room||this.n.domain.room(camera),
    device:source?.name||this.n.domain.terminalName(camera),original:id,signature:[...signature],
    before:before?{camera,at_ms:before.time}:null,after:after?{camera,at_ms:after.time}:null,
-   attention:attentions?.length>0},Date.now())){
-   if(this.queue.groups.length>previousGroupCount)this.suppression.accept(decision);
-   this.save();
+   attention:attentions.length>0};
+  mkdirSync(this.path,{recursive:true});
+  writeFileSync(path.join(this.path,id),data);
+  if(priority){
+   if(this.queue.add(seed,Date.now()))this.save();
+   return;
   }
+  this.continuations.delete(camera);
+  const window=new MotionWindow({id:randomUUID(),flowId:carry?continuation.flowId:undefined,seed,local,
+   start:carry?continuation.end:start});
+  this.windows.set(camera,window);
+  this.windowsChanged=true;
+  if(!carry)this.suppression.accept(decision);
+  const pre=local?media.ring.filter(candidate=>candidate.time>=window.start&&candidate.time<=frame.time):[];
+  for(const candidate of pre){
+   if(candidate.luma)this.sampleWindow(window,candidate,candidate.luma);
+   if(candidate.score>=clip?.threshold)window.lastMotion=Math.max(window.lastMotion,candidate.time);
+  }
+  this.sampleWindow(window,frame,signature);
+ }
+
+ sampleWindow(window,frame,signature){
+  if(!frame.jpeg||signature?.length!==2304)return;
+  const id=frameName(window.seed.camera,frame.time);
+  if(window.sample({id,at:frame.time,original:id,score:frame.score??0,signature:[...signature]}))
+   writeFileSync(path.join(this.path,id),Buffer.from(frame.jpeg,'base64'));
+ }
+
+ observeMotion(camera,frame,threshold){
+  const window=this.windows.get(camera);
+  if(!window?.local)return;
+  window.observe(frame.time,frame.score,threshold);
+  this.windowsChanged=true;
+  if(frame.score>=threshold)this.sampleWindow(window,frame,frame.luma);
+  this.finishWindow(camera,window,window.boundary(frame.time));
+ }
+
+ finishWindow(camera,window,boundary){
+  if(!boundary||this.windows.get(camera)!==window)return;
+  this.windows.delete(camera);
+  this.windowsChanged=true;
+  this.suppression.holdUntil(camera,boundary.end);
+  if(boundary.reason==='duration')this.continuations.set(camera,{end:boundary.end,flowId:window.flowId});
+  if(this.queue.add(window.result(boundary),Date.now()))this.save();
  }
 
  async beginUser(){
@@ -151,7 +213,15 @@ export class HarnessVideoReview {
  endUser(){if(this.foreground>0)this.foreground--;}
 
  tick(){
-  if(!this.enabled()||this.running||this.foreground||this.n.agent.active||this.reading.size||
+  if(!this.enabled())return;
+  const now=Date.now();
+  for(const [camera,window] of this.windows)this.finishWindow(camera,window,window.boundary(now));
+  if(this.windowsChanged&&now>=this.nextWindowSave){
+   this.n.store.setMeta(windowsKey,[...this.windows].map(([camera,window])=>[camera,window.snapshot()]));
+   this.nextWindowSave=now+15000;
+   this.windowsChanged=false;
+  }
+  if(this.running||this.foreground||this.n.agent.active||this.reading.size||
      this.n.store.value('config/model_runtime',{}).paused||this.n.modelLimits.trip('vision'))return;
   const batch=this.queue.pending||this.queue.claim(randomUUID(),Date.now());
   if(!batch||Date.now()<(this.retryAt||0))return;
@@ -171,7 +241,13 @@ export class HarnessVideoReview {
 
  async review(batch){
   const cameras=[...new Set([...batch.frames.map(f=>f.camera),...batch.signals.map(s=>s.camera).filter(Boolean)])];
-  const descriptions=batch.frames.map(({original,...frame},index)=>({...frame,frame_no:index+1}));
+  let nextNumber=1;
+  const descriptions=batch.frames.map(frame=>{
+   const {original,tiles,...metadata}=frame;
+   return {...metadata,frames:tilesOf(frame).map(tile=>({
+    frame_no:nextNumber++,at_ms:tile.at,original_ref:tile.id
+   }))};
+  });
   const props=cameras.map(camera=>{
    const latest=this.n.store.value('observations/latest/'+camera);
    const rules=monitorRules(this.n.store).filter(rule=>rule.enabled!==false&&(!rule.camera||rule.camera===camera));
@@ -181,19 +257,20 @@ export class HarnessVideoReview {
   });
   const text=routineVideoPrompt+'\n全屋批次的外层结构是 {"reports":[{"camera":"机位ID","analysis":{...}}]}。'+
    '每个 analysis 仍按上述事件规则输出。看到可记录的人物活动、状态变化或离场时，要给 event_operations。持续事件沿用已有ID，瞬间动作填 instant。'+
-   '人物、宠物、物品优先沿用相同事件里的身份。框按实际机位原画面坐标，frame_no 是本批全局编号。'+
-   'offset_ms 从对应机位本批第一帧起算。可调用 read_camera_frames 复核。\n';
+   '人物、宠物、物品优先沿用相同事件里的身份。框按选中画格内部的原摄像机坐标，frame_no 是每格标注的全局帧号。'+
+   'offset_ms 从对应机位本批最早窗口起点起算。格子按从左到右、自上到下排列。拼图是稀疏样本，不能把两格之间当作一直在做同一动作。可调用 read_camera_frames 按机位和时间复核。\n';
   const content=[{type:'text',text:text+JSON.stringify({frames:descriptions,cameras:props,
    signals:batch.signals,previous_batch:this.n.store.meta('harness-video-previous',null)})}];
   for(const [index,frame] of batch.frames.entries()){
-   const file=path.join(this.path,frame.original);
-   const preview=await reviewPreview(this.n.project,readFileSync(file));
-   content.push({type:'text',text:`F${index+1}｜${frame.room||'未分配'} · ${frame.device}｜${stamp(frame.at)}`},
+   const files=tilesOf(frame).map(tile=>readFileSync(path.join(this.path,tile.original)));
+   const preview=frame.window?await windowPreview(this.n.project,files):await reviewPreview(this.n.project,files[0]);
+   const labels=descriptions[index].frames.map(tile=>'F'+tile.frame_no+' '+stamp(tile.at_ms)).join(' / ');
+   content.push({type:'text',text:`${frame.room||'未分配'} · ${frame.device}｜${labels}`},
     {type:'image',mimeType:'image/jpeg',data:preview.toString('base64')});
   }
   if(this.preempt){this.queue.requeue(batch.id);this.save();return;}
   const tools=this.n.agent.tools('task');
-  const tokenEstimate=estimateModelTokens({content},'vision')+314*batch.frames.length+3200;
+  const tokenEstimate=estimateModelTokens({content},'vision')+batch.frames.reduce((count,frame)=>count+(frame.window?950:314),0)+3200;
   const start=Date.now(),ticket=await this.n.modelLimits.reserve('vision',tokenEstimate);
   let run, answer,rejectedBeforeModel=false;
   const call=async(name,args)=>{
@@ -236,14 +313,15 @@ export class HarnessVideoReview {
  async commit(batch,report){
   const camera=report.camera;
   const analysis=parseAnalysis(JSON.stringify(report.analysis),{eventReview:true,temporary:true});
-  const select=batch.frames.map((f,index)=>({...f,index:index+1})).filter(f=>f.camera===camera);
-  const time=select.at(-1)?.at??batch.at;
+  const sources=batch.frames.filter(frame=>frame.camera===camera);
+  const select=numberedTiles(batch).filter(frame=>frame.camera===camera).sort((a,b)=>a.at-b.at||a.index-b.index);
+  const time=sources.length?Math.max(...sources.map(frame=>frame.window?.end_ms??frame.at)):batch.at;
   markVideoEventReview(this.n.store,camera,time);
   if(analysis.no_change===true)return;
   let media=this.n.inputs.feeds.get(camera)?.media||this.n.iosCapture?.get(camera)?.media||this.remoteMedia.get(camera);
   if(camera===this.n.id)media=this.n.media;
   if(!media){media=new Media(this.n,camera);this.remoteMedia.set(camera,media);}
-  const start=select[0]?.at??time;
+  const start=sources.length?Math.min(...sources.map(frame=>frame.window?.start_ms??frame.at)):time;
   const map=new Map(select.map((f,i)=>[f.index,i+1]));
   for(const row of analysis.sightings||[]){
    row.frame_no=map.get(row.frame_no);

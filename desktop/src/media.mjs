@@ -85,6 +85,7 @@ this.fragments.push({text:commandText,speaker:structuredClone(person),start,end,
   motionPolicy={...gateConfig,changeThreshold:thresholds.global};
  }
  if(wholeHome){
+  this.n.harnessVideo.observeMotion(this.sourceId,input,motionPolicy.changeThreshold??.02);
   const review=this.stillnessClip(time)||this.openEventReviewClip(time,!!attentions.length);
   const clip=review||this.clipGate.push(input,motionPolicy,!!attentions.length);
   if(clip)this.n.harnessVideo.collect(clip,this,attentions);

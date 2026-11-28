@@ -42,6 +42,11 @@ class KeyframeSuppression {
   return {keep:adjusted>=threshold*1.5*state.level,state,tiles:changed<=PIXELS*.45?tiles:null};
  }
 
+ holdUntil(camera,end){
+  const state=this.cameras.get(camera);
+  if(state)state.at=Math.max(state.at,end);
+ }
+
  accept({state,tiles}){
   if(!state)return;
   state.level=Math.min(3,state.level*1.25);
