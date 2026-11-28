@@ -14,6 +14,12 @@ class HistoryProjection(val db:SQLiteDatabase,context:Context){
   val messages=JSONArray(reader.readText())
   (0 until messages.length()).map(messages::getString).toSet()
  }
+ private val cameraOfflineMessages=context.assets.open("core/camera-offline-messages.json").bufferedReader().use{reader->
+  val messages=JSONArray(reader.readText())
+  (0 until messages.length()).map(messages::getString)
+ }
+ private fun cameraOffline(kind:String,camera:String,message:String)=
+  kind=="input_error"&&camera.startsWith("xiaomi-camera-")&&cameraOfflineMessages.any{message.contains(it,true)}
  @Volatile var ready=false;private set
  @Volatile var indexed=0;private set
  @Volatile var failure="";private set
@@ -26,19 +32,24 @@ class HistoryProjection(val db:SQLiteDatabase,context:Context){
    generateSequence{if(rows.moveToNext())rows.getString(1)else null}.any{it=="group_key"}
   }
   if(!hasGroupKey)db.execSQL("ALTER TABLE history_errors ADD COLUMN group_key TEXT")
-  removeShutdownErrors()
+  removeHiddenErrors()
   db.execSQL("CREATE TABLE IF NOT EXISTS history_dialogue_people(person TEXT,k TEXT,at TEXT,PRIMARY KEY(person,k))");db.execSQL("CREATE INDEX IF NOT EXISTS history_dialogue_person_time ON history_dialogue_people(person,at DESC,k)");ready=db.rawQuery("SELECT 1 FROM history_projection_version WHERE v=4",null).use{it.moveToFirst()}
  }
- private fun removeShutdownErrors(){
-  if(db.rawQuery("SELECT 1 FROM history_projection_version WHERE v=5",null).use{it.moveToFirst()})return
+ private fun removeHiddenErrors(){
+  if(db.rawQuery("SELECT 1 FROM history_projection_version WHERE v=6",null).use{it.moveToFirst()})return
   db.beginTransaction()
   try{
    val obsolete=mutableListOf<String>()
    db.rawQuery("SELECT k,json FROM history_errors",null).use{rows->
-    while(rows.moveToNext())if(JSONObject(rows.getString(1)).optString("message").trim() in shutdownMessages)obsolete.add(rows.getString(0))
+    while(rows.moveToNext()){
+     val row=JSONObject(rows.getString(1))
+     val message=row.optString("message")
+     if(message.trim() in shutdownMessages||cameraOffline(row.optString("kind"),row.optString("camera"),message))
+      obsolete.add(rows.getString(0))
+    }
    }
    for(key in obsolete)db.delete("history_errors","k=?",arrayOf(key))
-   db.execSQL("INSERT OR IGNORE INTO history_projection_version(v) VALUES(5)")
+   db.execSQL("INSERT OR IGNORE INTO history_projection_version(v) VALUES(6)")
    db.setTransactionSuccessful()
   }finally{db.endTransaction()}
  }
@@ -74,11 +85,12 @@ class HistoryProjection(val db:SQLiteDatabase,context:Context){
   }
   val message=error?.takeIf{it.isNotBlank()}?:value.optJSONObject("receipt")?.optString("error")?.takeIf{it.isNotBlank()}
    ?:value.optString("reason").ifBlank{status.ifBlank{"执行异常"}}
-  if(message.trim() in shutdownMessages){
+  val camera=value.optString("camera").ifBlank{value.optString("source_device_id").ifBlank{value.optString("input_device")}}
+  if(message.trim() in shutdownMessages||cameraOffline(kind,camera,message)){
    db.delete("history_errors","k=?",arrayOf(key));return
   }
   val result=JSONObject().put("kind",kind).put("at",value.optString("timestamp").ifBlank{value.optString("at")})
-   .put("node",op.optString("node")).put("camera",value.optString("camera").ifBlank{value.optString("source_device_id").ifBlank{value.optString("input_device")}})
+   .put("node",op.optString("node")).put("camera",camera)
    .put("stage",value.optString("stage")).put("model",value.optString("model"))
    .put("message",message.take(1000))
   val identity=JSONArray().put(op.optString("node")).put(value.optString("camera").ifBlank{value.optString("source_device_id")})

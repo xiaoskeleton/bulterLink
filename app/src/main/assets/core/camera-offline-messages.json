@@ -1,0 +1,14 @@
+[
+  "method describe failed: 404",
+  "server returned 404 not found",
+  "invalid data found when processing input",
+  "failed reading rtsp data",
+  "connection refused",
+  "connection timed out",
+  "i/o timeout",
+  "采集流持续无数据",
+  "采集流超过 20 秒未收到数据",
+  "could not find ref with poc",
+  "error constructing the frame rps",
+  "skipping invalid undecodable nalu"
+]

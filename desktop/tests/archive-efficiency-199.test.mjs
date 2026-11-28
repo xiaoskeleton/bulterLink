@@ -184,6 +184,19 @@ test('normal shutdown is excluded from error paging, details and unread totals',
   assert.equal(n.store.value('events/stopped').error,'管家已停止');
  }finally{n.store.close()}
 });
+test('an offline Xiaomi RTSP stream is excluded from errors and unread totals',()=>{
+ const n=make();
+ try{
+  const source='xiaomi-camera-fixture';
+  n.store.put('events/camera-offline',{kind:'input_error',input_device:source,error:'method DESCRIBE failed: 404 (Not Found)'});
+  n.store.put('events/camera-auth',{kind:'input_error',input_device:source,error:'Mi Home HTTP 401'});
+  n.store.put('events/unrelated',{kind:'input_error',input_device:'another-source',error:'method DESCRIBE failed: 404 (Not Found)'});
+  assert.deepEqual(n.store.errorQuery().records.map(row=>row.key),['events/unrelated','events/camera-auth']);
+  assert.equal(n.store.errorUnread().unread,2);
+  assert.throws(()=>n.store.errorDetail('events/camera-offline'));
+  assert.ok(n.store.value('events/camera-offline'));
+ }finally{n.store.close()}
+});
 test('exact errors collapse across pages and retain the latest detail',()=>{
  const n=make();
  try{

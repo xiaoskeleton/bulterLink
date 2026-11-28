@@ -4,6 +4,7 @@ import {localPreviewUrl} from './live-preview.mjs';
 import {screenMask} from './screen-mask.mjs';
 import {spawn} from 'node:child_process';import {randomUUID} from 'node:crypto';import fs from 'node:fs';import path from 'node:path';import {ffmpeg} from './video-tools.mjs';import {digest} from './crypto.mjs';import {Media} from './media.mjs';
 import {visualScore} from './visual-gate.mjs';
+import {cameraOffline} from './camera-offline.mjs';
 const networkOutageMs=30000,networkStallMs=20000,recoveryStableMs=90000;
 function javaHash(text){let h=0;for(const c of text)h=(Math.imul(h,31)+c.charCodeAt(0))|0;return h&0x7fffffff}
 export class Inputs{
@@ -16,7 +17,7 @@ export class Inputs{
    ...this.n.mesh.live().filter(p=>!this.n.enrollment?.isInternetClient(p.id))
   ]);
   const loopback=[source?.videoUrl,source?.audioUrl].filter(Boolean).some(url=>/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::|\/|$)/i.test(url));if(loopback&&preferred)return preferred;if(preferred&&(preferred===this.n.id||this.n.mesh.live().some(p=>p.id===preferred)))return preferred;const ids=[this.n.id,...this.n.mesh.live().map(p=>p.id)].filter(Boolean).sort();return ids[javaHash(id)%ids.length]}
- status(){return this.sources().map(s=>{const owner=this.ownerId(s.id),feed=this.feeds.get(s.id),peer=this.n.mesh.live().find(p=>p.id===owner),remote=(peer?.resources?.external_inputs||[]).find(x=>x.id===s.id);return{id:s.id,name:s.name||s.id,room:s.room||'',external:true,assigned_node_id:owner,owner_node_id:owner,online:s.enabled!==false&&(owner===this.n.id?!!feed?.networkOnline():!!remote?.online),camera:!!(s.videoUrl||s.xiaomiDid),live_video:owner===this.n.id&&!!localPreviewUrl(s),audio_input:!!s.audioUrl,enabled:s.enabled!==false,recording:owner===this.n.id?!!feed?.recording:!!remote?.recording,error:feed?.outageError||remote?.error||''}})}
+ status(){return this.sources().map(s=>{const owner=this.ownerId(s.id),feed=this.feeds.get(s.id),peer=this.n.mesh.live().find(p=>p.id===owner),remote=(peer?.resources?.external_inputs||[]).find(x=>x.id===s.id);return{id:s.id,name:s.name||s.id,room:s.room||'',external:true,assigned_node_id:owner,owner_node_id:owner,online:s.enabled!==false&&(owner===this.n.id?!!feed?.networkOnline():!!remote?.online),camera:!!(s.videoUrl||s.xiaomiDid),live_video:owner===this.n.id&&!!localPreviewUrl(s),audio_input:!!s.audioUrl,enabled:s.enabled!==false,recording:owner===this.n.id?!!feed?.recording:!!remote?.recording,error:feed?.offlineFailure(feed.outageError)?'':feed?.outageError||remote?.error||''}})}
  async tick(){
   if(!this.n.running||this.reconciling)return;
   const pending=this.reconcile();
@@ -119,11 +120,13 @@ export class ExternalFeed{
   this.stallKilled=false;
   this.start();
  }
+ offlineFailure(error){return !!this.config.xiaomiDid&&cameraOffline(error)}
  checkNetworkOutage(now){
+  if(this.offlineFailure(this.outageError)&&this.error&&!this.offlineFailure(this.error))this.outageError='';
   if(!this.outageError&&now-(this.lastSeen??this.createdAt)>=networkOutageMs){
    this.outageError=this.error||'采集流持续无数据';
    this.recoverySince=null;
-   if(!this.outageReported&&this.config.reportDisconnects!==false){
+   if(!this.outageReported&&this.config.reportDisconnects!==false&&!this.offlineFailure(this.outageError)){
     this.outageReported=true;
     this.n.record('input_error',{input_device:this.id,error:this.outageError,
      downtime_ms:now-(this.lastSeen??this.createdAt),retry_in_ms:Math.max(0,this.next-now)});
