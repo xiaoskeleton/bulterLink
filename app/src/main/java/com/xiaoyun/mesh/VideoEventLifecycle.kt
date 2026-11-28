@@ -2,6 +2,7 @@ package com.xiaoyun.mesh
 
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.time.Instant
 
 class VideoEventLifecycle(private val node:MeshNode){
@@ -152,9 +153,13 @@ class VideoEventLifecycle(private val node:MeshNode){
     row.put("review_interval_s",node.meshKernel.call("videoReviewInterval",args.toString()).toInt())
    }
    val ref=pendingPeople?.mention(op)?:row.optString("member_id").takeIf{it.isNotBlank()}?.let{
+    val sightings=analysis.optJSONArray("sightings")?:JSONArray()
+    val sighting=(0 until sightings.length()).mapNotNull(sightings::optJSONObject).firstOrNull{person->person.optString("member_id")==it}
+    val description=JSONTokener(node.meshKernel.call("videoPersonDescription",JSONArray().put(sighting?:JSONObject().put("subject",op.optString("subject"))).toString())).nextValue()
     JSONObject().put("id","person:"+it).put("member_id",it).put("name",row.optString("subject"))
-     .put("label",op.optString("subject").ifBlank{continued?.optString("subject")?:row.optString("subject")})
-   }
+     .put("label",op.optString("subject").ifBlank{row.optString("subject")}).put("display",description)
+   }?:node.meshKernel.call("continuedVideoPersonRef",JSONArray().put(row).put(continued).put(op.optString("subject").trim().take(80)).toString())
+    .takeUnless{it=="null"}?.let(::JSONObject)
    if(ref!=null){
     val updated=JSONObject(node.meshKernel.call("attachVideoPersonText",JSONArray().put(row).put(ref)
      .put(JSONArray(listOf("activity_label","activity_context","subject"))).put(true).toString()))

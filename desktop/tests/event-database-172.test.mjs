@@ -77,3 +77,22 @@ test('transcript captions use source and spoken time, and history can filter ide
   try{await upgraded.start();assert.equal(upgraded.query({...query,speaker:'person-a'}).records.length,1)}finally{upgraded.close()}
  }finally{n.store.close()}
 });
+
+test('old event updates use the first description for the same temporary person marker',async()=>{
+ const {default:rules}=await import('../../app/src/main/assets/core/mesh-rules.js');
+ const n=make();
+ try{
+  await n.store.eventDb.start();
+  const id='test-activity',actor='U0123456789ab',person='[[p:'+actor+']]',start='2026-11-10T12:03:04.000Z';
+  const base={id,kind:'life_activity',subject:person,activity_label:'在客厅收拾东西',started_ms:Date.parse(start),camera:n.id};
+  n.store.put('events/fixture-start',{...base,phase:'start',at:start,person_refs:{[actor]:{id:actor,label:'穿粉色格子睡衣的女子'}}});
+  n.store.put('events/fixture-end',{...base,phase:'end',at:'2026-11-10T12:03:05.000Z'});
+  const result=n.store.eventDb.activities({from:start});
+  assert.equal(result.records[0].person,person);
+  assert.equal(rules.renderVideoPersonText(result.records[0],'person'),'穿粉色格子睡衣的女子');
+  assert.equal(n.store.value('events/fixture-end').person_refs,undefined);
+  const observed={subject:'[[p:visitor]]',person_refs:{visitor:{id:'visitor',name:'陌生人 2',label:'戴眼镜的男子'}}};
+  assert.equal(rules.renderVideoPersonText(observed,'subject',{}),'戴眼镜的男子');
+  assert.equal(rules.renderVideoPersonText(observed,'subject',{'people/visitor/profile':{name:'李先生'}}),'李先生');
+ }finally{n.store.close()}
+});

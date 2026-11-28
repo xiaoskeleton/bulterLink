@@ -1,4 +1,6 @@
 import {ReadCache} from './cache.mjs';
+import {digest} from './crypto.mjs';
+import videoRules from '../../app/src/main/assets/core/mesh-rules.js';
 import {EntityRelations,entitiesFor,objectEvent,objectEventPrefix,relationPrefix,sceneEntityPrefix} from './entity-relations.mjs';
 import{sceneChanges}from'./video-analysis.mjs';
 const clean=(v,n=800)=>String(v??'').replace(/[\r\n\t]+/g,' ').replace(/\|/g,'｜').slice(0,n);
@@ -155,6 +157,18 @@ export class EventDatabase{
   }}));
   return {records,cursor:page.at(-1)?.seq??after,has_more:rows.length>size,view:'evidence_excerpt',index_ready:this.ready};
  }
+ activityPerson(row){
+  const id=videoRules.videoPersonMarker(row.person);
+  if(row.kind!=='life_activity'||!/^U[a-f0-9]{12}$/.test(id)||row.person_refs?.[id])return row;
+  const known=this.s.value('internal/pending-person/resolved/'+id);
+  const profile=known&&this.s.value('people/'+known.member_id+'/profile');
+  const track=this.s.value('internal/pending-person/state/'+id+'/'+digest(row.input_device).slice(0,16));
+  const original=row.activity_id&&this.s.statement("SELECT json_extract(payload,'$.person_refs') AS refs FROM family_events WHERE kind='life_activity' AND "+activityGroupKey+"=? AND person=? AND json_extract(payload,'$.person_refs') IS NOT NULL ORDER BY at,k LIMIT 1").get(row.activity_id,row.person);
+  const previous=original&&JSON.parse(original.refs)?.[id];
+  const label=previous?.display||previous?.label||track?.label;
+  const ref=profile?.name?{id,member_id:profile.id,name:profile.name,label}:label?{id,label}:null;
+  return ref?{...row,person_refs:{...row.person_refs,[id]:ref}}:row;
+ }
  activities({kind='life_activity',group='',from,room='',importance='',before,limit,entities,person='',person_aliases=[],room_alias='',device='',started_ms,observed_at}={}){
   if(!['life_activity','life_journey','related'].includes(kind))throw Error('无效的生活事件类别');
   const count=Math.min(100,Math.max(1,Math.trunc(Number(limit)||20)));
@@ -197,7 +211,7 @@ export class EventDatabase{
   for(const item of rows){
    const row=compact?item:JSON.parse(item.payload),key=row.activity_id||row.source_key;
    if(group){
-    if(key===group&&earlier(row,row.source_key))nodes.push({...row,camera:row.input_device});
+    if(key===group&&earlier(row,row.source_key))nodes.push({...this.activityPerson(row),camera:row.input_device});
     if(nodes.length>count)break;
     continue;
    }
@@ -232,7 +246,7 @@ export class EventDatabase{
     const rating=['low','normal','high'].includes(row.importance)?row.importance:'unrated';
     if((importance&&rating!==importance)||(room&&!places.has(room))||!earlier(row,row.source_key)||records.length>count)continue;
     const full=compact?JSON.parse(this.s.statement('SELECT payload FROM family_events WHERE k=?').get(row.source_key).payload):row;
-    records.push({...full,activity_group:key,started_ms:start,ended_ms:end,rooms:names});
+    records.push({...this.activityPerson(full),activity_group:key,started_ms:start,ended_ms:end,rooms:names});
    }
    const selected=records.slice(0,count),last=selected.at(-1);
    result={records:selected,rooms:[...rooms],has_more:records.length>count,before:last?{at:last.at,key:last.source_key}:null,index_ready:this.ready};

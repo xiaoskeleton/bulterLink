@@ -263,7 +263,11 @@
         if(kind==='o')return row.object_refs?.[id]?.label||'物品';
         const link=row.person_refs?.[legacy||id]||row.person_refs?.['person:'+id];
         const member=link?.member_id||id;
-        return profiles?.['people/'+member+'/profile']?.name||link?.name||link?.display||link?.label||
+        const profile=profiles?.['people/'+member+'/profile'];
+        const name=profile?.name||link?.name;
+        const description=[link?.display,link?.label].find(rules.specificVideoPersonLabel);
+        if((profile?.status==='observed'||rules.numberedVideoStranger(name))&&description)return description;
+        return name||link?.display||link?.label||
           (legacy?token:'身份未确认人员');
       });
     },
@@ -348,17 +352,34 @@
       return value;
     },
 
+    videoPersonMarker(value) {
+      return /^\[\[p:([\w:-]{1,100})\]\]$/.exec(String(value||''))?.[1]||'';
+    },
+
+    continuedVideoPersonRef(row,previous,subject) {
+      const id=rules.videoPersonMarker(previous?.subject);
+      if(!id)return null;
+      const prior=previous.person_refs?.[id];
+      const label=rules.specificVideoPersonLabel(prior?.display)?prior.display:prior?.label;
+      const description=rules.specificVideoPersonLabel(subject)?subject:label;
+      if(!row.subject||!rules.specificVideoPersonLabel(row.subject))row.subject=previous.subject;
+      return {...prior,id,label:description,display:description};
+    },
+
     videoPersonDescription(row,prior) {
       const name=String(row.name||row.subject||'').trim();
-      const vague=/^(?:男子|女子|男性|女性|人员|某人|身份未确认人员|未知人员)$/;
-      if(name&&!vague.test(name))return name;
-      if(prior&&!vague.test(prior))return prior;
+      if(rules.specificVideoPersonLabel(name))return name;
       const clothing=String(row.clothing||'').trim();
-      return clothing?'穿'+clothing.slice(0,45)+'的人':name||prior||'身份未确认人员';
+      if(clothing)return '穿'+clothing.slice(0,45)+'的人';
+      return rules.specificVideoPersonLabel(prior)?prior:name||'身份未确认人员';
+    },
+
+    numberedVideoStranger(label) {
+      return /^(?:陌生人|临时人员)\s*\d+$/.test(String(label||'').trim());
     },
 
     specificVideoPersonLabel(label) {
-      return typeof label==='string'&&!!label.trim()&&
+      return typeof label==='string'&&!!label.trim()&&!rules.videoPersonMarker(label)&&!rules.numberedVideoStranger(label)&&
         !/^(?:身份未确认人员|未知人员|床上人员|陌生人|某人|男子|女子|男性|女性|人员|一人|一名人员)$/.test(label.trim());
     },
 

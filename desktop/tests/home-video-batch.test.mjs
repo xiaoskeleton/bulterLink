@@ -4,6 +4,7 @@ import core from '../../app/src/main/assets/core/home-video-batch.js';
 import sampling from '../../app/src/main/assets/core/video-sampling.js';
 import suppression from '../../app/src/main/assets/core/keyframe-suppression.js';
 import meshRules from '../../app/src/main/assets/core/mesh-rules.js';
+import {parseHomeVideoReports,videoReviewWindows} from '../src/harness-video-review.mjs';
 import {cameraEvidence} from '../src/camera-evidence.mjs';
 import {reviewPreview, ffmpeg} from '../src/video-tools.mjs';
 import {execFileSync} from 'node:child_process';
@@ -177,4 +178,19 @@ test('daily archive opens at 03:00 in Shanghai, survives leader changes and retr
  assert.equal(meshRules.dailyArchiveDue(due+15*60000,0,due),true);
  assert.equal(meshRules.dailyArchiveDue(due+3600000,due+1000,due),false);
  assert.equal(meshRules.dailyArchiveDue(due+86400000,due+1000,due),true);
+});
+
+test('two windows from the same camera require independent event results',()=>{
+ const windows=videoReviewWindows({at:9000,signals:[{camera:'bedroom'}],frames:[
+  {...frame('first',2000,'living'),window:{id:'w1',start_ms:1000,end_ms:3000}},
+  {...frame('second',8000,'living'),window:{id:'w2',start_ms:7000,end_ms:9000}}
+ ]});
+ assert.deepEqual(windows,[{window_id:'w1',camera:'living',start_ms:1000,end_ms:3000},
+  {window_id:'w2',camera:'living',start_ms:7000,end_ms:9000},{window_id:'live:bedroom',camera:'bedroom',start_ms:9000,end_ms:9000}]);
+ const report=(window_id,camera='living')=>({camera,window_id,analysis:{no_change:true}});
+ const reports=[report('w1'),report('w2'),report('live:bedroom','bedroom')];
+ assert.deepEqual(parseHomeVideoReports(JSON.stringify({reports}),windows).reports,reports);
+ for(const bad of [reports.slice(1),[report(),...reports.slice(1)],[report('w2'),...reports.slice(1)]]){
+  assert.throws(()=>parseHomeVideoReports(JSON.stringify({reports:bad}),windows),/窗口/);
+ }
 });

@@ -24,7 +24,8 @@ export function activeVideoEvents(store,camera,at,reviewIds=[]){
  const rows=active(store,at).sort((a,b)=>Number(b.camera===camera)-Number(a.camera===camera)||Number(focus.has(b.id))-Number(focus.has(a.id))||b.observed_ms-a.observed_ms);
  const local=rows.filter(row=>row.camera===camera),remote=rows.filter(row=>row.camera!==camera);
  return [...local.slice(0,8),...remote.slice(0,Math.max(4,12-local.length)),...local.slice(8,12)].slice(0,12).map(row=>({
-  id:row.id,title:row.activity_label,subject:row.subject,detail:row.activity_context,importance:row.importance,
+  id:row.id,title:row.activity_label,subject:rules.renderVideoPersonText(row,'subject')||row.subject,detail:rules.renderVideoPersonText(row,'activity_context'),importance:row.importance,
+  ...(/^U[a-f0-9]{12}$/.test(rules.videoPersonMarker(row.subject))?{pending_person_id:rules.videoPersonMarker(row.subject)}:{}),
   ...(row.member_id?{member_id:row.member_id}:{}),...(row.event_objects?.length?{objects:row.event_objects.slice(0,8)}:{}),
   camera:row.camera,room:row.room,started_ms:row.started_ms,last_seen_ms:row.observed_ms,review_interval_s:rules.videoReviewInterval(row.review_interval_s)
  }));
@@ -114,7 +115,8 @@ export function applyVideoEvents(node,analysis,clip,observationKey,offered,objec
    started_ms:old?.started_ms??observed_ms,ended_ms:instant?endTime??observed_ms:action==='end'?observed_ms:null,evidence,first_evidence:old?.first_evidence||evidence,
    at:new Date(observed_ms).toISOString()};
   const ref=pendingPeople?.mention(op)||(row.member_id?{id:'person:'+row.member_id,member_id:row.member_id,name:row.subject,
-   label:text(op.subject,80)||continued?.subject||row.subject}:null);
+   label:text(op.subject,80)||row.subject,display:rules.videoPersonDescription((analysis.sightings||[]).find(sighting=>sighting.member_id===row.member_id)||{subject:op.subject},
+    rules.renderVideoPersonText(continued||{},'subject'))}:rules.continuedVideoPersonRef(row,continued,text(op.subject,80)));
   rules.attachVideoPersonText(row,ref,['activity_label','activity_context','subject'],!!ref);
   if(ref){row.subject='[[p:'+(ref.member_id||ref.id)+']]';row.person_refs??={};row.person_refs[ref.member_id||ref.id]??=ref;}
   rules.attachVideoObjectText(row);

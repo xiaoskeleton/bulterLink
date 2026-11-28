@@ -162,6 +162,18 @@ class EventDatabase(val store:MeshStore){
   val row:JSONObject,var start:Long=Long.MAX_VALUE,var end:Long?=null,
   val rooms:MutableMap<String,Long> = linkedMapOf(),var related:Boolean=false
  )
+ private fun activityPerson(row:JSONObject):JSONObject{
+  val id=Regex("^\\[\\[p:(U[a-f0-9]{12})\\]\\]$").matchEntire(row.optString("person"))?.groupValues?.get(1)?:return row
+  if(row.optString("kind")!="life_activity"||row.optJSONObject("person_refs")?.has(id)==true)return row
+  val member=value("internal/pending-person/resolved/"+id)?.optString("member_id").orEmpty()
+  val name=if(member.isBlank())"" else value("people/"+member+"/profile")?.optString("name").orEmpty()
+  val cameraHash=ScheduledTasks.hash(row.optString("input_device")).take(16)
+  val label=value("internal/pending-person/state/"+id+"/"+cameraHash)?.optString("label").orEmpty()
+  if(name.isBlank()&&label.isBlank())return row
+  val refs=row.optJSONObject("person_refs")?:JSONObject().also{row.put("person_refs",it)}
+  refs.put(id,JSONObject().put("id",id).put("label",label).apply{if(name.isNotBlank()){put("member_id",member);put("name",name)}})
+  return row
+ }
  fun activities(b:JSONObject):JSONObject{
   val kind=b.optString("kind","life_activity")
   require(kind in listOf("life_activity","life_journey","related")){"无效的生活事件类别"}
@@ -213,7 +225,7 @@ class EventDatabase(val store:MeshStore){
     val row=JSONObject(it.getString(0))
     val key=row.optString("activity_id").ifBlank{row.getString("source_key")}
     if(group.isNotBlank()){
-     if(key==group&&earlier(row))nodes.add(row.put("camera",row.optString("input_device")))
+     if(key==group&&earlier(row))nodes.add(activityPerson(row).put("camera",row.optString("input_device")))
      if(nodes.size>count)break
      continue
     }
@@ -247,7 +259,7 @@ class EventDatabase(val store:MeshStore){
     rooms.addAll(names)
     val rating=summary.row.optString("importance").takeIf{it in listOf("low","normal","high")}?: "unrated"
     if((importance.isNotBlank()&&rating!=importance)||(room.isNotBlank()&&room !in summary.rooms)||!earlier(summary.row)||records.size>count)continue
-    records.add(summary.row.put("activity_group",key).put("started_ms",summary.start)
+    records.add(activityPerson(summary.row).put("activity_group",key).put("started_ms",summary.start)
      .put("ended_ms",summary.end?:JSONObject.NULL).put("rooms",JSONArray(names)))
    }
    val selected=records.take(count)
