@@ -279,8 +279,8 @@ export class HarnessVideoReview {
     previous:latest&&{at:latest.at,result:briefPreviousAnalysis(latest.analysis)}};
   });
   const text=routineVideoPrompt+'\n全屋批次的外层结构是 {"reports":[{"camera":"机位ID","window_id":"变化窗口ID","analysis":{...}}]}。每个窗口单独输出一项，无变化也输出 no_change。'+
-   '合批只用于传输证据。多人各自行事或同一人先后做不同的事，分别写事件。只有证据显示动作持续或多人实际共同参与同一件事，才沿用同一事件。同一新事件在多个窗口持续时只创建一次，后续窗口没有实际进展就不另建。更新事件时也填执行者，多人时 subject 与对应 sightings.name 一致。'+
-   '每个 analysis 仍按上述事件规则输出。看到可记录的人物活动、状态变化或离场时，要给 event_operations。持续事件沿用已有ID，瞬间动作填 instant。'+
+   '这类任务把事件写在返回 JSON 的 event_operations 中，由系统入库。先用已有画面，只有缺关键证据且会改变处理结果时才补读一次；取不到就按证据不足处理。'+
+   '各窗口都遵守上述事件规则。按实际发生时间排列事件，同一新活动在多个窗口持续时只创建一次。单独的复查帧只能证明当时看到了什么，不能单凭它结束旧事件。多人时 subject 与对应 sightings.name 一致。'+
    '人物、宠物、物品优先沿用相同事件里的身份。框按选中画格内部的原摄像机坐标，frame_no 是每格标注的全局帧号。'+
    'offset_ms 从当前 report 对应的窗口起点起算，只引用本窗口的帧。格子按从左到右、自上到下排列。拼图是稀疏样本，不能把两格之间当作一直在做同一动作。可调用 read_camera_frames 按机位和时间复核。\n';
   const content=[{type:'text',text:text+JSON.stringify({frames:descriptions,windows,cameras:props,
@@ -308,7 +308,7 @@ export class HarnessVideoReview {
     try{answer=parseHomeVideoReports(run.text,windows);}
     catch(error){
      run=await this.n.householdHarness.run('realtime',{stage:'vision',tokenEstimate,tools,call,content:[
-      {type:'text',text:'上条返回未通过校验：'+error.message+'。保留原证据和任务，改为一个 JSON 对象：'+
+      {type:'text',text:'上条返回未通过校验：'+error.message+'。保留有画面依据的事件与分段，只修正所指出的错误，返回一个 JSON 对象。某窗口确实没有需记录的内容时才返回 no_change：'+
        '{"reports":[{"camera":"真实机位ID","window_id":"变化窗口ID","analysis":{"no_change":true}}]}。逐个输出以下窗口：'+JSON.stringify(windows)}
      ]});
      if(!this.preempt&&run.reason==='end_turn')answer=parseHomeVideoReports(run.text,windows);
