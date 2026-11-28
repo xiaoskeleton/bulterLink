@@ -31,6 +31,23 @@ test('whole-home capacity counts only distinct camera/pose representatives', () 
  assert.deepEqual(batch.frames.map(row => row.at), batch.frames.map(row => row.at).sort((a,b) => a-b));
 });
 
+test('claims and restored oversized batches preserve remaining frames without exceeding the image limit', () => {
+ const old = new HomeVideoBatch(undefined,{limit:20});
+ for(let i=0;i<23;i++)old.add(frame('frame-'+i,i,'camera-'+i));
+ const allGroups=structuredClone(old.groups);
+ const batch=old.claim('legacy',25);
+ assert.equal(batch.frames.length,20);
+ assert.equal(old.groups.length,3);
+ const legacy={...old.snapshot(),pendingGroups:allGroups,groups:[],pending:{...batch,
+  frames:allGroups.map(({representative,occurrences})=>({...representative,occurrences}))}};
+ const restored=new HomeVideoBatch(legacy);
+ assert.equal(restored.pending.frames.length,15);
+ assert.equal(restored.groups.length,8);
+ restored.complete('legacy');
+ const rest=restored.claim('remainder',DEFAULT_INTERVAL+30);
+ assert.deepEqual(rest.frames.map(f=>f.at),[15,16,17,18,19,20,21,22]);
+});
+
 test('local movement keeps its own frame, while duplicate-only windows still expire', () => {
  const queue = new HomeVideoBatch();
  const changed = [...luma];

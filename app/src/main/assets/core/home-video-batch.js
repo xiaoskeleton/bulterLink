@@ -1,6 +1,7 @@
 /* Shared whole-home video intake and batching policy. Media remains in the platform store. */
 (function () {
   const DEFAULT_LIMIT = 15;
+  const MAX_BATCH_IMAGES = 20;
   const DEFAULT_INTERVAL = 30 * 60 * 1000;
   const WIDTH = 64;
   const HEIGHT = 36;
@@ -34,7 +35,7 @@
 
   class HomeVideoBatch {
     constructor(saved, settings = {}) {
-      this.limit = Number.isSafeInteger(settings.limit) && settings.limit > 0 ? settings.limit : DEFAULT_LIMIT;
+      this.limit = Number.isSafeInteger(settings.limit) && settings.limit > 0 ? Math.min(settings.limit, MAX_BATCH_IMAGES) : DEFAULT_LIMIT;
       this.interval = Number.isFinite(settings.interval) && settings.interval > 0 ? settings.interval : DEFAULT_INTERVAL;
       this.groups = saved?.groups || [];
       this.interrupts = saved?.interrupts || [];
@@ -42,6 +43,13 @@
       this.pending = saved?.pending || null;
       this.pendingGroups = saved?.pendingGroups || [];
       this.pendingOpenedAt = saved?.pendingOpenedAt ?? null;
+      if (this.pending?.frames.length > this.limit) {
+        const kept = new Set(this.pending.frames.slice(0, this.limit).map(frame => frame.id));
+        this.groups = [...this.pendingGroups.filter(group => !kept.has(group.representative.id)), ...this.groups];
+        this.openedAt = Math.min(this.openedAt ?? Infinity, this.pendingOpenedAt ?? this.pending.at);
+        this.pendingGroups = this.pendingGroups.filter(group => kept.has(group.representative.id));
+        this.pending = {...this.pending, frames: this.pending.frames.slice(0, this.limit)};
+      }
     }
 
     add(frame, receivedAt = frame.at) {
@@ -80,16 +88,17 @@
     claim(id, now, interval = this.interval) {
       const reason = this.ready(now, interval);
       if (!reason) return null;
-      const frames = this.groups.sort((a, b) => compareFrames(a.representative, b.representative)).map(group => {
+      this.groups.sort((a, b) => compareFrames(a.representative, b.representative));
+      const selected = this.groups.splice(0, this.limit);
+      const frames = selected.map(group => {
         const { signature, ...picture } = group.representative;
         return { ...picture, occurrences: group.occurrences.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)) };
       });
       this.pending = { id, reason, at: now, frames, signals: this.interrupts };
-      this.pendingGroups = this.groups;
+      this.pendingGroups = selected;
       this.pendingOpenedAt = this.openedAt;
-      this.groups = [];
       this.interrupts = [];
-      this.openedAt = null;
+      if (!this.groups.length) this.openedAt = null;
       return this.pending;
     }
 

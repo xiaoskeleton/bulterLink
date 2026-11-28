@@ -140,12 +140,18 @@ export class HarnessVideoReview {
 
  tick(){
   if(!this.enabled()||this.running||this.foreground||this.n.agent.active||this.reading.size||
-     this.n.store.value('config/model_runtime',{}).paused)return;
+     this.n.store.value('config/model_runtime',{}).paused||this.n.modelLimits.trip('vision'))return;
   const batch=this.queue.pending||this.queue.claim(randomUUID(),Date.now());
   if(!batch||Date.now()<(this.retryAt||0))return;
   this.preempt=false;
   this.save();
   this.running=this.review(batch).catch(error=>{
+   if(error.modelLimit)return;
+   if(error.harnessInputRejected){
+    this.n.store.setMeta('harness-video-rejected:'+batch.id,batch);
+    this.queue.complete(batch.id);
+    this.save();
+   }
    this.retryAt=Date.now()+30000;
    this.n.record('video_error',{error:error.message,batch:batch.id});
   }).finally(()=>{this.running=null;});
@@ -177,7 +183,7 @@ export class HarnessVideoReview {
   const tools=this.n.agent.tools('task');
   const tokenEstimate=estimateModelTokens({content},'vision')+314*batch.frames.length+3200;
   const start=Date.now(),ticket=await this.n.modelLimits.reserve('vision',tokenEstimate);
-  let run, answer;
+  let run, answer,rejectedBeforeModel=false;
   const call=async(name,args)=>{
    if(!readTools.has(name))throw Error('画面批次仅授权读取工具');
    const ctx={mode:'task',voice:false,receipts:[],turn:batch.id,input:this.n.id,session:'harness-video'};
@@ -196,8 +202,13 @@ export class HarnessVideoReview {
     }
    }
   }
+  catch(error){
+   rejectedBeforeModel=!run&&error.harnessInputRejected===true;
+   throw error;
+  }
   finally{
-   await this.n.modelLimits.finish(ticket,run?.fallback?undefined:run?.usage);
+   if(rejectedBeforeModel)await this.n.modelLimits.cancel(ticket);
+   else await this.n.modelLimits.finish(ticket,run?.fallback?undefined:run?.usage);
    this.n.record('model_call',{stage:'vision',capability:'vision',model:run?.model||this.n.householdHarness.model(),
     status:run?.reason==='end_turn'?'ok':run?.reason==='cancelled'?'cancelled':'error',
     call_id:batch.id,elapsed_ms:Date.now()-start,usage:run?.usage||{}});

@@ -115,10 +115,11 @@ export class HouseholdHarness {
    for(const [index,route] of routes.entries()){
     if(cancelled())return {reason:'cancelled'};
     const fallbackTicket=index&&this.node.modelLimits?await this.node.modelLimits.reserve(stage,tokenEstimate):null;
-    let result;
+    let result,rejectedInput=false,promptStarted=false;
     try{
      await lane.runtime.selectModel(providerId(route),route.model);
      if(cancelled())return {reason:'cancelled'};
+     promptStarted=true;
      result=await lane.runtime.prompt(prompt);
      if(result.reason==='cancelled')return {...result,model:route.model,fallback:index>0};
      if(result.reason!=='end_turn')throw Error('Harness 任务未完成：'+result.reason);
@@ -126,10 +127,18 @@ export class HouseholdHarness {
      return {...result,model:route.model,fallback:index>0};
     }catch(error){
      if(cancelled())return {reason:'cancelled'};
+     rejectedInput=error.acpCode===-32602;
+     if(rejectedInput&&promptStarted){
+      error.harnessInputRejected=true;
+      throw error;
+     }
      if(lane.runtime.failure||(usedTool&&stage!=='vision'))throw error;
      lastError=error;
     }finally{
-     if(fallbackTicket)await this.node.modelLimits.finish(fallbackTicket,result?.usage);
+     if(fallbackTicket){
+      if(rejectedInput)await this.node.modelLimits.cancel(fallbackTicket);
+      else await this.node.modelLimits.finish(fallbackTicket,result?.usage);
+     }
     }
    }
    throw lastError;

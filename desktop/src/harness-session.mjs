@@ -59,7 +59,7 @@ export class HarnessSession {
   const request=this.requests.get(message.id);
   if (!request) return;
   this.requests.delete(message.id);
-  if (message.error) request.reject(Error(message.error.message||'Harness ACP 请求失败'));
+  if (message.error) request.reject(Object.assign(Error(message.error.message||'Harness ACP 请求失败'),{acpCode:message.error.code}));
   else request.resolve(message.result);
  }
 
