@@ -136,7 +136,7 @@ async function refresh(){
  if(!document.hidden&&(current==='信息流'||document.querySelector('.model-limit-editor'))){
   await refreshModelQuota();if(document.querySelector('.model-limit-editor'))return;
  }
- if(refreshBusy||document.hidden||!['总览','设备','事件','房间','操作记录','设置','人员','信息流','模型','模型消耗','对话','提醒'].includes(current)||
+ if(refreshBusy||document.hidden||current==='事件'&&document.querySelector('.record-life-panel[aria-busy="true"]')||!['总览','设备','事件','房间','操作记录','设置','人员','信息流','模型','模型消耗','对话','提醒'].includes(current)||
   document.activeElement.matches('input,textarea,select')||document.querySelector('.drawer,.modal-layer')||
   (current==='对话'&&document.querySelector('main details[open]')))return;
  refreshBusy=true;

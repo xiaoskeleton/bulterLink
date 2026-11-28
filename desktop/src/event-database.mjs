@@ -14,6 +14,7 @@ export function archiveEventExcerpt(op,resolve){
   text:clean(text,450)
  }};
 }
+const activityGroupKey="COALESCE(NULLIF(json_extract(payload,'$.activity_id'),''),k)";
 const observationKinds=['scene','life_activity','life_journey'];
 function eventTime(kind,value){
  const end=Math.trunc(Number(kind==='transcript'?value.end_ms:value.ended_ms));
@@ -54,7 +55,7 @@ export function compactEvent(op,resolve=()=>undefined){
 }
 
 export class EventDatabase{
- constructor(store){this.s=store;this.relations=new EntityRelations(store);this.cache=new ReadCache({bytes:512*1024,entries:32,maxEntry:128*1024});this.stopped=false;this.ready=!!store.meta('family-events-v3',false)&&!!store.meta('family-events-v5',false);store.db.exec(`CREATE TABLE IF NOT EXISTS family_events(k TEXT PRIMARY KEY,id TEXT,clock TEXT,seq INTEGER,at TEXT,kind TEXT,person_id TEXT,person TEXT,source TEXT,room_id TEXT,room TEXT,text TEXT,payload TEXT);CREATE INDEX IF NOT EXISTS family_event_time ON family_events(at,k);CREATE INDEX IF NOT EXISTS family_event_person ON family_events(person_id,at);CREATE INDEX IF NOT EXISTS family_event_journey ON family_events(person_id,at,k) WHERE kind='life_journey';CREATE INDEX IF NOT EXISTS family_event_source ON family_events(source,at);CREATE INDEX IF NOT EXISTS family_event_transcripts ON family_events(source,at,k) WHERE kind='transcript';CREATE INDEX IF NOT EXISTS family_event_room ON family_events(room_id,at);CREATE INDEX IF NOT EXISTS family_event_kind ON family_events(kind,at);CREATE INDEX IF NOT EXISTS family_event_pending ON family_events(seq,k)`)}
+ constructor(store){this.s=store;this.relations=new EntityRelations(store);this.cache=new ReadCache({bytes:512*1024,entries:32,maxEntry:128*1024});this.stopped=false;this.ready=!!store.meta('family-events-v3',false)&&!!store.meta('family-events-v5',false);store.db.exec(`CREATE TABLE IF NOT EXISTS family_events(k TEXT PRIMARY KEY,id TEXT,clock TEXT,seq INTEGER,at TEXT,kind TEXT,person_id TEXT,person TEXT,source TEXT,room_id TEXT,room TEXT,text TEXT,payload TEXT);CREATE INDEX IF NOT EXISTS family_event_time ON family_events(at,k);CREATE INDEX IF NOT EXISTS family_event_person ON family_events(person_id,at);CREATE INDEX IF NOT EXISTS family_event_journey ON family_events(person_id,at,k) WHERE kind='life_journey';CREATE INDEX IF NOT EXISTS family_event_source ON family_events(source,at);CREATE INDEX IF NOT EXISTS family_event_transcripts ON family_events(source,at,k) WHERE kind='transcript';CREATE INDEX IF NOT EXISTS family_event_room ON family_events(room_id,at);CREATE INDEX IF NOT EXISTS family_event_kind_time_key ON family_events(kind,at,k);CREATE INDEX IF NOT EXISTS family_event_activity_group ON family_events(${activityGroupKey},at,k) WHERE kind='life_activity';CREATE INDEX IF NOT EXISTS family_event_pending ON family_events(seq,k)`)}
  start(){
   this.startEntityBackfill();
   if(this.ready)return Promise.resolve();
@@ -168,10 +169,20 @@ export class EventDatabase{
   const match=related?'(('+ (filters.clauses.join(' AND ')||'0')+') OR (?<>\'\' AND person=?) OR (?<>\'\' AND room=?) OR (?<>\'\' AND source=?))':'1';
   const lower=group&&Number(started_ms)>0?new Date(Number(started_ms)).toISOString():cutoff;
   const upper=group&&observed_at?new Date(observed_at).toISOString():'9999';
-  const rows=related
+  const compact=!related&&!group;
+  const columns=compact?`k AS source_key,at,kind,room,${activityGroupKey} AS activity_id,
+   json_extract(payload,'$.started_ms') AS started_ms,json_extract(payload,'$.ended_ms') AS ended_ms,
+   json_extract(payload,'$.previous_at') AS previous_at,json_extract(payload,'$.previous_room') AS previous_room,
+   json_extract(payload,'$.phase') AS phase,json_extract(payload,'$.importance') AS importance`:'payload';
+  const directGroup=kind==='life_activity'&&!!group;
+  const seek=before?' AND (at,k)<(?,?)':'';
+  const rows=directGroup
+   ?this.s.statement(`SELECT payload,1 AS related FROM family_events WHERE kind='life_activity' AND ${activityGroupKey}=? AND at>=? AND at<=?${seek} ORDER BY at DESC,k DESC LIMIT ?`)
+    .iterate(group,lower,upper,...(before?[before.at,before.key]:[]),count+1)
+   :related
    ?this.s.statement(`SELECT payload,${match} AS related FROM family_events WHERE at>=? AND (kind='life_activity' OR ${match}) ORDER BY at DESC,k DESC`)
     .iterate(...matchParams,cutoff,...matchParams)
-   :this.s.statement('SELECT payload,1 AS related FROM family_events WHERE kind=? AND at>=? AND at<=? ORDER BY at DESC,k DESC').iterate(kind,lower,upper);
+   :this.s.statement(`SELECT ${columns},1 AS related FROM family_events WHERE kind=? AND at>=? AND at<=? ORDER BY at DESC,k DESC`).iterate(kind,lower,upper);
   const earlier=(row,key)=>!before||row.at<before.at||(row.at===before.at&&key<before.key);
   function mergeNode(summary,row,matches){
    const at=Date.parse(row.at);
@@ -184,7 +195,7 @@ export class EventDatabase{
    }
   }
   for(const item of rows){
-   const row=JSON.parse(item.payload),key=row.activity_id||row.source_key;
+   const row=compact?item:JSON.parse(item.payload),key=row.activity_id||row.source_key;
    if(group){
     if(key===group&&earlier(row,row.source_key))nodes.push({...row,camera:row.input_device});
     if(nodes.length>count)break;
@@ -206,10 +217,10 @@ export class EventDatabase{
    let oldest=Date.parse(cutoff);
    for(const summary of groups.values())if(summary.row.kind==='life_activity')oldest=Math.min(oldest,summary.start);
    if(oldest<Date.parse(cutoff)){
-    const history=this.s.statement(`SELECT payload,${match} AS related FROM family_events WHERE kind='life_activity' AND at>=? AND at<? ORDER BY at DESC,k DESC`)
+    const history=this.s.statement(`SELECT ${columns},${match} AS related FROM family_events WHERE kind='life_activity' AND at>=? AND at<? ORDER BY at DESC,k DESC`)
      .iterate(...(related?matchParams:[]),new Date(oldest).toISOString(),cutoff);
     for(const item of history){
-     const row=JSON.parse(item.payload),summary=groups.get(row.activity_id);
+     const row=compact?item:JSON.parse(item.payload),summary=groups.get(row.activity_id);
      if(summary)mergeNode(summary,row,!!item.related);
     }
    }
@@ -220,7 +231,8 @@ export class EventDatabase{
     for(const name of names)rooms.add(name);
     const rating=['low','normal','high'].includes(row.importance)?row.importance:'unrated';
     if((importance&&rating!==importance)||(room&&!places.has(room))||!earlier(row,row.source_key)||records.length>count)continue;
-    records.push({...row,activity_group:key,started_ms:start,ended_ms:end,rooms:names});
+    const full=compact?JSON.parse(this.s.statement('SELECT payload FROM family_events WHERE k=?').get(row.source_key).payload):row;
+    records.push({...full,activity_group:key,started_ms:start,ended_ms:end,rooms:names});
    }
    const selected=records.slice(0,count),last=selected.at(-1);
    result={records:selected,rooms:[...rooms],has_more:records.length>count,before:last?{at:last.at,key:last.source_key}:null,index_ready:this.ready};

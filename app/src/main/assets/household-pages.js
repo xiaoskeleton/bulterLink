@@ -506,7 +506,7 @@ async function lifeEventsPage(main){
   }
  }
  const timeline=el('section',undefined,'record-life-panel'),chooser=el('select',undefined,'event-filter-select'),records=el('div'),timelineStatus=el('p','','muted'),lookup=el('div',undefined,'record-life-search'),search=el('input'),result=el('p','','muted');search.placeholder='查找成员、宠物或物品';search.setAttribute('aria-label','查找最后所见');lookup.append(search,btn('查找',async()=>{const r=await api('life.find',{query:search.value.trim()});const x=r.latest;result.textContent=x?`最后在 ${x.room||'未知房间'}${x.position?' · '+x.position:''} 看见 · ${new Date(x.at).toLocaleString(window.interfaceLanguage.language(),{hour12:false})}`:'目前没有可靠的观察记录'}));
- const from=new Date(Date.now()-7*86400000).toISOString();
+ const now=new Date();now.setSeconds(0,0);const from=new Date(+now-7*86400000).toISOString();
  for(const [key,label] of [['life_activity','活动事件'],['life_journey','跨房间观察']]){
   const option=el('option',label);option.value=key;chooser.append(option);
  }
@@ -515,18 +515,20 @@ async function lifeEventsPage(main){
  let before=null,revision=0;
  const next=scrollMore(()=>loadTimeline());next.hidden=true;
  async function loadTimeline(){
-  const rev=revision;next.disabled=true;
+  const rev=revision;next.disabled=true;timeline.setAttribute('aria-busy','true');
   if(!before)timelineStatus.textContent='正在读取生活事件…';
   try{
    const data=await api('events.activities',{kind:chooser.value,room:room.value,importance:importance.value,from,limit:20,before});
    if(rev!==revision)return;
    lifeRoomFilter(room,data.rooms||[]);next.textContent=SCROLL_MORE_LABEL;
-   for(const row of data.records||[])records.append(lifeActivityCard(row));
+   const page=document.createDocumentFragment();
+   for(const row of data.records||[])page.append(lifeActivityCard(row));
+   records.append(page);
    before=data.before||null;next.hidden=!data.has_more;
    timelineStatus.textContent=records.childNodes.length?'':data.index_ready===false?'生活事件索引正在更新。':'近七天暂无符合条件的记录。';
   }catch(e){
    if(rev===revision){timelineStatus.textContent=e.message;next.textContent=SCROLL_MORE_LABEL;next.hidden=false;}
-  }finally{if(rev===revision)next.disabled=false}
+  }finally{if(rev===revision){next.disabled=false;timeline.removeAttribute('aria-busy')}}
  }
  function resetTimeline(){
   revision++;before=null;next.hidden=true;next.textContent=SCROLL_MORE_LABEL;records.replaceChildren();loadTimeline();
