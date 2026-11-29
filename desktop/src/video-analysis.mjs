@@ -78,7 +78,8 @@ export function resolveVideoMemberReferences(analysis,ids=[],continuityIds=[]){
 }
 function isEventOperation(row){
  return row&&['create','instant','update','end'].includes(row.action)&&
-  ['low','normal','high'].includes(row.importance)&&typeof row.detail==='string'&&row.detail.trim();
+  (['low','normal','high'].includes(row.importance)||row.importance==null&&['update','end'].includes(row.action)&&
+   typeof row.event_id==='string'&&row.event_id.trim())&&typeof row.detail==='string'&&row.detail.trim();
 }
 export function parseAnalysis(text,{eventReview=false,temporary=false}={}){
  let a;

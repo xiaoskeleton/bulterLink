@@ -533,7 +533,6 @@
       },
       "required": [
         "action",
-        "importance",
         "detail",
         "offset_ms"
       ],
@@ -586,6 +585,7 @@
           "then": {
             "required": [
               "title",
+              "importance",
               "subject",
               "activity_type"
             ]
@@ -605,6 +605,7 @@
           "then": {
             "required": [
               "title",
+              "importance",
               "subject",
               "activity_type",
               "review_interval_s"

@@ -117,7 +117,8 @@ class VideoEventLifecycle(private val node:MeshNode){
    val id=if(fresh)ScheduledTasks.hash("$observation:$i").take(32) else op.optString("event_id")
    val old=if(fresh)null else available[id]
    val title=op.optString("title").trim().take(80);val detail=op.optString("detail").trim().take(300)
-   val priority=priorities.indexOf(op.optString("importance"))
+   val importanceValue=if(op.isNull("importance"))old?.optString("importance") else op.optString("importance")
+   val priority=priorities.indexOf(importanceValue.orEmpty())
    if(action !in listOf("create","instant","update","end")||priority<0||detail.isEmpty()||
     (if(fresh)title.isEmpty() else old==null||id !in permitted||id in seen)){
     routineUpdatesOnly=false;continue

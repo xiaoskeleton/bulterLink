@@ -95,7 +95,8 @@ object VideoAnalysis{
  }
  private fun isEventOperation(row:JSONObject?):Boolean =
   row!=null&&row.optString("action") in listOf("create","instant","update","end")&&
-   row.optString("importance") in listOf("low","normal","high")&&(row.opt("detail") as? String)?.isNotBlank()==true
+   (row.optString("importance") in listOf("low","normal","high")||row.isNull("importance")&&
+    row.optString("action") in listOf("update","end")&&row.optString("event_id").isNotBlank())&&(row.opt("detail") as? String)?.isNotBlank()==true
 
  fun parse(text:String):JSONObject{
   val raw=text.trim()

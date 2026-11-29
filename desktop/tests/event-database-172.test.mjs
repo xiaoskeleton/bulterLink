@@ -96,3 +96,23 @@ test('old event updates use the first description for the same temporary person 
   assert.equal(rules.renderVideoPersonText(observed,'subject',{'people/visitor/profile':{name:'李先生'}}),'李先生');
  }finally{n.store.close()}
 });
+
+test('a recorded event inherits importance when the model closes it without a priority',async()=>{
+ const {parseAnalysis}=await import('../src/video-analysis.mjs');
+ const {activeVideoEvents,applyVideoEvents}=await import('../src/video-event-lifecycle.mjs');
+ const n=make(),camera=n.id,at=Date.now(),clip={start:at,end:at+2000,camera,room:'客厅'};
+ try{
+  n.store.put('people/p1/profile',{id:'p1',name:'家人甲',kind:'person'});
+  applyVideoEvents(n,{event_operations:[{action:'create',title:'擦台面',detail:'开始擦台面',
+   importance:'low',subject:'家人甲',member_id:'p1'}]},clip,'events/test-start',[]);
+  const [event]=activeVideoEvents(n.store,camera,clip.end);
+  const next={...clip,start:at+3000,end:at+5000};
+  const close=parseAnalysis(JSON.stringify({action:'end',event_id:event.id,detail:'放回抹布',offset_ms:400}));
+  applyVideoEvents(n,close,next,'events/test-end',[event]);
+  const [end]=Object.values(n.store.prefix('events/household-lifecycle/')).filter(row=>row.phase==='end');
+  assert.equal(end.importance,'low');
+  assert.equal(end.ended_ms,at+3400);
+  assert.equal(n.store.value('life/event-ended/'+event.id).observed_ms,at+3400);
+  assert.equal(activeVideoEvents(n.store,camera,next.end).length,0);
+ }finally{n.store.close()}
+});

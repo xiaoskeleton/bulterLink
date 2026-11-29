@@ -94,13 +94,13 @@ export function applyVideoEvents(node,analysis,clip,observationKey,offered,objec
   const action=op?.action,create=action==='create',instant=action==='instant',fresh=create||instant,id=fresh?digest(`${observationKey}:${i}`).slice(0,32):op?.event_id;
   const old=fresh?null:available.get(id);
   const title=text(op?.title,80),detail=text(op?.detail,300);
-  if(!['create','instant','update','end'].includes(action)||!priorities.includes(op?.importance)||!detail||
+  const importance=op?.importance??old?.importance;
+  if(!['create','instant','update','end'].includes(action)||!priorities.includes(importance)||!detail||
     (fresh?!title:!old||!permitted.has(id)||seen.has(id))){routineUpdatesOnly=false;continue;}
   if(old&&!rules.videoEventInView(op,old,clip.camera,analysis.sightings)){routineUpdatesOnly=false;continue;}
   seen.add(id);
   const observed_ms=Number.isFinite(op.offset_ms)?Math.round(clip.start+Math.max(0,Math.min(clip.end-clip.start,op.offset_ms))):clip.end;
   if(old&&observed_ms<old.observed_ms){routineUpdatesOnly=false;continue;}
-  const importance=op.importance;
   const evidence={event_key:observationKey,source_device_id:clip.camera,owner_node_id:node.id,from_ms:clip.start,to_ms:clip.end};
   pendingPeople?.bindExistingEvent(op,old);
   const member=text(op.member_id,80),profile=member&&node.store.value('people/'+member+'/profile');
