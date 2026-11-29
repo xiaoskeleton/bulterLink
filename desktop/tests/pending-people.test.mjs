@@ -172,7 +172,8 @@ test('Harness sends a member sheet once and resolves known people before saving 
   const {execFileSync}=await import('node:child_process');
   const {ffmpeg}=await import('../src/video-tools.mjs');
   execFileSync(ffmpeg(n.project),['-v','error','-f','lavfi','-i','color=c=gray:s=320x240','-frames:v','1','-threads','1',original]);
-  n.models.memberReferences.build=async(camera,{limit})=>{
+  n.store.put('person-appearance/last/caregiver',{at:at-1000,clothing:'fixture-clothes',jpeg:fs.readFileSync(original).toString('base64')});
+  n.models.memberReferences.build=async(camera)=>{
    assert.equal(camera,undefined);
    return {members:[{member_id:'caregiver'},{member_id:'helper'}],references:[
     {type:'text',text:'P1 奶奶'},{type:'image_url',image_url:{url:'data:image/jpeg;base64,fixture-sheet-one'}},
@@ -180,8 +181,11 @@ test('Harness sends a member sheet once and resolves known people before saving 
   };
   n.modelLimits.reserve=async()=>null;
   n.householdHarness.run=async(_lane,{preparePrompt})=>{
-   const {content}=preparePrompt({lane:{runtime:{}},route:'fixture'});
-   assert.deepEqual(content.filter(item=>item.type==='image').slice(0,2).map(item=>item.data),['fixture-sheet-one','fixture-sheet-two']);
+   const {content,visualReferences}=preparePrompt({lane:{runtime:{}},route:'fixture'});
+   assert.deepEqual(visualReferences.filter(item=>item.type==='image').map(item=>item.data),['fixture-sheet-one','fixture-sheet-two']);
+   assert(!JSON.stringify(visualReferences).includes('fixture-clothes'));
+   assert(content.findIndex(item=>item.type==='text'&&item.text.includes('fixture-clothes'))>content.findIndex(item=>item.type==='image'));
+   assert.equal(content.at(-1).type,'image');
    const analysis={sightings:[{...person('奶奶',box,'P1'),frame_no:1},{...person('家人甲',[150,170,300,800],'P2'),frame_no:1}],
     event_operations:[{action:'create',importance:'normal',title:'照顾婴儿',subject:'奶奶',member_id:'P1',review_interval_s:600,detail:'抱婴儿',
      co_participants:[{member_id:'P2',role:'递奶瓶'}]}]};

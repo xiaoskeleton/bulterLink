@@ -121,8 +121,7 @@ export class HouseholdHarness {
      if(cancelled())return {reason:'cancelled'};
      promptStarted=true;
      const prepared=preparePrompt?.({lane,route:providerId(route)+':'+route.model});
-     result=await lane.runtime.prompt([notes,...(prepared?.content??content)]);
-     if(result.reason==='end_turn')prepared?.delivered?.();
+     result=await lane.runtime.prompt([notes,...(prepared?.content??content)],prepared?.visualReferences);
      if(result.reason==='cancelled')return {...result,model:route.model,fallback:index>0};
      if(result.reason!=='end_turn')throw Error('Harness 任务未完成：'+result.reason);
      this.selected.set(stage,route);

@@ -65,17 +65,15 @@ export function parseHomeVideoReports(reply,windows){
  return {reports:result};
 }
 
-export function prepareVideoReferences(lane,route,bundle,pictureBudget,content){
- const prior=lane.videoReferences;
- const revision=lane.runtime.contextRevision?.()??0;
- const slots=prior?.slots.slice()||[];
+export function prepareVideoReferences(lane,bundle,pictureBudget,content){
+ const slots=lane.visualIds?.slice()||[];
  const active=new Set(bundle.members.map(member=>member.member_id));
  for(let i=0;i<slots.length;i++)if(!active.has(slots[i]))slots[i]=null;
- const sent=new Map(prior?.route===route&&prior.revision===revision?prior.sent:[]);
- const uploads=[], directory=[], ids=[];
- let imageCount=0;
+ const references=[],ids=[];
  for(const [index,member] of bundle.members.entries()){
-  const id=member.member_id;
+  if(ids.filter(Boolean).length>=pictureBudget)break;
+  const id=member.member_id,label=bundle.references[index*2],url=bundle.references[index*2+1]?.image_url?.url;
+  if(label?.type!=='text'||!url?.startsWith('data:image/jpeg;base64,'))continue;
   let slot=slots.indexOf(id);
   if(slot<0){
    slot=slots.indexOf(null);
@@ -83,31 +81,12 @@ export function prepareVideoReferences(lane,route,bundle,pictureBudget,content){
    slots[slot]=id;
   }
   const alias='P'+(slot+1);
-  const previous=sent.get(id);
-  const imageVersion=member.image_version??member.version;
-  const needsImage=!previous||previous.image!==imageVersion;
-  if(needsImage||previous.version!==member.version){
-   const label=bundle.references[index*2];
-   if(label?.type!=='text')continue;
-   const text=label.text.replace(/member_id=P[1-8]/,'member_id='+alias);
-   if(needsImage){
-    const url=bundle.references[index*2+1]?.image_url?.url;
-    if(imageCount>=pictureBudget||!url?.startsWith('data:image/jpeg;base64,'))continue;
-    uploads.push({type:'text',text},{type:'image',mimeType:'image/jpeg',data:url.slice('data:image/jpeg;base64,'.length)});
-    imageCount++;
-   }else{
-    const details=text.split('\n').slice(1).join('\n');
-    uploads.push({type:'text',text:'成员 '+alias+' 的资料已更新，继续使用会话中该编号的拼图。\n'+details});
-   }
-   sent.set(id,{image:imageVersion,version:member.version});
-  }
+  references[slot]=[{type:'text',text:label.text.replace(/member_id=P[1-8]/,'member_id='+alias)},
+   {type:'image',mimeType:'image/jpeg',data:url.slice('data:image/jpeg;base64,'.length)}];
   ids[slot]=id;
-  directory.push({member_id:alias,name:member.name,kind:member.kind});
  }
- for(const id of sent.keys())if(!active.has(id))sent.delete(id);
- return {content:[content[0],{type:'text',text:'本轮可用的成员参考编号（沿用本会话的图片，以下名单和新图覆盖历史）：'+JSON.stringify(directory)},
-  ...uploads,...content.slice(1)],ids,imageCount,
-  delivered(){lane.videoReferences={route,revision,slots,sent};}};
+ lane.visualIds=slots;
+ return {content,visualReferences:references.flat(),ids};
 }
 
 export class HarnessVideoReview {
@@ -357,6 +336,27 @@ export class HarnessVideoReview {
     {type:'image',mimeType:'image/jpeg',data:preview.toString('base64')});
   }
   if(this.preempt){this.queue.requeue(batch.id);this.save();return;}
+  const prepareReferences=(lane,body,includeLast=true)=>{
+   const prepared=prepareVideoReferences(lane,bundle,pictureBudget,body);
+   memberIds=prepared.ids;
+   referenceImages=prepared.visualReferences.length/2;
+   if(includeLast){
+    const lastSeen=memberIds.flatMap((id,index)=>{
+     const last=this.n.store.value('person-appearance/last/'+id);
+     if(!last||!Number.isFinite(last.at)||last.at>batch.at)return [];
+     return [{index,item:{member_id:'P'+(index+1),at:stamp(last.at),clothing:last.clothing},last}];
+    });
+    const dynamic=[];
+    if(lastSeen.length)dynamic.push({type:'text',text:'最近所见（带时间的历史外观） '+JSON.stringify(lastSeen.map(row=>row.item))});
+    const spare=Math.max(0,pictureBudget-referenceImages);
+    for(const row of lastSeen.filter(row=>row.last.jpeg).sort((a,b)=>b.last.at-a.last.at).slice(0,Math.min(2,spare))){
+     dynamic.push({type:'text',text:'下一张是 '+row.item.member_id+' 在 '+row.item.at+' 的最后所见。'},
+      {type:'image',mimeType:'image/jpeg',data:row.last.jpeg});
+    }
+    prepared.content=[...body,...dynamic];
+   }
+   return prepared;
+  };
   const tools=this.n.agent.tools('task');
   const tokenEstimate=estimateModelTokens({content},'vision')+batch.frames.reduce((count,frame)=>count+(frame.window?950:314),0)+Math.min(bundle.members.length,pictureBudget)*600+3200;
   const start=Date.now(),ticket=await this.n.modelLimits.reserve('vision',tokenEstimate);
@@ -367,19 +367,15 @@ export class HarnessVideoReview {
    return this.n.agent.callTool(ctx,name,args,randomUUID());
   };
   try{
-   run=await this.n.householdHarness.run('realtime',{stage:'vision',tokenEstimate,tools,content,call,preparePrompt:({lane,route})=>{
-    const prepared=prepareVideoReferences(lane,route,bundle,pictureBudget,content);
-    memberIds=prepared.ids;
-    referenceImages+=prepared.imageCount;
-    return prepared;
-   }});
+   run=await this.n.householdHarness.run('realtime',{stage:'vision',tokenEstimate,tools,content,call,preparePrompt:({lane})=>prepareReferences(lane,content)});
    if(!this.preempt&&run.reason==='end_turn'){
     try{answer=parseHomeVideoReports(run.text,windows);}
     catch(error){
-     run=await this.n.householdHarness.run('realtime',{stage:'vision',tokenEstimate,tools,call,content:[
+     const repair=[
       {type:'text',text:'上条返回未通过校验：'+error.message+'。保留有画面依据的事件与分段，只修正所指出的错误，返回一个 JSON 对象。某窗口确实没有需记录的内容时才返回 no_change：'+
        '{"reports":[{"camera":"真实机位ID","window_id":"变化窗口ID","analysis":{"no_change":true}}]}。逐个输出以下窗口：'+JSON.stringify(windows)}
-     ]});
+     ];
+     run=await this.n.householdHarness.run('realtime',{stage:'vision',tokenEstimate,tools,call,content:repair,preparePrompt:({lane})=>prepareReferences(lane,repair,false)});
      if(!this.preempt&&run.reason==='end_turn')answer=parseHomeVideoReports(run.text,windows);
     }
    }

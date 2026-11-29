@@ -1,6 +1,5 @@
-import {readdirSync,readFileSync,statSync} from 'node:fs';
+import {renameSync,writeFileSync} from 'node:fs';
 import path from 'node:path';
-import {zstdDecompressSync} from 'node:zlib';
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 
@@ -8,10 +7,11 @@ import {createInterface} from 'node:readline';
 export class HarnessSession {
  constructor({file,args=[],cwd,env,runtimeHome,mcpServers=[],spawnProcess=spawn}) {
   this.cwd=cwd;
-  this.runtimeHome=runtimeHome;
+  this.visualFile=runtimeHome&&path.join(runtimeHome,'visual-context.json');
   this.mcpServers=mcpServers;
-  this.child=spawnProcess(file,[...args,'--profile','acp'],{
-   cwd,env,windowsHide:true,stdio:['pipe','pipe','ignore']
+  const preload=new URL('./harness-visual-preload.mjs',import.meta.url).href;
+  this.child=spawnProcess(file,[...(this.visualFile?['--import',preload]:[]),...args,'--profile','acp'],{
+   cwd,env:this.visualFile?{...env,BUTLERLINK_VISUAL_REFERENCES:this.visualFile}:env,windowsHide:true,stdio:['pipe','pipe','ignore']
   });
   this.requests=new Map();
   this.seq=0;
@@ -82,35 +82,19 @@ export class HarnessSession {
   return this.sessionId;
  }
 
- contextRevision(){
-  if(!this.runtimeHome||!/^[-\w]+$/.test(this.sessionId||''))return 0;
-  try{
-   const root=path.join(this.runtimeHome,'sessions');
-   if(!this.journal){
-    for(const folder of readdirSync(root,{withFileTypes:true})){
-     if(!folder.isDirectory())continue;
-     const file=path.join(root,folder.name,this.sessionId,'session.v4.jsonl.zstd');
-     try{statSync(file);this.journal=file;break;}catch{}
-    }
-   }
-   if(!this.journal)return this.compactionRevision||0;
-   const {mtimeMs,size}=statSync(this.journal),version=mtimeMs+':'+size;
-   if(version===this.journalVersion)return this.compactionRevision||0;
-   const text=zstdDecompressSync(readFileSync(this.journal)).toString('utf8');
-   const marker='"type":"compaction/end"';
-   let at=text.lastIndexOf(marker);
-   while(at>=0){
-    const row=JSON.parse(text.slice(text.lastIndexOf('\n',at)+1,text.indexOf('\n',at)<0?text.length:text.indexOf('\n',at)));
-    if(Number.isSafeInteger(row.seq)&&!row.data?.error){this.compactionRevision=row.seq;break;}
-    at=text.lastIndexOf(marker,at-1);
-   }
-   this.journalVersion=version;
-  }catch{} // An atomic journal replacement can overlap the read. The next call retries.
-  return this.compactionRevision||0;
+ setVisualReferences(blocks=[]){
+  if(!this.visualFile)return;
+  const next=JSON.stringify({sessionId:this.sessionId,blocks});
+  if(next===this.visualSnapshot)return;
+  const temporary=this.visualFile+'.tmp';
+  writeFileSync(temporary,next,{mode:0o600});
+  renameSync(temporary,this.visualFile);
+  this.visualSnapshot=next;
  }
 
- async prompt(content) {
+ async prompt(content,visualReferences) {
   if (!this.sessionId || this.inflight) throw Error('Harness 会话未打开或已有任务正在执行');
+  this.setVisualReferences(visualReferences);
   const turn={text:''};
   this.inflight=turn;
   turn.done=this.rpc('session/prompt',{sessionId:this.sessionId,prompt:content});

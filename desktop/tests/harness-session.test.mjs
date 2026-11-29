@@ -76,35 +76,21 @@ test('the Harness MCP bridge exposes only granted tools and pairs labels with re
  }
 });
 
-test('video references are sent once, refreshed individually and reset on compaction',async()=>{
+
+test('reference photos stay outside the prompt and are replaced in place',async()=>{
  const {prepareVideoReferences}=await import('../src/harness-video-review.mjs');
- let revision=0;
- const lane={runtime:{contextRevision:()=>revision}};
- const content=[{type:'text',text:'camera input'}];
- const bundle=(items)=>({members:items.map(([id,version])=>({member_id:id,name:id,version,kind:'person'})),
+ const lane={},content=[{type:'text',text:'camera input'}];
+ const bundle=(items)=>({members:items.map(([id])=>({member_id:id,name:id,kind:'person'})),
   references:items.flatMap(([id,version],index)=>[{type:'text',text:'member_id=P'+(index+1)},
    {type:'image_url',image_url:{url:'data:image/jpeg;base64,'+id+version}}])});
- const apply=(entries,budget=5,route='test')=>prepareVideoReferences(lane,route,bundle(entries),budget,content);
- const first=apply([['alice',1],['bob',1]]);
- assert.equal(first.imageCount,2);
+ const first=prepareVideoReferences(lane,bundle([['alice',1],['bob',1]]),5,content);
  assert.deepEqual(first.ids,['alice','bob']);
- assert.equal(apply([['alice',1],['bob',1]]).imageCount,2);
- first.delivered();
- const unchanged=apply([['bob',1],['alice',1]]);
- assert.equal(unchanged.imageCount,0);
- assert.deepEqual(unchanged.ids,['alice','bob']);
- const change=apply([['bob',2],['alice',1]]);
- assert.equal(change.imageCount,1);
- assert(change.content.some(item=>item.text==='member_id=P2'));
- change.delivered();
- revision=1;
- const reset=apply([['alice',1],['bob',2]],1);
- assert.equal(reset.imageCount,1);
- assert.deepEqual(reset.ids,['alice']);
- reset.delivered();
- const deferred=apply([['alice',1],['bob',2]],1);
- assert.deepEqual(deferred.ids,['alice','bob']);
- assert.equal(deferred.imageCount,1);
- deferred.delivered();
- assert.equal(apply([['alice',1],['bob',2]],5,'fallback').imageCount,2);
+ assert.equal(first.content,content);
+ assert.equal(first.visualReferences.length,4);
+ const changed=prepareVideoReferences(lane,bundle([['bob',2],['alice',1]]),5,content);
+ assert.deepEqual(changed.ids,['alice','bob']);
+ assert.equal(changed.content,content);
+ assert(changed.visualReferences.some(block=>block.data==='bob2'));
+ assert(!changed.visualReferences.some(block=>block.data==='bob1'));
+ assert(changed.visualReferences.some(block=>block.text==='member_id=P2'));
 });
