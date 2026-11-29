@@ -60,7 +60,7 @@ export function detailReviewResult(raw,findRegion){
  return result;
 }
 export function resolveVideoMemberReferences(analysis,ids=[],continuityIds=[]){
- const allowed=new Set([...ids,...continuityIds]);
+ const allowed=new Set([...ids,...continuityIds].filter(Boolean));
  const resolve=row=>{
   if(!row||typeof row!=='object')return;
   const value=typeof row.member_id==='string'?row.member_id.trim():'';

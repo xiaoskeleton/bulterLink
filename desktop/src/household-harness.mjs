@@ -63,7 +63,7 @@ export class HouseholdHarness {
   });
   try{
    lane.runtime=new HarnessSession({
-    file:process.execPath,args:[this.entry],cwd:workspace,mcpServers:[lane.bridge.endpoint],
+    file:process.execPath,args:[this.entry],cwd:workspace,runtimeHome,mcpServers:[lane.bridge.endpoint],
     env:{...process.env,DSH_HOME:runtimeHome,DSH_TELEMETRY_MODE:'DISABLED',
      DSH_PERMISSION_MODE:'workspace-write',...config.env,DEEPSEEK_API_KEY:this.node.cloudCredentials.token('deepseek')}
    });
@@ -81,7 +81,7 @@ export class HouseholdHarness {
   }
  }
 
- async run(kind,{stage,tools,call,content,tokenEstimate=0}) {
+ async run(kind,{stage,tools,call,content,preparePrompt,tokenEstimate=0}) {
   const epoch=this.interruptEpoch;
   const inventory=harnessInventory(this.node);
   const routes=harnessRoutes(this.node,stage,inventory);
@@ -105,7 +105,7 @@ export class HouseholdHarness {
   }
   if(lane.call)throw Error('家庭 Harness 会话已有运行中的任务');
   let usedTool=false,lastError;
-  const prompt=[{type:'text',text:readFileSync(lane.notes,'utf8')},...content];
+  const notes={type:'text',text:readFileSync(lane.notes,'utf8')};
   lane.call=(name,args)=>{
    usedTool=true;
    return call(name,args);
@@ -120,7 +120,9 @@ export class HouseholdHarness {
      await lane.runtime.selectModel(providerId(route),route.model);
      if(cancelled())return {reason:'cancelled'};
      promptStarted=true;
-     result=await lane.runtime.prompt(prompt);
+     const prepared=preparePrompt?.({lane,route:providerId(route)+':'+route.model});
+     result=await lane.runtime.prompt([notes,...(prepared?.content??content)]);
+     if(result.reason==='end_turn')prepared?.delivered?.();
      if(result.reason==='cancelled')return {...result,model:route.model,fallback:index>0};
      if(result.reason!=='end_turn')throw Error('Harness 任务未完成：'+result.reason);
      this.selected.set(stage,route);

@@ -65,6 +65,51 @@ export function parseHomeVideoReports(reply,windows){
  return {reports:result};
 }
 
+export function prepareVideoReferences(lane,route,bundle,pictureBudget,content){
+ const prior=lane.videoReferences;
+ const revision=lane.runtime.contextRevision?.()??0;
+ const slots=prior?.slots.slice()||[];
+ const active=new Set(bundle.members.map(member=>member.member_id));
+ for(let i=0;i<slots.length;i++)if(!active.has(slots[i]))slots[i]=null;
+ const sent=new Map(prior?.route===route&&prior.revision===revision?prior.sent:[]);
+ const uploads=[], directory=[], ids=[];
+ let imageCount=0;
+ for(const [index,member] of bundle.members.entries()){
+  const id=member.member_id;
+  let slot=slots.indexOf(id);
+  if(slot<0){
+   slot=slots.indexOf(null);
+   if(slot<0)slot=slots.length;
+   slots[slot]=id;
+  }
+  const alias='P'+(slot+1);
+  const previous=sent.get(id);
+  const imageVersion=member.image_version??member.version;
+  const needsImage=!previous||previous.image!==imageVersion;
+  if(needsImage||previous.version!==member.version){
+   const label=bundle.references[index*2];
+   if(label?.type!=='text')continue;
+   const text=label.text.replace(/member_id=P[1-8]/,'member_id='+alias);
+   if(needsImage){
+    const url=bundle.references[index*2+1]?.image_url?.url;
+    if(imageCount>=pictureBudget||!url?.startsWith('data:image/jpeg;base64,'))continue;
+    uploads.push({type:'text',text},{type:'image',mimeType:'image/jpeg',data:url.slice('data:image/jpeg;base64,'.length)});
+    imageCount++;
+   }else{
+    const details=text.split('\n').slice(1).join('\n');
+    uploads.push({type:'text',text:'成员 '+alias+' 的资料已更新，继续使用会话中该编号的拼图。\n'+details});
+   }
+   sent.set(id,{image:imageVersion,version:member.version});
+  }
+  ids[slot]=id;
+  directory.push({member_id:alias,name:member.name,kind:member.kind});
+ }
+ for(const id of sent.keys())if(!active.has(id))sent.delete(id);
+ return {content:[content[0],{type:'text',text:'本轮可用的成员参考编号（沿用本会话的图片，以下名单和新图覆盖历史）：'+JSON.stringify(directory)},
+  ...uploads,...content.slice(1)],ids,imageCount,
+  delivered(){lane.videoReferences={route,revision,slots,sent};}};
+}
+
 export class HarnessVideoReview {
  constructor(node) {
   this.n=node;
@@ -284,8 +329,9 @@ export class HarnessVideoReview {
     frame_no:nextNumber++,at_ms:tile.at,original_ref:tile.id
    }))};
   });
-  const bundle=await this.n.models.memberReferences.build(cameras.length===1?cameras[0]:undefined,{limit:Math.max(0,Math.min(8,20-batch.frames.length))});
-  const memberIds=bundle.members.map(member=>member.member_id);
+  const pictureBudget=Math.max(0,20-batch.frames.length);
+  const bundle=await this.n.models.memberReferences.build(undefined,{stable:true});
+  let memberIds=[],referenceImages=0;
   const props=cameras.map(camera=>{
    const latest=this.n.store.value('observations/latest/'+camera);
    const rules=monitorRules(this.n.store).filter(rule=>rule.enabled!==false&&(!rule.camera||rule.camera===camera));
@@ -303,10 +349,6 @@ export class HarnessVideoReview {
    'offset_ms 从当前 report 对应的窗口起点起算，只引用本窗口的帧。格子按从左到右、自上到下排列。拼图是稀疏样本，不能把两格之间当作一直在做同一动作。可调用 read_camera_frames 按机位和时间复核。\n';
   const content=[{type:'text',text:text+JSON.stringify({frames:descriptions,windows,cameras:props,
    signals:batch.signals})}];
-  for(const reference of bundle.references){
-   if(reference.type==='text')content.push(reference);
-   else if(reference.image_url?.url.startsWith('data:image/jpeg;base64,'))content.push({type:'image',mimeType:'image/jpeg',data:reference.image_url.url.slice('data:image/jpeg;base64,'.length)});
-  }
   for(const [index,frame] of batch.frames.entries()){
    const files=tilesOf(frame).map(tile=>readFileSync(path.join(this.path,tile.original)));
    const preview=frame.window?await windowPreview(this.n.project,files):await reviewPreview(this.n.project,files[0]);
@@ -316,7 +358,7 @@ export class HarnessVideoReview {
   }
   if(this.preempt){this.queue.requeue(batch.id);this.save();return;}
   const tools=this.n.agent.tools('task');
-  const tokenEstimate=estimateModelTokens({content},'vision')+batch.frames.reduce((count,frame)=>count+(frame.window?950:314),0)+memberIds.length*600+3200;
+  const tokenEstimate=estimateModelTokens({content},'vision')+batch.frames.reduce((count,frame)=>count+(frame.window?950:314),0)+Math.min(bundle.members.length,pictureBudget)*600+3200;
   const start=Date.now(),ticket=await this.n.modelLimits.reserve('vision',tokenEstimate);
   let run, answer,rejectedBeforeModel=false;
   const call=async(name,args)=>{
@@ -325,7 +367,12 @@ export class HarnessVideoReview {
    return this.n.agent.callTool(ctx,name,args,randomUUID());
   };
   try{
-   run=await this.n.householdHarness.run('realtime',{stage:'vision',tokenEstimate,tools,content,call});
+   run=await this.n.householdHarness.run('realtime',{stage:'vision',tokenEstimate,tools,content,call,preparePrompt:({lane,route})=>{
+    const prepared=prepareVideoReferences(lane,route,bundle,pictureBudget,content);
+    memberIds=prepared.ids;
+    referenceImages+=prepared.imageCount;
+    return prepared;
+   }});
    if(!this.preempt&&run.reason==='end_turn'){
     try{answer=parseHomeVideoReports(run.text,windows);}
     catch(error){
@@ -346,7 +393,7 @@ export class HarnessVideoReview {
    else await this.n.modelLimits.finish(ticket,run?.fallback?undefined:run?.usage);
    this.n.record('model_call',{stage:'vision',capability:'vision',model:run?.model||this.n.householdHarness.model(),
     status:run?.reason==='end_turn'?'ok':run?.reason==='cancelled'?'cancelled':'error',
-    call_id:batch.id,reference_images:memberIds.length,elapsed_ms:Date.now()-start,usage:run?.usage||{}});
+    call_id:batch.id,reference_images:referenceImages,elapsed_ms:Date.now()-start,usage:run?.usage||{}});
   }
   if(this.preempt||run.reason==='cancelled'){this.queue.requeue(batch.id);this.save();return;}
   if(!answer)throw Error('全屋画面分析未完成：'+run.reason);

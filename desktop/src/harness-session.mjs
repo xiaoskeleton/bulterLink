@@ -1,10 +1,14 @@
+import {readdirSync,readFileSync,statSync} from 'node:fs';
+import path from 'node:path';
+import {zstdDecompressSync} from 'node:zlib';
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 
 // ACP keeps the same session ID when an in-flight prompt is cancelled.
 export class HarnessSession {
- constructor({file,args=[],cwd,env,mcpServers=[],spawnProcess=spawn}) {
+ constructor({file,args=[],cwd,env,runtimeHome,mcpServers=[],spawnProcess=spawn}) {
   this.cwd=cwd;
+  this.runtimeHome=runtimeHome;
   this.mcpServers=mcpServers;
   this.child=spawnProcess(file,[...args,'--profile','acp'],{
    cwd,env,windowsHide:true,stdio:['pipe','pipe','ignore']
@@ -76,6 +80,33 @@ export class HarnessSession {
    this.sessionId=created.sessionId;
   }
   return this.sessionId;
+ }
+
+ contextRevision(){
+  if(!this.runtimeHome||!/^[-\w]+$/.test(this.sessionId||''))return 0;
+  try{
+   const root=path.join(this.runtimeHome,'sessions');
+   if(!this.journal){
+    for(const folder of readdirSync(root,{withFileTypes:true})){
+     if(!folder.isDirectory())continue;
+     const file=path.join(root,folder.name,this.sessionId,'session.v4.jsonl.zstd');
+     try{statSync(file);this.journal=file;break;}catch{}
+    }
+   }
+   if(!this.journal)return this.compactionRevision||0;
+   const {mtimeMs,size}=statSync(this.journal),version=mtimeMs+':'+size;
+   if(version===this.journalVersion)return this.compactionRevision||0;
+   const text=zstdDecompressSync(readFileSync(this.journal)).toString('utf8');
+   const marker='"type":"compaction/end"';
+   let at=text.lastIndexOf(marker);
+   while(at>=0){
+    const row=JSON.parse(text.slice(text.lastIndexOf('\n',at)+1,text.indexOf('\n',at)<0?text.length:text.indexOf('\n',at)));
+    if(Number.isSafeInteger(row.seq)&&!row.data?.error){this.compactionRevision=row.seq;break;}
+    at=text.lastIndexOf(marker,at-1);
+   }
+   this.journalVersion=version;
+  }catch{} // An atomic journal replacement can overlap the read. The next call retries.
+  return this.compactionRevision||0;
  }
 
  async prompt(content) {

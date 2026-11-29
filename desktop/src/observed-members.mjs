@@ -216,7 +216,7 @@ export async function observeNewMembers(node,analysis,frames,camera,start,tracki
 }
 
 export function acceptVideoPeople(node,analysis,frames,references=[],tracking){
- const ids=[...new Set([...references,...(tracking?.prior||[]).map(row=>row.member_id)])];
+ const ids=[...new Set([...references,...(tracking?.prior||[]).map(row=>row.member_id)].filter(Boolean))];
  const names=Object.fromEntries(ids.flatMap(id=>{
   const profile=node.store.value(key(id));
   return profile?.kind==='person'&&!['removed','merged'].includes(profile.status)?[[id,profile.name]]:[];
