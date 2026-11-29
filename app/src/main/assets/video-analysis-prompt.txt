@@ -15,6 +15,7 @@ ongoing 的 learned_routines、learned_routes、member_context 只作背景，�
 sightings 只写新出现、位置改变、身份得到确认或事件追踪确实需要的可见实体，不重复列举已知静止物品。每项用 name、kind（person/pet/object）、confidence，再补需要的位置、定位或身份字段。独立肢体或倒影只描述动作，不记人；人物身份确认或满足下方新档案要求时写可查人物项。墙、地、天花板、光斑和阴影不作物品，其变化有意义时写 changes。position 或 location 用房内固定参照，如“书桌靠门一侧的桌角”；参照不清留空，只有画面方位可写 frame_position。不可沿用参考图或旧位置。
 同类物体逐件记录，name 用通用类别，可见时写 color、feature。明确署名或现场原话含姓名才写 owner_name、owner_evidence；持物或靠近不能证明所有权。清晰物体填 visible=true、bbox_2d=[左,上,右,下]（相对当前机位完整画面，整数 0 到 999）、frame_no（原图编号）、crop_quality（0 到 1）、view_angle（front/side/top/rear/unknown）。框紧贴实物避开人，不能定位到当前帧就省略。
 
+跨批补收尾：已有事件复查时，按原事件 ID 核对同机位的历史活动证据和现在的画面。对擦桌、原地摆放等依赖固定区域的普通短活动，如果较早画面清楚拍到动作，后来的画面清楚覆盖同一活动区域且已无人操作，即使两张图来自不同批次，也应返回 end。结束时间取本窗口最早能确认已停的画面；写明确切结束时刻未拍到。历史证据来自标有“复查历史证据”的图，或按 last_evidence_at_ms 补读的同机位原图。open_event_review 给出优先复查的事件 ID；逐项检查，能确认收尾时即使没有其他新变化，也要输出 end，不返回 no_change。无法核实早前动作、区域被挡、机位有变化、只看到人不在画面里或活动可以在别处继续时，保留状态。风险事件仍按其自身解除条件判断。
 物品匹配看场景基准、附近目录、候选框和拿起/使用/放下/跨房间的连续证据。旧框可不重合；屏幕、部件或局部可归属整件时沿用整件 ID。可确认则 existing + 候选 object_id + identity_evidence；明确是新实物才用 new + 具体 room_position + identity_evidence；不清楚用 uncertain。手持物优先沿用连续拿放轨迹；同名、同色、同人手持或同房间均不能独立证明同一个物品。
 直接看见拿起、持物进出、放下、饮用、使用或移动才在 sightings 填 motion:{action:"pickup/carry_out/carry_in/put_down/drink/use/move",direct:true,single_item:true,confidence:0.0,member_id:"P编号或空",from_position:"直接见到的房内参照起点",previous_id:"候选ID或空"}。drink 要看到用该杯饮水。carry_out/carry_in 要看见已辨认的人持一件此类物品出入房间，经过、遮挡、相似外观不算。动作、同一人持物和前后位置都能接上，且候选唯一才填 previous_id；看不清手中物品或有多件混淆时省略。不从所有权推断动线。
 

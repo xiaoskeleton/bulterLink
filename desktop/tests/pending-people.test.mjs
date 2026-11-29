@@ -199,3 +199,35 @@ test('Harness sends a member sheet once and resolves known people before saving 
   assert(n.media.personTrack.candidates(at,0,()=>true).some(row=>row.member_id==='caregiver'));
  }finally{n.store.close()}
 });
+
+test('a later Harness review pairs the original activity frames with current evidence and closes the old event',async()=>{
+ const n=make(),camera=n.id,now=Date.now(),first=now-660000;
+ try{
+  const {execFileSync}=await import('node:child_process');
+  const {ffmpeg}=await import('../src/video-tools.mjs');
+  const captured='earlier.jpg',current='current.jpg';
+  execFileSync(ffmpeg(n.project),['-v','error','-f','lavfi','-i','color=c=gray:s=320x240','-frames:v','1','-threads','1',path.join(n.root,'frames',captured)]);
+  fs.copyFileSync(path.join(n.root,'frames',captured),path.join(n.root,'frames',current));
+  const source='events/earlier-wiping';
+  n.store.put(source,{kind:'video_observation',at:new Date(first).toISOString(),camera,pose_revision:0,frames:[{file:captured,time_ms:first}]});
+  applyVideoEvents(n,{event_operations:[{action:'create',title:'擦桌子',subject:'穿浅色衣服的人',detail:'在桌前擦拭',importance:'low'}]},
+   {start:first,end:first,camera,room:'客厅'},source,[]);
+  const [event]=Object.values(n.store.prefix('life/event-current/'));
+  n.models.memberReferences.build=async()=>({members:[],references:[]});
+  n.modelLimits.reserve=async()=>null;
+  n.householdHarness.run=async(_lane,{preparePrompt})=>{
+   const {content}=preparePrompt({lane:{runtime:{}},route:'fixture'});
+   const head=JSON.parse(content[0].text.slice(content[0].text.lastIndexOf('\n{"frames":')+1));
+   assert.deepEqual(head.cameras[0].open_event_review,[event.id]);
+   const images=content.filter(block=>block.type==='image');
+   assert.equal(images.length,2);
+   assert(content.at(-2).text.includes(event.id));
+   const analysis={event_operations:[{action:'end',event_id:event.id,detail:'随后桌前已无人操作，确切时刻未拍到',offset_ms:0}]};
+   return {reason:'end_turn',text:JSON.stringify({reports:[{camera,window_id:'live:'+camera,analysis}]})};
+  };
+  await n.harnessVideo.review({id:'fixture-later',at:now,signals:[{id:'fixture-review',camera,at:now,reason:'open_event_review'}],
+   frames:[{camera,at:now,device:'测试机位',original:current}]});
+  assert.equal(n.store.value('life/event-ended/'+event.id).observed_ms,now);
+  assert.equal(Object.values(n.store.prefix('events/household-lifecycle/')).length,2);
+ }finally{n.store.close()}
+});

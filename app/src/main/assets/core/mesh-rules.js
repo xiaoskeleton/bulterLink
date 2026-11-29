@@ -718,7 +718,7 @@
       ).map(line => line.startsWith('监控任务包含 stillness') ?
         [gated.rule_matches ? line.split('。').slice(0,2).join('。')+'。' : '',
           activeStillness ? line.slice(line.indexOf('active_stillness')) : ''].join('') : line).join('\n');
-      let sharedStarts=['有需记录的新事件','一条事件只写','续接检查','结束需有可见依据','物品匹配看场景基准','同一事件跨片段',
+      let sharedStarts=['有需记录的新事件','一条事件只写','续接检查','结束需有可见依据','跨批补收尾','物品匹配看场景基准','同一事件跨片段',
         '跨片段对比后明确确认换人','pending_person_tracks 是','上一段没有 member_id','优先复用已有成员',
         'confirmed_person_tracks 是','只有本段证据确认同一人','确认人物必须有清楚面部','未确认身份时'];
       let shared=[],specific=[];

@@ -89,6 +89,17 @@ export function prepareVideoReferences(lane,bundle,pictureBudget,content){
  return {content,visualReferences:references.flat(),ids};
 }
 
+export function openReviewEventIds(signals,camera,events){
+ const ids=new Set();
+ for(const signal of signals){
+  if(signal.camera!==camera||signal.reason!=='open_event_review')continue;
+  const offered=Array.isArray(signal.openEvents)&&signal.openEvents.length?signal.openEvents:
+   videoRules.openVideoEventReview(events,camera,signal.at,0);
+  for(const id of offered)ids.add(id);
+ }
+ return [...ids].slice(0,8);
+}
+
 export class HarnessVideoReview {
  constructor(node) {
   this.n=node;
@@ -317,13 +328,16 @@ export class HarnessVideoReview {
    const start=Math.min(...windows.filter(window=>window.camera===camera).map(window=>window.start_ms));
    const pose=this.n.store.value('scene/pose/'+camera,{})?.revision||0;
    const confirmed_person_tracks=this.personAnchors(camera,start,pose).map(({member_id,at,bbox_2d})=>({member_id,at:stamp(at),bbox_2d,name:this.n.store.value('people/'+member_id+'/profile')?.name}));
-   return {camera,confirmed_person_tracks,ongoing_events:activeVideoEvents(this.n.store,camera,batch.at),rules,
+   const ongoing=activeVideoEvents(this.n.store,camera,batch.at);
+   const open_event_review=openReviewEventIds(batch.signals,camera,ongoing);
+   const ongoing_events=open_event_review.length?activeVideoEvents(this.n.store,camera,batch.at,open_event_review):ongoing;
+   return {camera,confirmed_person_tracks,ongoing_events,open_event_review,rules,
     baseline_available:!!this.n.timeline.sceneKnowledge.context(camera,true),
     previous:latest&&{at:latest.at,result:briefPreviousAnalysis(latest.analysis)}};
   });
   const text=routineVideoPrompt+'\n全屋批次的外层结构是 {"reports":[{"camera":"机位ID","window_id":"变化窗口ID","analysis":{...}}]}。每个窗口单独输出一项，无变化也输出 no_change。'+
    '这类任务把事件写在返回 JSON 的 event_operations 中，由系统入库。先用已有画面，只有缺关键证据且会改变处理结果时才补读一次；取不到就按证据不足处理。'+
-   '各窗口都遵守上述事件规则。按实际发生时间排列事件，同一新活动在多个窗口持续时只创建一次。单独的复查帧只能证明当时看到了什么，不能单凭它结束旧事件。多人时 subject 与对应 sightings.name 一致。'+
+   '各窗口都遵守上述事件规则。按实际发生时间排列事件，同一新活动在多个窗口持续时只创建一次。有对应的历史行为证据时，较新的复查画面也可按跨批收尾规则结束事件；没有对应历史证据的孤立空镜保持原状态。多人时 subject 与对应 sightings.name 一致。'+
    '成员参考图用于匹配身份，按其标签填写 P 编号；同机位的 confirmed_person_tracks 只在人物动作、位置、衣物或事件能连续时沿用。仅凭同房间、常见衣色或模糊轮廓不能确认。人物、宠物、物品优先沿用相同事件里的身份。框按选中画格内部的原摄像机坐标，frame_no 是每格标注的全局帧号。'+
    'offset_ms 从当前 report 对应的窗口起点起算，只引用本窗口的帧。格子按从左到右、自上到下排列。拼图是稀疏样本，不能把两格之间当作一直在做同一动作。可调用 read_camera_frames 按机位和时间复核。\n';
   const content=[{type:'text',text:text+JSON.stringify({frames:descriptions,windows,cameras:props,
@@ -336,8 +350,32 @@ export class HarnessVideoReview {
     {type:'image',mimeType:'image/jpeg',data:preview.toString('base64')});
   }
   if(this.preempt){this.queue.requeue(batch.id);this.save();return;}
+  const reviewImages=[];
+  for(const propsForCamera of props){
+   for(const id of propsForCamera.open_event_review){
+    if(reviewImages.length>=2)break;
+    const event=propsForCamera.ongoing_events.find(row=>row.id===id);
+    if(!event?.last_evidence_key)continue;
+    const observation=this.n.store.value(event.last_evidence_key);
+    const pose=this.n.store.value('scene/pose/'+event.camera,{})?.revision||0;
+    if(observation?.camera!==event.camera||(observation.pose_revision??0)!==pose)continue;
+    const original=(observation.frames||[]).filter(item=>typeof item.file==='string'&&/^[\w.-]+\.jpg$/i.test(item.file)&&Number.isFinite(item.time_ms))
+     .sort((a,b)=>a.time_ms-b.time_ms);
+    if(!original.length)continue;
+    const nearest=original.reduce((best,frame,index)=>
+     Math.abs(frame.time_ms-event.last_evidence_at_ms)<Math.abs(original[best].time_ms-event.last_evidence_at_ms)?index:best,0);
+    const frames=[...new Set([nearest,Math.min(nearest+1,original.length-1),Math.max(0,original.length-2),original.length-1])]
+     .sort((a,b)=>a-b).map(index=>original[index]);
+    try{
+     const input=frames.map(frame=>readFileSync(path.join(this.path,frame.file)));
+     const bytes=input.length===1?await reviewPreview(this.n.project,input[0]):await windowPreview(this.n.project,input);
+     reviewImages.push([{type:'text',text:'复查历史证据｜事件 '+id+'｜机位 '+event.camera+'｜'+frames.map(frame=>stamp(frame.time_ms)).join(' / ')+'，按画格顺序，仅用于核对早前的动作。'},
+      {type:'image',mimeType:'image/jpeg',data:bytes.toString('base64')}]);
+    }catch{} // A retained description can outlive its original frame.
+   }
+  }
   const prepareReferences=(lane,body,includeLast=true)=>{
-   const prepared=prepareVideoReferences(lane,bundle,pictureBudget,body);
+   const prepared=prepareVideoReferences(lane,bundle,pictureBudget-(includeLast?reviewImages.length:0),body);
    memberIds=prepared.ids;
    referenceImages=prepared.visualReferences.length/2;
    if(includeLast){
@@ -346,9 +384,9 @@ export class HarnessVideoReview {
      if(!last||!Number.isFinite(last.at)||last.at>batch.at)return [];
      return [{index,item:{member_id:'P'+(index+1),at:stamp(last.at),clothing:last.clothing},last}];
     });
-    const dynamic=[];
+    const dynamic=reviewImages.flat();
     if(lastSeen.length)dynamic.push({type:'text',text:'最近所见（带时间的历史外观） '+JSON.stringify(lastSeen.map(row=>row.item))});
-    const spare=Math.max(0,pictureBudget-referenceImages);
+    const spare=Math.max(0,pictureBudget-referenceImages-reviewImages.length);
     for(const row of lastSeen.filter(row=>row.last.jpeg).sort((a,b)=>b.last.at-a.last.at).slice(0,Math.min(2,spare))){
      dynamic.push({type:'text',text:'下一张是 '+row.item.member_id+' 在 '+row.item.at+' 的最后所见。'},
       {type:'image',mimeType:'image/jpeg',data:row.last.jpeg});
@@ -358,7 +396,7 @@ export class HarnessVideoReview {
    return prepared;
   };
   const tools=this.n.agent.tools('task');
-  const tokenEstimate=estimateModelTokens({content},'vision')+batch.frames.reduce((count,frame)=>count+(frame.window?950:314),0)+Math.min(bundle.members.length,pictureBudget)*600+3200;
+  const tokenEstimate=estimateModelTokens({content},'vision')+batch.frames.reduce((count,frame)=>count+(frame.window?950:314),0)+Math.min(bundle.members.length,pictureBudget)*600+reviewImages.length*950+3200;
   const start=Date.now(),ticket=await this.n.modelLimits.reserve('vision',tokenEstimate);
   let run, answer,rejectedBeforeModel=false;
   const call=async(name,args)=>{
@@ -405,7 +443,7 @@ export class HarnessVideoReview {
   const analysis=parseAnalysis(JSON.stringify(report.analysis),{eventReview:true,temporary:true});
   const select=numberedTiles(batch).filter(frame=>frame.window_id===window.window_id).sort((a,b)=>a.at-b.at||a.index-b.index);
   markVideoEventReview(this.n.store,camera,time);
-  if(analysis.no_change===true)return;
+  if(analysis.no_change===true&&!analysis.event_operations.length)return;
   let media=this.mediaFor(camera);
   if(!media){media=new Media(this.n,camera);this.remoteMedia.set(camera,media);}
   const map=new Map(select.map((f,i)=>[f.index,i+1]));
@@ -423,7 +461,7 @@ export class HarnessVideoReview {
   acceptVideoPeople(this.n,analysis,pixels,memberIds,{track:media.personTrack,pose,prior});
   const eventKey='events/'+stamp(time)+'/harness-'+batch.id+'-'+camera+'-'+createHash('sha256').update(window.window_id).digest('hex').slice(0,12);
   const value={kind:'video_observation',camera,source_device_id:camera,node:this.n.id,
-   at:stamp(time),time_ms:time,started_ms:start,ended_ms:time,frames,analysis,
+   at:stamp(time),time_ms:time,started_ms:start,ended_ms:time,pose_revision:pose,frames,analysis,
    window_seconds:(time-start)/1000};
   const ongoing=activeVideoEvents(this.n.store,camera,time);
   media.pendingPeople.advance(analysis,time,pose,originalLabels,[],ongoing);

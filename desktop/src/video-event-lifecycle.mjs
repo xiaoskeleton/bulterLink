@@ -28,6 +28,7 @@ export function activeVideoEvents(store,camera,at,reviewIds=[]){
   ...(/^U[a-f0-9]{12}$/.test(rules.videoPersonMarker(row.subject))?{pending_person_id:rules.videoPersonMarker(row.subject)}:{}),
   ...(row.member_id?{member_id:row.member_id}:{}),...(row.event_objects?.length?{objects:row.event_objects.slice(0,8)}:{}),
   ...(row.co_participants?.length?{co_participants:row.co_participants}:{}),
+  ...(row.evidence?.event_key?{last_evidence_key:row.evidence.event_key,last_evidence_at_ms:row.observed_ms}:{}),
   camera:row.camera,room:row.room,started_ms:row.started_ms,last_seen_ms:row.observed_ms,review_interval_s:rules.videoReviewInterval(row.review_interval_s)
  }));
 }
