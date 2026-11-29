@@ -80,26 +80,40 @@ async function monitorRecordsPage(main,s,camera,filterHost){
  const records=new Map(),list=el('div',undefined,'observation-list'),status=el('p','','muted');
  const more=scrollMore(()=>load(true),'monitor-more');
  more.hidden=true;main.append(status,list,more);
- let before='',range='',query='',revision=0;
- async function load(older){
+ let before='',range='',query='',revision=0,busy=false;
+ async function load(older,live=false){
+  if(live&&busy)return;
   const request=++revision;
-  if(!older){
+  busy=true;
+  if(!older&&!live){
    range=period.value==='all'?'':new Date(Date.now()-(period.value==='week'?7:1)*86400000).toISOString();
    query=search.value.trim();before='';records.clear();list.replaceChildren();more.hidden=true;
   }
-  status.textContent='正在读取…';
+  if(!live)status.textContent='正在读取…';
   try{
    const result=await api('monitor.records',{camera,query,from:range,before:older?before:'',limit:20});
-   if(!main.isConnected||request!==revision)return;
-   const added=[];
+   if(!list.isConnected||request!==revision)return;
+   const added=[],empty=records.size===0;
    for(const row of result.records||[])if(['video_observation','rule_execution'].includes(row.kind)&&!records.has(row.event_key)){records.set(row.event_key,row);added.push(row)}
-   before=result.before;more.hidden=!result.has_more||!before;
-   for(const row of added.sort((a,b)=>(b.at||b.timestamp||'').localeCompare(a.at||a.timestamp||''))){const item=el('article',undefined,'observation-card'),meta=el('div',undefined,'observation-meta'),kind={video_observation:'画面理解',video_error:'分析异常',video_structured_error:'结果格式异常',rule_execution:'规则已执行',rule_error:'规则执行异常'}[row.kind]||'监控事件';meta.append(el('span',monitorCameraName(s,row.camera)),el('time',monitorDate(row.at||row.timestamp)),el('span',kind,'observation-kind'));const badge=eventImportanceBadge(monitorHighestImportance(row.analysis?.event_operations));if(badge)meta.append(badge);if(row.kind==='video_observation'&&row.audio)meta.append(el('span',row.audio.audio_present?'音画联合':row.audio.clock_basis==='source_pcm_timestamps'&&!row.media?'音轨状态待核验 · 旧记录':'仅画面 · 未附音轨','observation-kind'));item.append(meta);const parsed=row.analysis||{},summary=monitorObservationSummary(row);item.append(el('p',monitorText(monitorObservationTitle(s,row,summary)),'observation-summary'));if(parsed.changes?.length)item.append(el('p',monitorObservationSections(parsed).find(([label])=>label==='相对上次的变化')[1].join('；'),'observation-changes'));if(parsed.visible_objects?.length)item.append(el('small',monitorText(parsed.visible_objects),'observation-objects'));const risks=monitorObservationRisks(parsed);if(risks.length)item.append(el('p','需要关注：'+monitorText(risks.map(r=>r?.evidence||r?.kind).filter(Boolean)),'observation-risk'));const controls=toolbar();if(row.kind==='video_observation')controls.append(btn('查看分析详情',()=>monitorRecordDetail(s,row)));else controls.append(btn('查看详情',()=>{const d=modal(kind,{stack:true});d.append(el('pre',JSON.stringify(row,null,2)))}));item.append(controls);list.append(item)}
+   if(!live||empty){before=result.before;more.hidden=!result.has_more||!before}
+   const fragment=document.createDocumentFragment();
+   for(const row of added.sort((a,b)=>(b.at||b.timestamp||'').localeCompare(a.at||a.timestamp||''))){const item=el('article',undefined,'observation-card'),meta=el('div',undefined,'observation-meta'),kind={video_observation:'画面理解',video_error:'分析异常',video_structured_error:'结果格式异常',rule_execution:'规则已执行',rule_error:'规则执行异常'}[row.kind]||'监控事件';meta.append(el('span',monitorCameraName(s,row.camera)),el('time',monitorDate(row.at||row.timestamp)),el('span',kind,'observation-kind'));const badge=eventImportanceBadge(monitorHighestImportance(row.analysis?.event_operations));if(badge)meta.append(badge);if(row.kind==='video_observation'&&row.audio)meta.append(el('span',row.audio.audio_present?'音画联合':row.audio.clock_basis==='source_pcm_timestamps'&&!row.media?'音轨状态待核验 · 旧记录':'仅画面 · 未附音轨','observation-kind'));item.append(meta);const parsed=row.analysis||{},summary=monitorObservationSummary(row);item.append(el('p',monitorText(monitorObservationTitle(s,row,summary)),'observation-summary'));if(parsed.changes?.length)item.append(el('p',monitorObservationSections(parsed).find(([label])=>label==='相对上次的变化')[1].join('；'),'observation-changes'));if(parsed.visible_objects?.length)item.append(el('small',monitorText(parsed.visible_objects),'observation-objects'));const risks=monitorObservationRisks(parsed);if(risks.length)item.append(el('p','需要关注：'+monitorText(risks.map(r=>r?.evidence||r?.kind).filter(Boolean)),'observation-risk'));const controls=toolbar();if(row.kind==='video_observation')controls.append(btn('查看分析详情',()=>monitorRecordDetail(s,row)));else controls.append(btn('查看详情',()=>{const d=modal(kind,{stack:true});d.append(el('pre',JSON.stringify(row,null,2)))}));item.append(controls);fragment.append(item)}
+   if(live&&added.length){
+    const anchor=list.firstElementChild,scrollRoot=list.closest('main');
+    const position=anchor&&scrollRoot?.scrollTop>0?anchor.getBoundingClientRect().top:null;
+    list.prepend(fragment);
+    if(position!==null)scrollRoot.scrollTop+=anchor.getBoundingClientRect().top-position;
+   }else list.append(fragment);
    status.textContent=records.size?'':camera?'当前机位没有匹配的分析记录。':'没有匹配的分析记录。';
-  }catch(error){if(main.isConnected&&request===revision)status.textContent=error.message}
+  }catch(error){if(!live&&list.isConnected&&request===revision)status.textContent=error.message}
+  finally{if(request===revision)busy=false}
  }
  filters.onsubmit=event=>{event.preventDefault();load(false)};
  await load(false);
+ const refresh=setInterval(()=>{
+  if(!list.isConnected){clearInterval(refresh);return}
+  if(!document.hidden)void load(false,true);
+ },15000);
 }
 async function watchSceneCalibration(container,cameras,status,done,onFrame){
  let updated=false;
