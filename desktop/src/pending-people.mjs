@@ -5,7 +5,7 @@ import {digest} from './crypto.mjs';
 
 const idleMs=86400000, cleanupGrace=30000, maxLinks=240;
 const statePrefix='internal/pending-person/state/',samplePrefix='internal/pending-person/sample/',resolvedPrefix='internal/pending-person/resolved/',
- linkPrefix='internal/pending-person/links/';
+ linkPrefix='internal/pending-person/links/',companionLinkPrefix='internal/pending-person/companion-links/';
 const fields=['event_operations','activities'];
 const label=row=>String(row?.subject||row?.name||'').trim();
 const valid=id=>/^U[a-f0-9]{12}$/.test(id||'');
@@ -125,7 +125,11 @@ export class PendingPeople{
   return track?{id:track.id,label:track.label}:null;
  }
 
- rememberEvent(op,key,id){
+ rememberEvent(op,key,id,companions=[]){
+  for(const person of companions){
+   const entry=this.current.find(entry=>entry.track.id===person.pending_person_id);
+   if(entry&&!entry.profile)this.add(entry.track,key+'#companion',{key,companion:true});
+  }
   const track=this.operations.get(op);
   if(!track)return;
   if(id){track.events.add(id);if(track.events.size>maxLinks)track.events.delete(track.events.values().next().value)}
@@ -141,7 +145,11 @@ export class PendingPeople{
    const suffix=track.id+'/'+this.suffix,state=statePrefix+suffix,sample=samplePrefix+suffix;
    const {links,events,offset,...summary}=track;
    this.store.put(state,{...summary,events:[...events].slice(-maxLinks)});
-   if(links.size)this.store.put(linkPrefix+suffix+'/'+track.at,{links:[...links.values()]});
+   const touches=[...links.values()];
+   for(const [prefix,companion] of [[linkPrefix,false],[companionLinkPrefix,true]]){
+    const selected=touches.filter(link=>Boolean(link.companion)===companion);
+    if(selected.length)this.store.put(prefix+suffix+'/'+track.at,{links:selected});
+   }
    const old=this.store.value(sample);
    if(!track.spatial||old&&track.at-old.at<60000||!frames.length)continue;
    const target=Number.isFinite(offset)?start+offset:track.at;
@@ -166,7 +174,7 @@ export class PendingPeople{
    const resolved=store.value(resolvedPrefix+id),profile=resolved&&store.value('people/'+resolved.member_id+'/profile');
    const expired=rows.every(([,row])=>row.expires+cleanupGrace<=now);
    if(!expired&&!profile)continue;
-   const linked=Object.entries(store.prefix(linkPrefix+id+'/',50000));
+   const linked=[linkPrefix,companionLinkPrefix].flatMap(prefix=>Object.entries(store.prefix(prefix+id+'/',50000)));
    if(profile?.kind==='person'&&!['removed','merged'].includes(profile.status)){
     if(rules.personAppearanceSupplementsEnabled()&&profile.status!=='observed')for(const sample of Object.values(store.prefix(samplePrefix+id+'/',16))){
      if(!['side','rear'].includes(sample.angle)||!sample.jpeg||!Number.isSafeInteger(sample.captured_at))continue;
@@ -187,11 +195,16 @@ export class PendingPeople{
    if(row.expires+cleanupGrace<=now)store.put(key,null,{deleted:true});
   }
  }
- static attribute(store,{key,index},profile,trackId){
+ static attribute(store,{key,index,companion},profile,trackId){
    if(typeof key!=='string'||!(/^(events\/|life\/event-current\/)/.test(key)))return true;
    const original=store.value(key);
    if(!original)return false;
    const record=structuredClone(original);
+   if(companion){
+    const updated=rules.resolvedVideoEventCompanionRecord(record,trackId,profile);
+    if(Object.keys(updated).length)store.put(key,updated);
+    return true;
+   }
    const row=index===undefined?record:record.analysis?.sightings?.[index];
    if(!row||row.member_id&&row.member_id!==profile.id)return true;
    if(index!==undefined&&record.analysis.sightings.some((other,i)=>i!==index&&other?.kind==='person'&&other.visible!==false&&other.member_id===profile.id))return true;

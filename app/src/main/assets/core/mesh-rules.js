@@ -336,6 +336,7 @@
             if(key==='subject'&&row[key]===target.source_name&&row.member_id===target.id)row[key]='[[p:'+target.id+']]';
           }
         }
+        if(matches&&row.role&&row.name)row.name=target.name;
         if(matches&&['life_activity','life_journey'].includes(row.kind)){
           rules.attachVideoPersonText(row,{id:target.id,member_id:target.id,label:target.source_name,name:target.name},
             ['activity_label','activity_context','title','description','subject'],true);
@@ -395,6 +396,8 @@
       if(!row||!ref?.id)return analysis;
       const label=ref.label||row.name;
       const matched=Object.assign({},ref,{label});
+      if(/^U[a-f0-9]{12}$/.test(ref.id)&&!ref.member_id)row.tracked_person_id=ref.id;
+      else if(ref.member_id)delete row.tracked_person_id;
       const single=rows.filter(item=>item&&item.kind==='person'&&item.visible!==false&&item.person_track!=='left').length===1;
       rules.attachVideoPersonText(analysis,matched,['caption','summary','occupancy_text'],single);
       for(let field of ['changes','activities','event_operations']){
@@ -409,6 +412,49 @@
         }
       }
       return analysis;
+    },
+
+    videoEventCompanions(op, previous, sightings, actor) {
+      const visible=(sightings||[]).filter(row=>row?.kind==='person'&&row.visible!==false&&row.person_track!=='left');
+      const people=new Map();
+      const actorId=actor.member_id||rules.videoPersonMarker(actor.subject);
+      const actorLabel=op.subject||actor.subject;
+      const add=person=>{
+        const id=person.member_id||person.pending_person_id;
+        if((id&&id===actorId)||(!id&&person.name===actorLabel))return;
+        const key=id||person.name;
+        if(key)people.set(key,person);
+      };
+      for(const person of previous||[])if(person?.name)add(person);
+      for(const candidate of (Array.isArray(op.co_participants)?op.co_participants:[]).slice(0,8)){
+        if(!candidate||typeof candidate.role!=='string'||!candidate.role.trim())continue;
+        const matches=visible.filter(row=>candidate.member_id?row.member_id===candidate.member_id:
+          candidate.pending_person_id?row.tracked_person_id===candidate.pending_person_id:
+          rules.specificVideoPersonLabel(candidate.subject)&&row.name===candidate.subject);
+        const row=matches[0];
+        if(matches.length!==1||!row.name||row.name===actorLabel)continue;
+        add({name:row.name,role:candidate.role.trim().slice(0,60),...(row.member_id?{member_id:row.member_id}:
+          row.tracked_person_id?{pending_person_id:row.tracked_person_id}:{})});
+      }
+      return [...people.values()].slice(0,8);
+    },
+
+    resolvedVideoEventCompanionRecord(record, trackId, profile) {
+      if(!record.co_participants?.some(row=>row.pending_person_id===trackId))return {};
+      const people=new Map();
+      for(const original of record.co_participants){
+        const row={...original};
+        if(row.pending_person_id===trackId){
+          delete row.pending_person_id;
+          row.member_id=profile.id;
+          row.name=profile.name;
+        }
+        if(!row.member_id||row.member_id!==record.member_id)people.set(row.member_id||row.pending_person_id||row.name,row);
+      }
+      record.co_participants=[...people.values()];
+      rules.attachVideoPersonText(record,{id:trackId,member_id:profile.id,name:profile.name},
+        ['activity_label','activity_context'],false);
+      return record;
     },
 
     videoEventActorAnchors(analysis, offered, camera, names) {

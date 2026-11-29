@@ -134,3 +134,64 @@ test('an ambiguous crossing retains the previous trail for a confident match, th
   assert.equal(Object.keys(n.store.prefix('internal/pending-person/sample/'+id+'/')).length,0);
  }finally{n.store.close()}
 });
+
+test('one infant-care event retains a verified caregiver and a temporary helper',async()=>{
+ const n=make(),camera=n.id,at=Date.now(),pending=new PendingPeople(n,camera);
+ try{
+  n.store.put('people/caregiver/profile',{id:'caregiver',kind:'person',name:'奶奶'});
+  const op={action:'create',importance:'normal',title:'照顾婴儿',member_id:'caregiver',subject:'奶奶',detail:'抱着婴儿喂奶',
+   co_participants:[{member_id:'caregiver',role:'抱婴儿'},{subject:'穿灰衣的人',role:'递奶瓶'},
+    {subject:'穿蓝衣的人',role:'  '},{subject:'另一人',role:'整理围兜'}]};
+  const analysis={event_operations:[op],sightings:[person('奶奶',box,'caregiver'),
+   person('穿灰衣的人',[150,170,300,800]),person('穿蓝衣的人',[700,190,850,800])]};
+  const key='events/fixture-joint-care';
+  pending.advance(analysis,at,1);
+  applyVideoEvents(n,analysis,{start:at,end:at,camera,room:'客厅',room_id:'room'},key,[],[],pending);
+  const events=Object.entries(n.store.prefix('events/household-lifecycle/'));
+  assert.equal(events.length,1);
+  const [savedKey,event]=events[0];
+  const temp=event.co_participants[0].pending_person_id;
+  assert.match(temp,/^U[a-f0-9]{12}$/);
+  assert.deepEqual(event.co_participants,[{name:'穿灰衣的人',role:'递奶瓶',pending_person_id:temp}]);
+  await pending.flush();
+  const profile={id:'helper',kind:'person',name:'家人甲'};
+  n.store.put('people/helper/profile',profile);
+  n.store.put('internal/pending-person/resolved/'+temp,{member_id:'helper',expires:at+86400000});
+  PendingPeople.maintain(n.store);
+  assert.equal(n.store.value(savedKey).member_id,'caregiver');
+  assert.deepEqual(n.store.value(savedKey).co_participants,[{name:'家人甲',role:'递奶瓶',member_id:'helper'}]);
+ }finally{n.store.close()}
+});
+
+test('Harness sends a member sheet once and resolves known people before saving the window',async()=>{
+ const n=make(),at=Date.now();
+ try{
+  n.store.put('people/caregiver/profile',{id:'caregiver',kind:'person',name:'奶奶'});
+  n.store.put('people/helper/profile',{id:'helper',kind:'person',name:'家人甲'});
+  const original=path.join(n.root,'frames','fixture.jpg');
+  const {execFileSync}=await import('node:child_process');
+  const {ffmpeg}=await import('../src/video-tools.mjs');
+  execFileSync(ffmpeg(n.project),['-v','error','-f','lavfi','-i','color=c=gray:s=320x240','-frames:v','1','-threads','1',original]);
+  n.models.memberReferences.build=async(camera,{limit})=>{
+   assert.equal(camera,n.id);
+   assert(limit>=2);
+   return {members:[{member_id:'caregiver'},{member_id:'helper'}],references:[
+    {type:'text',text:'P1 奶奶'},{type:'image_url',image_url:{url:'data:image/jpeg;base64,fixture-sheet-one'}},
+    {type:'text',text:'P2 家人甲'},{type:'image_url',image_url:{url:'data:image/jpeg;base64,fixture-sheet-two'}}]};
+  };
+  n.modelLimits.reserve=async()=>null;
+  n.householdHarness.run=async(_lane,{content})=>{
+   assert.deepEqual(content.filter(item=>item.type==='image').slice(0,2).map(item=>item.data),['fixture-sheet-one','fixture-sheet-two']);
+   const analysis={sightings:[{...person('奶奶',box,'P1'),frame_no:1},{...person('家人甲',[150,170,300,800],'P2'),frame_no:1}],
+    event_operations:[{action:'create',importance:'normal',title:'照顾婴儿',subject:'奶奶',member_id:'P1',review_interval_s:600,detail:'抱婴儿',
+     co_participants:[{member_id:'P2',role:'递奶瓶'}]}]};
+   return {reason:'end_turn',text:JSON.stringify({reports:[{camera:n.id,window_id:'fixture-window',analysis}]})};
+  };
+  await n.harnessVideo.review({id:'fixture-batch',at,signals:[],frames:[{camera:n.id,at,device:'测试机位',original:'fixture.jpg',
+   window:{id:'fixture-window',start_ms:at,end_ms:at}}]});
+  const saved=Object.values(n.store.prefix('events/household-lifecycle/'))[0];
+  assert.equal(saved.member_id,'caregiver');
+  assert.deepEqual(saved.co_participants,[{name:'家人甲',role:'递奶瓶',member_id:'helper'}]);
+  assert(n.media.personTrack.candidates(at,0,()=>true).some(row=>row.member_id==='caregiver'));
+ }finally{n.store.close()}
+});

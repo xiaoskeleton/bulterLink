@@ -468,7 +468,10 @@ function lifeActivityCard(row){
  const title=row.kind==='life_activity'?(person&&!label.startsWith(person)?person+' · '+label:label):row.text||row.title||row.kind;
  card.append(lifeEventTitle(title,row.importance),lifeEventMetadata(row));
  if(row.co_participants?.length){
-  const names=row.co_participants.map(p=>p.name).filter(Boolean);
+  const names=row.co_participants.map(p=>{
+   const name=state?.data?.['people/'+p.member_id+'/profile']?.name||p.name;
+   return name&&(p.role?name+'（'+p.role+'）':name);
+  }).filter(Boolean);
   if(names.length)card.append(el('p','共同参与 · '+names.join('、')));
  }
  if(row.activity_context)card.append(el('p',MeshRules.videoPublicText(eventPersonText(row,'activity_context'))));

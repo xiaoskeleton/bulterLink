@@ -169,24 +169,26 @@ class VideoEventLifecycle(private val node:MeshNode){
     val references=row.optJSONObject("person_refs")?:JSONObject().also{row.put("person_refs",it)}
     if(!references.has(mention))references.put(mention,ref)
    }
+   row.put("co_participants",JSONArray(node.meshKernel.call("videoEventCompanions",JSONArray().put(op)
+    .put(old?.optJSONArray("co_participants")).put(analysis.optJSONArray("sightings")).put(row).toString())))
    val withObjects=JSONObject(node.meshKernel.call("attachVideoObjectText",JSONArray().put(row).toString()))
    for(field in withObjects.keys())row.put(field,withObjects.get(field))
    val key=prefix+id+"/"+at+"-"+ScheduledTasks.hash(observation).take(16)
    if(node.store.get(key)?.optBoolean("deleted")==false){routineUpdatesOnly=false;continue}
    node.route("put",JSONObject().put("key",key).put("value",row))
    val associationKeys=mutableListOf(key)
-   pendingPeople?.rememberEvent(op,key,id)
+   pendingPeople?.rememberEvent(op,key,id,row.optJSONArray("co_participants"))
    if(action=="end")put(ended+id,JSONObject().put("observed_ms",observed).put("evidence",evidence))
    else if(create&&endTime!=null){
     val end=endTime;val endedAt=Instant.ofEpochMilli(end).toString()
     val edge=prefix+id+"/"+endedAt+"-"+ScheduledTasks.hash(observation).take(16)+"-end"
     associationKeys.add(edge)
     put(edge,JSONObject(row.toString()).put("phase","end").put("at",endedAt).put("observed_ms",end).put("ended_ms",end))
-    pendingPeople?.rememberEvent(op,edge,id)
+    pendingPeople?.rememberEvent(op,edge,id,row.optJSONArray("co_participants"))
     put(ended+id,JSONObject().put("observed_ms",end).put("evidence",evidence))
    }else if(!instant){
     val currentKey=current+id+"/"+ScheduledTasks.hash(camera).take(16)
-    if((node.store.get(currentKey)?.optJSONObject("value")?.optLong("observed_ms")?:-1)<=observed){put(currentKey,row);associationKeys.add(currentKey);pendingPeople?.rememberEvent(op,currentKey,id)}
+    if((node.store.get(currentKey)?.optJSONObject("value")?.optLong("observed_ms")?:-1)<=observed){put(currentKey,row);associationKeys.add(currentKey);pendingPeople?.rememberEvent(op,currentKey,id,row.optJSONArray("co_participants"))}
    }
    if(action!="end")associationEvents.add(VideoAssociation.Entry(row,associationKeys))
    if(!instant){

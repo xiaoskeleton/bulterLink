@@ -27,6 +27,7 @@ export function activeVideoEvents(store,camera,at,reviewIds=[]){
   id:row.id,title:row.activity_label,subject:rules.renderVideoPersonText(row,'subject')||row.subject,detail:rules.renderVideoPersonText(row,'activity_context'),importance:row.importance,
   ...(/^U[a-f0-9]{12}$/.test(rules.videoPersonMarker(row.subject))?{pending_person_id:rules.videoPersonMarker(row.subject)}:{}),
   ...(row.member_id?{member_id:row.member_id}:{}),...(row.event_objects?.length?{objects:row.event_objects.slice(0,8)}:{}),
+  ...(row.co_participants?.length?{co_participants:row.co_participants}:{}),
   camera:row.camera,room:row.room,started_ms:row.started_ms,last_seen_ms:row.observed_ms,review_interval_s:rules.videoReviewInterval(row.review_interval_s)
  }));
 }
@@ -119,23 +120,24 @@ export function applyVideoEvents(node,analysis,clip,observationKey,offered,objec
     rules.renderVideoPersonText(continued||{},'subject'))}:rules.continuedVideoPersonRef(row,continued,text(op.subject,80)));
   rules.attachVideoPersonText(row,ref,['activity_label','activity_context','subject'],!!ref);
   if(ref){row.subject='[[p:'+(ref.member_id||ref.id)+']]';row.person_refs??={};row.person_refs[ref.member_id||ref.id]??=ref;}
+  row.co_participants=rules.videoEventCompanions(op,old?.co_participants,analysis.sightings,row);
   rules.attachVideoObjectText(row);
   if(node.store.value(prefix+id+'/'+row.at+'-'+digest(observationKey).slice(0,16))){routineUpdatesOnly=false;continue;}
   const edge=prefix+id+'/'+row.at+'-'+digest(observationKey).slice(0,16);
   node.store.put(edge,row);
   const associationKeys=[edge];
-  pendingPeople?.rememberEvent(op,edge,id);
+  pendingPeople?.rememberEvent(op,edge,id,row.co_participants);
   if(action==='end')node.store.put(ended+id,{observed_ms,evidence});
   else if(create&&endTime!==null){
    const time=endTime,at=new Date(time).toISOString();
    const edge=prefix+id+'/'+at+'-'+digest(observationKey).slice(0,16)+'-end';
    associationKeys.push(edge);
    node.store.put(edge,{...row,phase:'end',at,observed_ms:time,ended_ms:time});
-   pendingPeople?.rememberEvent(op,edge,id);
+   pendingPeople?.rememberEvent(op,edge,id,row.co_participants);
    node.store.put(ended+id,{observed_ms:time,evidence});
   }else if(!instant){
    const key=current+id+'/'+digest(clip.camera).slice(0,16);
-   if((node.store.value(key)?.observed_ms??-1)<=observed_ms){node.store.put(key,row);associationKeys.push(key);pendingPeople?.rememberEvent(op,key,id)}
+   if((node.store.value(key)?.observed_ms??-1)<=observed_ms){node.store.put(key,row);associationKeys.push(key);pendingPeople?.rememberEvent(op,key,id,row.co_participants)}
   }
   if(action!=='end')associationEvents.push({row,keys:associationKeys});
   if(!instant)motionEvents.push({id,closed:action==='end'||create&&endTime!==null,member_id:row.member_id,

@@ -499,6 +499,33 @@
         "member_id": {
           "type": "string"
         },
+        "co_participants": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "properties": {
+              "subject": {
+                "type": "string"
+              },
+              "member_id": {
+                "type": "string"
+              },
+              "pending_person_id": {
+                "type": "string",
+                "pattern": "^U[a-f0-9]{12}$"
+              },
+              "role": {
+                "type": "string",
+                "maxLength": 60
+              }
+            },
+            "required": [
+              "role"
+            ],
+            "additionalProperties": false
+          }
+        },
         "pending_person_id": {
           "type": "string",
           "pattern": "^U[a-f0-9]{12}$"

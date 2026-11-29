@@ -9,8 +9,9 @@ import {reviewPreview,reviewSignature,windowPreview} from './video-tools.mjs';
 import {MotionWindow,WINDOW_QUIET} from './motion-window.mjs';
 import {monitorRules} from './stillness-watch.mjs';
 import {activeVideoEvents,applyVideoEvents,markVideoEventReview} from './video-event-lifecycle.mjs';
-import {parseAnalysis,briefPreviousAnalysis,routineVideoPrompt} from './video-analysis.mjs';
+import {parseAnalysis,briefPreviousAnalysis,routineVideoPrompt,resolveVideoMemberReferences} from './video-analysis.mjs';
 import {Media} from './media.mjs';
+import {acceptVideoPeople} from './observed-members.mjs';
 import {estimateModelTokens} from './model-limits.mjs';
 
 const stamp=ms=>new Date(ms).toISOString();
@@ -261,6 +262,18 @@ export class HarnessVideoReview {
   }).finally(()=>{this.running=null;});
  }
 
+ mediaFor(camera){
+  return camera===this.n.id?this.n.media:
+   this.n.inputs.feeds.get(camera)?.media||this.n.iosCapture?.get(camera)?.media||this.remoteMedia.get(camera);
+ }
+
+ personAnchors(camera,start,pose){
+  return this.mediaFor(camera)?.personTrack.candidates(start,pose,id=>{
+   const profile=this.n.store.value('people/'+id+'/profile');
+   return profile?.kind==='person'&&!['removed','merged'].includes(profile.status);
+  }).filter(row=>row.at<=start)||[];
+ }
+
  async review(batch){
   const windows=videoReviewWindows(batch);
   const cameras=[...new Set(windows.map(window=>window.camera))];
@@ -271,20 +284,29 @@ export class HarnessVideoReview {
     frame_no:nextNumber++,at_ms:tile.at,original_ref:tile.id
    }))};
   });
+  const bundle=await this.n.models.memberReferences.build(cameras.length===1?cameras[0]:undefined,{limit:Math.max(0,Math.min(8,20-batch.frames.length))});
+  const memberIds=bundle.members.map(member=>member.member_id);
   const props=cameras.map(camera=>{
    const latest=this.n.store.value('observations/latest/'+camera);
    const rules=monitorRules(this.n.store).filter(rule=>rule.enabled!==false&&(!rule.camera||rule.camera===camera));
-   return {camera,ongoing_events:activeVideoEvents(this.n.store,camera,batch.at),rules,
+   const start=Math.min(...windows.filter(window=>window.camera===camera).map(window=>window.start_ms));
+   const pose=this.n.store.value('scene/pose/'+camera,{})?.revision||0;
+   const confirmed_person_tracks=this.personAnchors(camera,start,pose).map(({member_id,at,bbox_2d})=>({member_id,at:stamp(at),bbox_2d,name:this.n.store.value('people/'+member_id+'/profile')?.name}));
+   return {camera,confirmed_person_tracks,ongoing_events:activeVideoEvents(this.n.store,camera,batch.at),rules,
     baseline_available:!!this.n.timeline.sceneKnowledge.context(camera,true),
     previous:latest&&{at:latest.at,result:briefPreviousAnalysis(latest.analysis)}};
   });
   const text=routineVideoPrompt+'\n全屋批次的外层结构是 {"reports":[{"camera":"机位ID","window_id":"变化窗口ID","analysis":{...}}]}。每个窗口单独输出一项，无变化也输出 no_change。'+
    '这类任务把事件写在返回 JSON 的 event_operations 中，由系统入库。先用已有画面，只有缺关键证据且会改变处理结果时才补读一次；取不到就按证据不足处理。'+
    '各窗口都遵守上述事件规则。按实际发生时间排列事件，同一新活动在多个窗口持续时只创建一次。单独的复查帧只能证明当时看到了什么，不能单凭它结束旧事件。多人时 subject 与对应 sightings.name 一致。'+
-   '人物、宠物、物品优先沿用相同事件里的身份。框按选中画格内部的原摄像机坐标，frame_no 是每格标注的全局帧号。'+
+   '成员参考图用于匹配身份，按其标签填写 P 编号；同机位的 confirmed_person_tracks 只在人物动作、位置、衣物或事件能连续时沿用。仅凭同房间、常见衣色或模糊轮廓不能确认。人物、宠物、物品优先沿用相同事件里的身份。框按选中画格内部的原摄像机坐标，frame_no 是每格标注的全局帧号。'+
    'offset_ms 从当前 report 对应的窗口起点起算，只引用本窗口的帧。格子按从左到右、自上到下排列。拼图是稀疏样本，不能把两格之间当作一直在做同一动作。可调用 read_camera_frames 按机位和时间复核。\n';
   const content=[{type:'text',text:text+JSON.stringify({frames:descriptions,windows,cameras:props,
    signals:batch.signals})}];
+  for(const reference of bundle.references){
+   if(reference.type==='text')content.push(reference);
+   else if(reference.image_url?.url.startsWith('data:image/jpeg;base64,'))content.push({type:'image',mimeType:'image/jpeg',data:reference.image_url.url.slice('data:image/jpeg;base64,'.length)});
+  }
   for(const [index,frame] of batch.frames.entries()){
    const files=tilesOf(frame).map(tile=>readFileSync(path.join(this.path,tile.original)));
    const preview=frame.window?await windowPreview(this.n.project,files):await reviewPreview(this.n.project,files[0]);
@@ -294,7 +316,7 @@ export class HarnessVideoReview {
   }
   if(this.preempt){this.queue.requeue(batch.id);this.save();return;}
   const tools=this.n.agent.tools('task');
-  const tokenEstimate=estimateModelTokens({content},'vision')+batch.frames.reduce((count,frame)=>count+(frame.window?950:314),0)+3200;
+  const tokenEstimate=estimateModelTokens({content},'vision')+batch.frames.reduce((count,frame)=>count+(frame.window?950:314),0)+memberIds.length*600+3200;
   const start=Date.now(),ticket=await this.n.modelLimits.reserve('vision',tokenEstimate);
   let run, answer,rejectedBeforeModel=false;
   const call=async(name,args)=>{
@@ -324,25 +346,24 @@ export class HarnessVideoReview {
    else await this.n.modelLimits.finish(ticket,run?.fallback?undefined:run?.usage);
    this.n.record('model_call',{stage:'vision',capability:'vision',model:run?.model||this.n.householdHarness.model(),
     status:run?.reason==='end_turn'?'ok':run?.reason==='cancelled'?'cancelled':'error',
-    call_id:batch.id,elapsed_ms:Date.now()-start,usage:run?.usage||{}});
+    call_id:batch.id,reference_images:memberIds.length,elapsed_ms:Date.now()-start,usage:run?.usage||{}});
   }
   if(this.preempt||run.reason==='cancelled'){this.queue.requeue(batch.id);this.save();return;}
   if(!answer)throw Error('全屋画面分析未完成：'+run.reason);
   const reports=new Map(answer.reports.map(report=>[report.window_id,report]));
   for(const window of windows.sort((a,b)=>a.end_ms-b.end_ms||a.start_ms-b.start_ms))
-   await this.commit(batch,reports.get(window.window_id),window);
+   await this.commit(batch,reports.get(window.window_id),window,memberIds);
   this.queue.complete(batch.id);
   this.save();
  }
 
- async commit(batch,report,window){
+ async commit(batch,report,window,memberIds=[]){
   const {camera,start_ms:start,end_ms:time}=window;
   const analysis=parseAnalysis(JSON.stringify(report.analysis),{eventReview:true,temporary:true});
   const select=numberedTiles(batch).filter(frame=>frame.window_id===window.window_id).sort((a,b)=>a.at-b.at||a.index-b.index);
   markVideoEventReview(this.n.store,camera,time);
   if(analysis.no_change===true)return;
-  let media=this.n.inputs.feeds.get(camera)?.media||this.n.iosCapture?.get(camera)?.media||this.remoteMedia.get(camera);
-  if(camera===this.n.id)media=this.n.media;
+  let media=this.mediaFor(camera);
   if(!media){media=new Media(this.n,camera);this.remoteMedia.set(camera,media);}
   const map=new Map(select.map((f,i)=>[f.index,i+1]));
   for(const row of analysis.sightings||[]){
@@ -352,13 +373,18 @@ export class HarnessVideoReview {
   const frames=select.map(f=>({file:f.original,time_ms:f.at}));
   videoRules.validateVideoGeometry(analysis,frames.map(f=>f.time_ms-start));
   videoRules.normalizeVideoPublicText(analysis);
+  const pose=this.n.store.value('scene/pose/'+camera,{})?.revision||0,prior=this.personAnchors(camera,start,pose);
+  const originalLabels=(analysis.sightings||[]).map(row=>row.name);
+  const pixels=frames.map(frame=>({...frame,jpeg:readFileSync(path.join(this.path,frame.file)).toString('base64')}));
+  resolveVideoMemberReferences(analysis,memberIds,prior.map(row=>row.member_id));
+  acceptVideoPeople(this.n,analysis,pixels,memberIds,{track:media.personTrack,pose,prior});
   const eventKey='events/'+stamp(time)+'/harness-'+batch.id+'-'+camera+'-'+createHash('sha256').update(window.window_id).digest('hex').slice(0,12);
   const value={kind:'video_observation',camera,source_device_id:camera,node:this.n.id,
    at:stamp(time),time_ms:time,started_ms:start,ended_ms:time,frames,analysis,
    window_seconds:(time-start)/1000};
   const ongoing=activeVideoEvents(this.n.store,camera,time);
-  media.pendingPeople.advance(analysis,time,this.n.store.value('scene/pose/'+camera,{})?.revision||0,
-   (analysis.sightings||[]).map(row=>row.name),[],ongoing);
+  media.pendingPeople.advance(analysis,time,pose,originalLabels,[],ongoing);
+  await this.n.personAppearance.save(analysis,pixels,start,camera).catch(error=>this.n.log('person_appearance_save',error.message));
   if(!this.n.store.value(eventKey))this.n.store.put(eventKey,value);
   media.pendingPeople.rememberObservation(eventKey);
   const outcome=applyVideoEvents(this.n,analysis,{
@@ -369,7 +395,6 @@ export class HarnessVideoReview {
   this.n.timeline.observe(value,eventKey,media.pendingPeople);
   const evidence={event_key:eventKey,source_device_id:camera,owner_node_id:this.n.id,from_ms:start,to_ms:time};
   this.n.timeline.sceneKnowledge.recordRegions(camera,analysis,evidence);
-  const pixels=frames.map(frame=>({...frame,jpeg:readFileSync(path.join(this.path,frame.file)).toString('base64')}));
   await media.pendingPeople.flush(pixels,start);
   await this.n.timeline.sceneKnowledge.archive(camera,analysis,pixels,evidence);
   this.n.store.put('observations/latest/'+camera,value);
