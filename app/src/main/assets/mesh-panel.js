@@ -290,6 +290,7 @@ function terminalLivePicture(s,t,large=false){
  const feed=el('div',undefined,'terminal-live-feed');
  const image=dashboardPreviewImage(s,t,large);
  frame.append(image,el('span','正在连接画面','frame-stamp'));
+ bindTerminalAttention(frame,s,t,true);
  const lens=terminalCameraSelector(s,t,()=>{
   if(!image.isConnected)return;
   const source=terminalPreviewSource(state,terminalForCapture(state,t));
@@ -299,4 +300,54 @@ function terminalLivePicture(s,t,large=false){
  if(lens)frame.append(lens);
  feed.append(frame);
  return feed;
+}
+
+const terminalAttentionBindings=new WeakMap();
+let terminalAttentionSnapshot,terminalAttentionBusy=false;
+function terminalAttentionTasks(snapshot,terminal,cameraOnly=false){
+ return Object.entries(snapshot?.data||{}).filter(([key])=>key.startsWith('config/attention/')).map(([,task])=>task).filter(task=>task&&typeof task==='object'&&
+  task.enabled!==false&&typeof task.text==='string'&&
+  (task.camera===terminal.id||!cameraOnly&&task.camera_terminal===terminal.id)&&
+  (task.paused?task.remaining_ms>0:task.expiresAt>Date.now()));
+}
+function terminalAttentionTitle(task){
+ const text=String(task.title||task.text||'').trim().split(/[。！？\n]/)[0];
+ const chars=[...text];return chars.length>24?chars.slice(0,24).join('')+'…':text;
+}
+function bindTerminalAttention(element,snapshot,terminal,cameraOnly=false){
+ element.dataset.attentionTerminal=terminal.id;
+ let signature='';
+ function paint(current){
+  const tasks=terminalAttentionTasks(current,terminal,cameraOnly),active=tasks.filter(task=>!task.paused);
+  const next=JSON.stringify([tasks.length,active.map(task=>[terminalAttentionTitle(task),task.text])]);
+  if(next===signature)return;signature=next;
+  element.querySelector(':scope > .terminal-attention-badge,:scope > .terminal-attention-titles')?.remove();
+  if(cameraOnly){
+   if(!active.length)return;
+   const overlay=el('div',undefined,'terminal-attention-titles');
+   overlay.setAttribute('aria-label','正在进行的关注任务');
+   overlay.append(el('small','正在关注'));
+   for(const task of active){const title=el('span',terminalAttentionTitle(task));title.title=task.text;overlay.append(title)}
+   element.append(overlay);
+  }else{
+   element.classList.toggle('terminal-attention-active',active.length>0);
+   element.classList.toggle('terminal-attention-paused',tasks.length>0&&!active.length);
+   if(!tasks.length)return;
+   const badge=el('span',active.length?'关注中 · '+active.length+' 项':'关注已暂停','terminal-attention-badge');
+   badge.setAttribute('role','status');element.append(badge);
+  }
+ }
+ terminalAttentionBindings.set(element,paint);paint(snapshot);
+}
+function refreshTerminalAttentionViews(snapshot){
+ if(!snapshot)return;
+ terminalAttentionSnapshot=snapshot;
+ for(const element of document.querySelectorAll('[data-attention-terminal]'))terminalAttentionBindings.get(element)?.(snapshot);
+}
+
+async function refreshTerminalAttentionStatus(){
+ if(terminalAttentionBusy||document.hidden||!document.querySelector('[data-attention-terminal]'))return;
+ terminalAttentionBusy=true;
+ try{const result=await api('monitor.tasks');refreshTerminalAttentionViews({data:result.attention||{}})}catch{}
+ finally{terminalAttentionBusy=false}
 }

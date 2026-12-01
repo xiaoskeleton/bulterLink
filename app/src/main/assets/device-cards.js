@@ -72,6 +72,7 @@ function homeDeviceCard(device){
  }
  const previewSource=terminal||camera;
  if(previewSource){
+  bindTerminalAttention(tile,state,previewSource);
   tile.dataset.videoCard='true';
   const view=el('div',undefined,'device-live-card');
   tile.prepend(view);

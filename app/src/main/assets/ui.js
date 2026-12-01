@@ -162,6 +162,7 @@ async function refresh(){
   paintAssistantBrand(s);
   syncHomePalette(s);
   refreshTerminalCaptureViews(s);
+  refreshTerminalAttentionViews(s);
   if(viewSignature(s)!==lastSnapshotSignature||deviceChanged)await render({snapshot:s,devices,preserve:true});
   else{
    state=s;
@@ -264,3 +265,6 @@ async function openTaskMedia(event){
   status.remove();
  }catch(e){status.removeAttribute('data-media-loading');status.textContent=e.message||'媒体暂不可用'}
 }
+
+setInterval(()=>refreshTerminalAttentionViews(terminalAttentionSnapshot||state),1000);
+setInterval(refreshTerminalAttentionStatus,5000);
