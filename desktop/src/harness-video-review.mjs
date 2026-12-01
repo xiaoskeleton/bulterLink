@@ -384,8 +384,8 @@ export class HarnessVideoReview {
   }
   if(this.running||this.foreground||this.n.agent.active||this.reading.size||
      this.n.store.value('config/model_runtime',{}).paused||this.n.modelLimits.trip('vision'))return;
-  const batch=this.queue.startReview(randomUUID(),now);
-  if(!batch)return;
+  const batch=this.queue.pending||this.queue.claim(randomUUID(),Date.now());
+  if(!batch||Date.now()<(this.retryAt||0))return;
   this.preempt=false;
   this.save();
   this.running=this.review(batch).catch(error=>{
@@ -395,6 +395,7 @@ export class HarnessVideoReview {
     this.queue.complete(batch.id);
     this.save();
    }
+   this.retryAt=Date.now()+30000;
    this.n.record('video_error',{error:error.message,batch:batch.id});
   }).finally(()=>{this.running=null;});
  }

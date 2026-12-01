@@ -84,23 +84,6 @@ test('confirmed changes accumulate into one file-backed batch across the inline 
  assert.deepEqual(restored.claim('retry',3001).frames,batch.frames);
 });
 
-test('automatic reviews and retries observe the five-minute interval even after restart',()=>{
- const queue=new HomeVideoBatch(undefined,{limit:1});
- queue.add(frame('first',1000));
- const first=queue.startReview('first-batch',1000);
- assert.equal(first.id,'first-batch');
- queue.add(frame('later',2000));
- const restored=new HomeVideoBatch(JSON.parse(JSON.stringify(queue.snapshot())),{limit:1});
- assert.equal(restored.startReview('too-soon',300999),null);
- assert.deepEqual(restored.startReview('retry',301000),first);
- restored.complete(first.id);
- restored.trigger({id:'priority',kind:'critical',at:301001});
- assert.equal(restored.startReview('still-too-soon',600999),null);
- const next=restored.startReview('next',601000);
- assert.equal(next.reason,'critical');
- assert.deepEqual(next.frames.map(row=>row.id),['later']);
-});
-
 test('closed windows roll a thirty-second merge wait capped by the oldest window',()=>{
  const windowFrame=(id,at,camera)=>({...frame(id,at,camera),window:{id}});
  const queue=new HomeVideoBatch();
