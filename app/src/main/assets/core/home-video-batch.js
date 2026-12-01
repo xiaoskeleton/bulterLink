@@ -5,6 +5,7 @@
   const DEFAULT_INTERVAL = 20 * 60 * 1000;
   const WINDOW_WAIT = 30 * 1000;
   const EVENT_CHANGE_WAIT = 3000;
+  const MIN_REVIEW_INTERVAL = 5 * 60 * 1000;
   const WIDTH = 64;
   const HEIGHT = 36;
 
@@ -49,6 +50,7 @@
       this.pending = saved?.pending || null;
       this.pendingGroups = saved?.pendingGroups || [];
       this.pendingOpenedAt = saved?.pendingOpenedAt ?? null;
+      this.lastReviewStartedAt = saved?.lastReviewStartedAt ?? this.pending?.at ?? null;
       for(const group of this.groups)group.receivedAt ??= this.openedAt ?? group.representative.at;
       for(const group of this.pendingGroups)group.receivedAt ??= this.pendingOpenedAt ?? group.representative.at;
       if (this.pending?.frames.length > this.limit && !this.pending.localEvidence) {
@@ -122,6 +124,13 @@
       return this.pending;
     }
 
+    startReview(id, now) {
+      if (this.lastReviewStartedAt !== null && now - this.lastReviewStartedAt < MIN_REVIEW_INTERVAL) return null;
+      const batch = this.pending || this.claim(id, now);
+      if (batch) this.lastReviewStartedAt = now;
+      return batch;
+    }
+
     complete(id) {
       if (this.pending?.id !== id) return false;
       this.pending = null;
@@ -145,7 +154,7 @@
 
     snapshot() {
       return { groups: this.groups, interrupts: this.interrupts, openedAt: this.openedAt, pending: this.pending,
-        pendingGroups: this.pendingGroups, pendingOpenedAt: this.pendingOpenedAt };
+        pendingGroups: this.pendingGroups, pendingOpenedAt: this.pendingOpenedAt, lastReviewStartedAt: this.lastReviewStartedAt };
     }
   }
 
