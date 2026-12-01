@@ -1,5 +1,24 @@
 // A plain JavaScript entry point for Node and embedded JavaScript runtimes.
 (function () {
+  const QUICK_WINDOW_MS = 3000;
+
+  // Space out peaks so a single burst of motion does not fill the sheet.
+  function selectChangeFrames(frames) {
+    if (frames.length <= 4) return frames.slice();
+    const tail = frames[frames.length - 1];
+    const ranked = frames.slice(0, -1).sort((a, b) => b.score - a.score || a.time - b.time);
+    const peaks = [];
+    for (let frame of ranked) {
+      if (peaks.every(other => Math.abs(frame.time - other.time) >= 500)) peaks.push(frame);
+      if (peaks.length === 3) break;
+    }
+    for (let frame of ranked) {
+      if (peaks.length === 3) break;
+      if (!peaks.includes(frame)) peaks.push(frame);
+    }
+    return peaks.sort((a, b) => a.time - b.time).concat(tail);
+  }
+
   function VideoClipGate() {
     this.last = 0;
     this.previous = null;
@@ -18,7 +37,9 @@
     config = config || {};
     const time = frame.time;
     if (time <= this.last) return null;
-    if (this.last && time - this.last > 2000) this.reset();
+    const quickCheck = config.quickCheck === true;
+    if (quickCheck !== this.quickCheck || this.last && time - this.last > 2000) this.reset();
+    this.quickCheck = quickCheck;
 
     const previous = this.previous;
     const threshold = config.changeThreshold == null ? .02 : config.changeThreshold;
@@ -26,6 +47,29 @@
     this.last = time;
     this.previous = frame;
     const moving = frame.score >= threshold;
+
+    if (quickCheck) {
+      let quickClip = null;
+      const quickEnd = this.start + QUICK_WINDOW_MS;
+      const collecting = this.frames.length > 0;
+      if (collecting && time <= quickEnd) this.frames.push(frame);
+      if (collecting && time >= quickEnd) {
+        quickClip = {
+          frames: selectChangeFrames(this.frames),
+          start: this.start,
+          end: quickEnd,
+          threshold,
+          endedByQuiet: false,
+          reason: 'event_change_check'
+        };
+        this.reset();
+      }
+      if (!this.frames.length && moving && (!collecting || time > quickEnd)) {
+        this.start = time;
+        this.frames = [frame];
+      }
+      return quickClip;
+    }
 
     if (!this.frames.length) {
       if (!moving) {
@@ -68,6 +112,8 @@
     if (time > end && moving) this.candidates = [frame];
     return clip;
   };
+
+  VideoClipGate.selectChangeFrames = selectChangeFrames;
 
   if (typeof module === 'object' && module.exports) {
     module.exports = VideoClipGate;

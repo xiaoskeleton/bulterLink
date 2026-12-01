@@ -5,14 +5,17 @@ import batches from '../../app/src/main/assets/core/home-video-batch.js';
 import suppression from '../../app/src/main/assets/core/keyframe-suppression.js';
 import visual from '../../app/src/main/assets/core/visual-gate.js';
 import videoRules from '../../app/src/main/assets/core/mesh-rules.js';
+import VideoClipGate from '../../app/src/main/assets/core/video-clip-gate.js';
+import {createKeyframeSheet} from './keyframes.mjs';
 import {reviewPreview,reviewSignature,windowPreview} from './video-tools.mjs';
 import {MotionWindow,WINDOW_QUIET} from './motion-window.mjs';
 import {monitorRules} from './stillness-watch.mjs';
-import {activeVideoEvents,applyVideoEvents,markVideoEventReview} from './video-event-lifecycle.mjs';
+import {activeVideoEvents,applyVideoEvents,dueVideoEventReviews,markVideoEventReview} from './video-event-lifecycle.mjs';
 import {parseAnalysis,briefPreviousAnalysis,routineVideoPrompt,resolveVideoMemberReferences} from './video-analysis.mjs';
 import {Media} from './media.mjs';
 import {acceptVideoPeople} from './observed-members.mjs';
 import {estimateModelTokens} from './model-limits.mjs';
+import {VideoBatchEvidence} from './harness-video-evidence.mjs';
 
 const stamp=ms=>new Date(ms).toISOString();
 const key='harness-video-batch';
@@ -24,8 +27,11 @@ export const baselineReadTool={type:'function',function:{name:'read_scene_baseli
  parameters:{type:'object',properties:{camera:{type:'string'}},required:['camera'],additionalProperties:false}}};
 const tilesOf=frame=>frame.tiles||[frame];
 const windowId=frame=>frame.window?.id||"live:"+frame.camera;
-const numberedTiles=batch=>batch.frames.flatMap(frame=>tilesOf(frame).map(tile=>({...tile,window_id:windowId(frame)})))
- .map((tile,index)=>({...tile,index:index+1}));
+function numberedTiles(batch){
+ const tiles=batch.frames.flatMap(frame=>tilesOf(frame).map(tile=>({...tile,camera:frame.camera,window_id:windowId(frame)})));
+ if(batch.localEvidence)tiles.sort((a,b)=>a.at-b.at||a.camera.localeCompare(b.camera)||a.window_id.localeCompare(b.window_id));
+ return tiles.map((tile,index)=>({...tile,index:index+1}));
+}
 const frameName=(camera,at)=>createHash('sha256').update(camera+':'+at).digest('hex').slice(0,24)+'.jpg';
 
 export function videoReviewWindows(batch){
@@ -111,6 +117,7 @@ export class HarnessVideoReview {
   this.path=path.join(node.root,'frames');
   this.suppression=new suppression.KeyframeSuppression(visual.visualScore);
   this.reading=new Set();
+  this.changeChecks=new Map();
   this.remoteMedia=new Map();
   this.windows=new Map(node.store.meta(windowsKey,[]).map(([camera,data])=>[camera,MotionWindow.restore(data)]));
   this.continuations=new Map();
@@ -137,16 +144,25 @@ export class HarnessVideoReview {
 
  async ingest(body){
   if(!this.enabled())throw Error('全屋 Harness 画面处理尚未启用');
-  const {camera,frames,reason}=body;
+  const {camera,frames,reason,quick_check:quickCheck}=body;
   if(!/^[\w-]{1,100}$/.test(camera||'')||
      !this.n.inputs.source(camera)&&!this.n.mesh.members.has(camera)||
-     !Array.isArray(frames)||frames.length<1||frames.length>2)throw Error('候选帧来源或数量无效');
+     !Array.isArray(frames)||frames.length<1||frames.length>(quickCheck===true?4:2))throw Error('候选帧来源或数量无效');
   const now=Date.now();
   for(const frame of frames){
    if(!Number.isSafeInteger(frame.time)||frame.time>now+5000||frame.time<now-1800000||
       typeof frame.jpeg!=='string'||frame.jpeg.length>800000||!frame.jpeg.startsWith('/9j/')||
       frame.score!=null&&(!Number.isFinite(frame.score)||frame.score<0||frame.score>1))
     throw Error('候选帧时间或图片无效');
+  }
+  if(quickCheck===true){
+   const {start_ms:start,end_ms:end}=body;
+   const metadata=frames.map(frame=>({time:frame.time,size:frame.jpeg.length}));
+   if(videoRules.captureClipProblem(start,end,metadata,now)||
+      !['event_change_check','open_event_review'].includes(reason))throw Error('事件初筛片段无效');
+   const openEvents=reason==='open_event_review'?dueVideoEventReviews(this.n.store,camera,end):undefined;
+   if(openEvents&&!openEvents.length)return {accepted:false};
+   return {accepted:this.screenChange(camera,{frames,start,end,reason,openEvents})};
   }
   const media={sourceId:camera,ring:[]};
   const frame=frames.reduce((latest,item)=>item.time>=latest.time?item:latest);
@@ -163,6 +179,10 @@ export class HarnessVideoReview {
  collect(clip,media,attentions){
   if(!this.enabled())return;
   const camera=media.sourceId;
+  if(clip.reason==='event_change_check'||clip.quickCheck){
+   this.screenChange(camera,clip);
+   return;
+  }
   const forced=clip.reason==='stillness_review'||clip.reason==='open_event_review';
   if(forced){
    this.queue.trigger({id:camera+':'+clip.end,kind:'review',at:clip.end,camera,reason:clip.reason,
@@ -178,6 +198,89 @@ export class HarnessVideoReview {
   const start=(clip.frames.find(frame=>frame.score>=clip.threshold)?.time??clip.start)-3000;
   void this.add(media,frame,id,attentions,forced,{local,start,clip}).catch(error=>this.n.log('harness_video_frame',error.message))
    .finally(()=>this.reading.delete(id));
+ }
+
+ screenChange(camera,clip){
+  if(!this.enabled()||this.n.store.value('config/model_runtime',{}).paused)return false;
+  const id=frameName(camera+':'+clip.start,clip.end);
+  let checks=this.changeChecks.get(camera);
+  if(!checks){checks=new Map();this.changeChecks.set(camera,checks);}
+  if(checks.has(id))return true;
+  if(checks.size>=4){
+   this.n.record('video_event_check',{camera,start_ms:clip.start,end_ms:clip.end,status:'deferred',reason:'analysis_backpressure'});
+   return false;
+  }
+  const previous=[...checks.values()].at(-1);
+  const job=Promise.resolve(previous).then(()=>this.checkChange(camera,clip,id)).catch(error=>{
+   if(this.n.running)this.n.record('video_event_check',{camera,start_ms:clip.start,end_ms:clip.end,status:'error',error:error.message});
+  }).finally(()=>{
+   checks.delete(id);
+   if(!checks.size)this.changeChecks.delete(camera);
+  });
+  checks.set(id,job);
+  return true;
+ }
+
+ async checkChange(camera,clip,id){
+  const poseKey='scene/pose/'+camera;
+  const pose=this.n.store.value(poseKey,{})?.revision||0;
+  const current=()=>{
+   const video=this.n.store.value('config/video',{});
+   const cameraPose=this.n.store.value(poseKey,{});
+   return this.enabled()&&(video.cameras?.[camera]?.enabled??video.enabled)&&
+    this.n.inputs.source(camera)?.analyse!==false&&!this.n.store.value('config/model_runtime',{}).paused&&
+    !cameraPose?.pending&&(cameraPose?.revision||0)===pose;
+  };
+  if(!current())return;
+  const baselineKey='video-event-check-baseline:'+camera;
+  const prior=this.n.store.meta(baselineKey,null);
+  if(prior?.pose===pose&&prior.end>=clip.end)return;
+  const frames=VideoClipGate.selectChangeFrames(clip.frames);
+  const tail=frames.at(-1);
+  if(!tail)return;
+  const sheet=await createKeyframeSheet(this.n.project,frames.map(f=>({
+   jpeg:f.jpeg,offset_ms:f.time-clip.start
+  })),{eventCheck:true});
+  if(!sheet?.jpeg||!sheet?.tail)throw Error('事件初筛截图拼接失败');
+  if(!current())return;
+  const baseline=prior?.pose===pose&&prior.time<clip.start&&prior.jpeg?prior:null;
+  const images=[{jpeg:sheet.jpeg,time_ms:tail.time,offset_ms:0}];
+  if(baseline)images.unshift({jpeg:baseline.jpeg,time_ms:baseline.time,offset_ms:baseline.time-clip.start});
+  const events=activeVideoEvents(this.n.store,camera,clip.end).filter(event=>event.camera===camera);
+  const age=baseline?Math.round((clip.start-baseline.time)/1000):undefined;
+  const started=Date.now();
+  let media;
+  const reply=await this.n.models.describe(images,videoRules.videoEventCheckPrompt(events,age),{
+   references:[],maxTokens:8,directVision:true,onMedia:value=>{media=value;}
+  });
+  const changed=videoRules.videoEventCheckDecision(reply);
+  if(!current())return;
+  if(changed)this.enqueueChange(camera,clip,id,pose,frames);
+  if(clip.reason==='open_event_review'&&(this.n.store.value('life/event-reviewed/'+camera)?.at||0)<clip.end)
+   markVideoEventReview(this.n.store,camera,clip.end);
+  this.n.store.setMeta(baselineKey,{time:tail.time,end:clip.end,pose,jpeg:sheet.tail});
+  this.n.record('video_event_check',{camera,start_ms:clip.start,end_ms:clip.end,status:'ok',changed,
+   call_id:media?.call_id,model:media?.model,usage:media?.usage,elapsed_ms:Date.now()-started});
+ }
+
+ enqueueChange(camera,clip,id,pose,frames){
+  mkdirSync(this.path,{recursive:true});
+  const tiles=frames.map(frame=>{
+   const original=frameName(camera,frame.time);
+   writeFileSync(path.join(this.path,original),Buffer.from(frame.jpeg,'base64'));
+   return {id:original,original,at:frame.time};
+  });
+  const source=this.n.inputs.source(camera),tail=tiles.at(-1);
+  const waiting_for_agent=Boolean(this.running||this.foreground||this.n.agent?.active);
+  const accepted=this.queue.add({id,camera,pose,at:tail.at,original:tail.original,tiles,
+   waiting_for_agent,
+   room:source?.room||this.n.domain.room(camera),device:source?.name||this.n.domain.terminalName(camera),
+   window:{id,flow_id:id,start_ms:clip.start,end_ms:clip.end,reason:'event_change_check'}},Date.now());
+  if(!accepted)return;
+  if(clip.reason==='open_event_review'){
+   this.queue.trigger({id,camera,kind:'review',at:clip.end,reason:clip.reason,openEvents:clip.openEvents});
+  }
+  this.save();
  }
 
  async add(media,frame,id,attentions,forced=false,{local=false,start,clip}={}){
@@ -312,14 +415,16 @@ export class HarnessVideoReview {
  async review(batch){
   const windows=videoReviewWindows(batch);
   const cameras=[...new Set(windows.map(window=>window.camera))];
-  let nextNumber=1;
-  const descriptions=batch.frames.map(frame=>{
+  const tiles=numberedTiles(batch);
+  const evidence=batch.localEvidence?new VideoBatchEvidence(this.n.project,this.path,tiles):null;
+  let nextTile=0;
+  const descriptions=evidence?[]:batch.frames.map(frame=>{
    const {original,tiles,...metadata}=frame;
    return {...metadata,window_id:windowId(frame),frames:tilesOf(frame).map(tile=>({
-    frame_no:nextNumber++,at_ms:tile.at,original_ref:tile.id
+    frame_no:++nextTile,at_ms:tile.at,original_ref:tile.id
    }))};
   });
-  const pictureBudget=Math.max(0,20-batch.frames.length);
+  const pictureBudget=evidence?4:Math.max(0,20-batch.frames.length);
   const bundle=await this.n.models.memberReferences.build(undefined,{stable:true});
   let memberIds=[],referenceImages=0;
   const props=cameras.map(camera=>{
@@ -335,17 +440,20 @@ export class HarnessVideoReview {
     baseline_available:!!this.n.timeline.sceneKnowledge.context(camera,true),
     previous:latest&&{at:latest.at,result:briefPreviousAnalysis(latest.analysis)}};
   });
+  const guide=evidence?'本批 '+tiles.length+' 张关键帧已按拍摄时间留在本地。先调用 read_video_batch_frames(start_frame=1)，按 next_frame 逐页读取至 null，再输出所有窗口的报告。用每页返回的 window_id 和 frame_no 对应事件。证据缺失时按证据不足处理。':
+   '先用已有画面，只有缺关键证据且会改变处理结果时才补读一次；取不到就按证据不足处理。';
   const text=routineVideoPrompt+'\n全屋批次的外层结构是 {"reports":[{"camera":"机位ID","window_id":"变化窗口ID","analysis":{...}}]}。每个窗口单独输出一项，无变化也输出 no_change。'+
-   '这类任务把事件写在返回 JSON 的 event_operations 中，由系统入库。先用已有画面，只有缺关键证据且会改变处理结果时才补读一次；取不到就按证据不足处理。'+
+   '这类任务把事件写在返回 JSON 的 event_operations 中，由系统入库。'+guide+
    '各窗口都遵守上述事件规则。按实际发生时间排列事件，同一新活动在多个窗口持续时只创建一次。有对应的历史行为证据时，较新的复查画面也可按跨批收尾规则结束事件；没有对应历史证据的孤立空镜保持原状态。多人时 subject 与对应 sightings.name 一致。'+
    '成员参考图用于匹配身份，按其标签填写 P 编号；同机位的 confirmed_person_tracks 只在人物动作、位置、衣物或事件能连续时沿用。仅凭同房间、常见衣色或模糊轮廓不能确认。人物、宠物、物品优先沿用相同事件里的身份。框按选中画格内部的原摄像机坐标，frame_no 是每格标注的全局帧号。'+
    'offset_ms 从当前 report 对应的窗口起点起算，只引用本窗口的帧。格子按从左到右、自上到下排列。拼图是稀疏样本，不能把两格之间当作一直在做同一动作。可调用 read_camera_frames 按机位和时间复核。\n';
   const content=[{type:'text',text:text+JSON.stringify({frames:descriptions,windows,cameras:props,
    signals:batch.signals})}];
-  for(const [index,frame] of batch.frames.entries()){
+  for(const [index,description] of descriptions.entries()){
+   const frame=batch.frames[index];
    const files=tilesOf(frame).map(tile=>readFileSync(path.join(this.path,tile.original)));
    const preview=frame.window?await windowPreview(this.n.project,files):await reviewPreview(this.n.project,files[0]);
-   const labels=descriptions[index].frames.map(tile=>'F'+tile.frame_no+' '+stamp(tile.at_ms)).join(' / ');
+   const labels=description.frames.map(tile=>'F'+tile.frame_no+' '+stamp(tile.at_ms)).join(' / ');
    content.push({type:'text',text:`${frame.room||'未分配'} · ${frame.device}｜${labels}`},
     {type:'image',mimeType:'image/jpeg',data:preview.toString('base64')});
   }
@@ -396,25 +504,31 @@ export class HarnessVideoReview {
    return prepared;
   };
   const tools=this.n.agent.tools('task');
-  const tokenEstimate=estimateModelTokens({content},'vision')+batch.frames.reduce((count,frame)=>count+(frame.window?950:314),0)+Math.min(bundle.members.length,pictureBudget)*600+reviewImages.length*950+3200;
+  const pictureTokens=evidence?Math.ceil(tiles.length/9)*950:batch.frames.reduce((count,frame)=>count+(frame.window?950:314),0);
+  const tokenEstimate=estimateModelTokens({content},'vision')+pictureTokens+Math.min(bundle.members.length,pictureBudget)*600+reviewImages.length*950+3200;
   const start=Date.now(),ticket=await this.n.modelLimits.reserve('vision',tokenEstimate);
   let run, answer,rejectedBeforeModel=false;
   const call=async(name,args)=>{
+   if(name==='read_video_batch_frames'&&evidence)return evidence.read(args);
    if(!readTools.has(name))throw Error('画面批次仅授权读取工具');
    const ctx={mode:'task',voice:false,receipts:[],turn:batch.id,input:this.n.id,session:'harness-video'};
    return this.n.agent.callTool(ctx,name,args,randomUUID());
   };
+  const parse=reply=>{
+   if(evidence?.nextFrame)throw Error('继续用 read_video_batch_frames 从第 '+evidence.nextFrame+' 帧读取本地证据，直至 next_frame 为 null');
+   return parseHomeVideoReports(reply,windows);
+  };
   try{
    run=await this.n.householdHarness.run('realtime',{stage:'vision',tokenEstimate,tools,content,call,preparePrompt:({lane})=>prepareReferences(lane,content)});
    if(!this.preempt&&run.reason==='end_turn'){
-    try{answer=parseHomeVideoReports(run.text,windows);}
+    try{answer=parse(run.text);}
     catch(error){
      const repair=[
       {type:'text',text:'上条返回未通过校验：'+error.message+'。保留有画面依据的事件与分段，只修正所指出的错误，返回一个 JSON 对象。某窗口确实没有需记录的内容时才返回 no_change：'+
        '{"reports":[{"camera":"真实机位ID","window_id":"变化窗口ID","analysis":{"no_change":true}}]}。逐个输出以下窗口：'+JSON.stringify(windows)}
      ];
      run=await this.n.householdHarness.run('realtime',{stage:'vision',tokenEstimate,tools,call,content:repair,preparePrompt:({lane})=>prepareReferences(lane,repair,false)});
-     if(!this.preempt&&run.reason==='end_turn')answer=parseHomeVideoReports(run.text,windows);
+     if(!this.preempt&&run.reason==='end_turn')answer=parse(run.text);
     }
    }
   }
@@ -432,18 +546,19 @@ export class HarnessVideoReview {
   if(this.preempt||run.reason==='cancelled'){this.queue.requeue(batch.id);this.save();return;}
   if(!answer)throw Error('全屋画面分析未完成：'+run.reason);
   const reports=new Map(answer.reports.map(report=>[report.window_id,report]));
+  const available=evidence?tiles.filter(tile=>!evidence.unavailable.has(tile.index)):tiles;
   for(const window of windows.sort((a,b)=>a.end_ms-b.end_ms||a.start_ms-b.start_ms))
-   await this.commit(batch,reports.get(window.window_id),window,memberIds);
+   await this.commit(batch,reports.get(window.window_id),window,memberIds,available);
   this.queue.complete(batch.id);
   this.save();
  }
 
- async commit(batch,report,window,memberIds=[]){
+ async commit(batch,report,window,memberIds=[],tiles=numberedTiles(batch)){
   const {camera,start_ms:start,end_ms:time}=window;
   const analysis=parseAnalysis(JSON.stringify(report.analysis),{eventReview:true,temporary:true});
-  const select=numberedTiles(batch).filter(frame=>frame.window_id===window.window_id).sort((a,b)=>a.at-b.at||a.index-b.index);
+  const select=tiles.filter(frame=>frame.window_id===window.window_id).sort((a,b)=>a.at-b.at||a.index-b.index);
   markVideoEventReview(this.n.store,camera,time);
-  if(analysis.no_change===true&&!analysis.event_operations.length)return;
+  if((!select.length&&batch.localEvidence)||(analysis.no_change===true&&!analysis.event_operations.length))return;
   let media=this.mediaFor(camera);
   if(!media){media=new Media(this.n,camera);this.remoteMedia.set(camera,media);}
   const map=new Map(select.map((f,i)=>[f.index,i+1]));

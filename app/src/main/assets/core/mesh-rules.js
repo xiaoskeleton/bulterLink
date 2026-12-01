@@ -1435,6 +1435,26 @@
         (stages.indexOf('fast') !== -1 || stages.indexOf('deep') !== -1));
     },
 
+    videoEventCheckPrompt(events, baselineAgeSeconds) {
+      var current = (events || []).slice(0, 3).map(function (event) {
+        return [event.title, event.detail].filter(function (value) {
+          return typeof value === 'string' && value.trim();
+        }).join('，').slice(0, 100);
+      }).filter(Boolean);
+      var baseline = Number.isFinite(baselineAgeSeconds) ?
+        '第一张单图是上一轮尾帧，早于本轮约' + baselineAgeSeconds + '秒，仅用于对比。两轮间隔中的行为未知。' : '';
+      return baseline + '本轮拼图按左上、右上、左下、右下顺序观察，跳过缺帧格，右下为尾帧。' +
+        '只在可见证据显示新事件开始、进行中的事件结束，或事件发生有实际意义的变化时输出1。' +
+        '同一活动继续、轻微动作、光照、晃动或证据不足输出0。遮挡、断流或出画不能证明活动结束。' +
+        '只输出0或1，不解释。进行中的事件：' + (current.length ? JSON.stringify(current) : '暂无记录');
+    },
+
+    videoEventCheckDecision(reply) {
+      var answer = typeof reply === 'string' ? reply.trim() : '';
+      if (answer !== '0' && answer !== '1') throw Error('事件初筛只接受 0 或 1');
+      return answer === '1';
+    },
+
     captureClipProblem(start, end, frames, now) {
       if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start ||
           end - start > 15000 || end < now - 45000 || end > now + 5000 ||

@@ -66,6 +66,7 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
     private var attentionSending = false
     var onClip: (([CaptureFrame], Int64, Int64, String) async -> Bool)?
     var usesHomeVideoBatch: (() -> Bool)?
+    var usesVideoEventCheck: (() -> Bool)?
     var onSpeech: (([SpeechPiece], Data, Int64) async -> Void)?
     var saveVoice: ((String, [Float], Data, Int64) throws -> Void)?
     var onRecording: ((CaptureSegment) -> Void)?
@@ -280,11 +281,13 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
                 settleCandidate = nil
             }
         }
+        let quickCheck = usesVideoEventCheck?() == true
+        policy["quickCheck"] = quickCheck
         let clip = gate.invokeMethod("push", withArguments: [["time": frame.time, "score": score], policy, temporary])?.toDictionary() as? Fields
-        let firstObservation = !bootstrapped && frameRing.count >= 5 && frame.time >= nextClipAt
+        let firstObservation = !quickCheck && !bootstrapped && frameRing.count >= 5 && frame.time >= nextClipAt
         guard !analysing, let onClip else { return }
         var openReview = false
-        if !tailReview && frame.time - lastOpenEventCheck >= (temporary ? 1_000 : 15_000) {
+        if !tailReview && (!quickCheck || clip == nil) && frame.time - lastOpenEventCheck >= (temporary ? 1_000 : 15_000) {
             lastOpenEventCheck = frame.time
             openReview = openEventReviewDue?(frame.time) == true
         }
@@ -292,15 +295,22 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
         let to = tailReview || openReview ? frame.time : ((clip?["end"] as? NSNumber)?.int64Value ?? frame.time)
         let from = tailReview || openReview ? to - 4000 : ((clip?["start"] as? NSNumber)?.int64Value ?? to - 2000)
         if tailReview { lastTailReview = frame.time }
-        if tailReview || openReview { resetGate() }
-        let candidate = frames(from: from, to: to, limit: 6)
+        if tailReview || openReview && !quickCheck { resetGate() }
+        let candidate: [CaptureFrame]
+        if quickCheck, let selected = clip?["frames"] as? [Fields] {
+            let times = Set(selected.compactMap { ($0["time"] as? NSNumber)?.int64Value })
+            candidate = frameRing.filter { times.contains($0.time) }
+        } else {
+            candidate = frames(from: from, to: to, limit: quickCheck ? 4 : 6)
+        }
         guard !candidate.isEmpty else { return }
         analysing = true
         let revision = captureRevision
         Task {
             defer { analysing = false }
-            let accepted = await onClip(candidate, max(from, candidate.first?.time ?? from), to,
-                                        tailReview ? "stable_change_since_review" : openReview ? "open_event_review" : "visual_change")
+            let reason = tailReview ? "stable_change_since_review" : openReview ? "open_event_review" :
+                quickCheck ? "event_change_check" : "visual_change"
+            let accepted = await onClip(candidate, quickCheck ? from : max(from, candidate.first?.time ?? from), to, reason)
             guard revision == captureRevision else { return }
             if accepted {
                 reviewedFrame = candidate.last

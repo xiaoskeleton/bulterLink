@@ -28,11 +28,12 @@ export async function createKeyframeSheets(project,frames){
  return sheets;
 }
 
-export function createKeyframeSheet(project,frames){
- if(frames.length<2||frames.length>6||frames.some(f=>!Number.isFinite(f.offset_ms)))return Promise.resolve(null);
+export function createKeyframeSheet(project,frames,{eventCheck=false}={}){
+ const minimum=eventCheck?1:2,maximum=eventCheck?4:6;
+ if(frames.length<minimum||frames.length>maximum||frames.some(f=>!Number.isFinite(f.offset_ms)))return Promise.resolve(null);
  const script=fileURLToPath(new URL('./keyframe-sheet.py',import.meta.url));
  return new Promise(resolve=>{
-  const child=spawn(desktopPython(project),[script],{
+  const child=spawn(desktopPython(project),eventCheck?[script,'--event-check']:[script],{
    windowsHide:true,stdio:['pipe','pipe','ignore']
   });
   const output=[];
@@ -47,7 +48,10 @@ export function createKeyframeSheet(project,frames){
   child.on('error',()=>{clearTimeout(timeout);resolve(null)});
   child.on('close',code=>{
    clearTimeout(timeout);
-   resolve(code===0&&size>100&&size<=400000?Buffer.concat(output).toString('base64'):null);
+   if(code!==0||size<=100||size>400000)return resolve(null);
+   const data=Buffer.concat(output);
+   if(!eventCheck)return resolve(data.toString('base64'));
+   try{resolve(JSON.parse(data.toString('utf8')))}catch{resolve(null)}
   });
   child.stdin.end(JSON.stringify(frames));
  });

@@ -4,8 +4,13 @@
   const MAX_BATCH_IMAGES = 20;
   const DEFAULT_INTERVAL = 20 * 60 * 1000;
   const WINDOW_WAIT = 30 * 1000;
+  const EVENT_CHANGE_WAIT = 3000;
   const WIDTH = 64;
   const HEIGHT = 36;
+
+  function isEventChange(group) {
+    return group.representative.window?.reason === 'event_change_check';
+  }
 
   function similarPreview(first, second) {
     if (!first || !second || first.length !== WIDTH * HEIGHT || second.length !== first.length) return false;
@@ -46,7 +51,7 @@
       this.pendingOpenedAt = saved?.pendingOpenedAt ?? null;
       for(const group of this.groups)group.receivedAt ??= this.openedAt ?? group.representative.at;
       for(const group of this.pendingGroups)group.receivedAt ??= this.pendingOpenedAt ?? group.representative.at;
-      if (this.pending?.frames.length > this.limit) {
+      if (this.pending?.frames.length > this.limit && !this.pending.localEvidence) {
         const kept = new Set(this.pending.frames.slice(0, this.limit).map(frame => frame.id));
         this.groups = [...this.pendingGroups.filter(group => !kept.has(group.representative.id)), ...this.groups];
         this.openedAt = Math.min(this.openedAt ?? Infinity, this.pendingOpenedAt ?? this.pending.at);
@@ -86,6 +91,8 @@
       if (this.interrupts.some(signal => signal.kind === 'user')) return 'user';
       if (this.groups.length >= this.limit) return 'capacity';
       if(now-this.openedAt>=interval)return 'interval';
+      if (this.groups.some(group => isEventChange(group) &&
+          (group.representative.waiting_for_agent || now - group.receivedAt >= EVENT_CHANGE_WAIT))) return 'event_change';
       const lastWindowAt=this.groups.reduce((last,group)=>group.representative.window?Math.max(last,group.receivedAt):last,-Infinity);
       return Number.isFinite(lastWindowAt)&&now-lastWindowAt>=WINDOW_WAIT?'window_wait':null;
     }
@@ -95,11 +102,19 @@
       if (!reason) return null;
       this.groups.sort((a, b) => compareFrames(a.representative, b.representative));
       const selected = this.groups.splice(0, this.limit);
+      this.groups = this.groups.filter(group => {
+        if (!isEventChange(group)) return true;
+        selected.push(group);
+        return false;
+      });
       const frames = selected.map(group => {
         const { signature, ...picture } = group.representative;
         return { ...picture, occurrences: group.occurrences.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)) };
       });
-      this.pending = { id, reason, at: now, frames, signals: this.interrupts };
+      const pictureCount = selected.reduce((count, group) =>
+        count + (isEventChange(group) ? group.representative.tiles?.length || 1 : 1), 0);
+      const localEvidence = pictureCount > this.limit;
+      this.pending = { id, reason, at: now, frames, signals: this.interrupts, ...(localEvidence ? { localEvidence } : {}) };
       this.pendingGroups = selected;
       this.pendingOpenedAt = this.openedAt;
       this.interrupts = [];

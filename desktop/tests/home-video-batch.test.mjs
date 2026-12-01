@@ -68,6 +68,22 @@ test('claims and restored oversized batches preserve remaining frames without ex
  assert.deepEqual(rest.frames.map(f=>f.at),[15,16,17,18,19,20,21,22]);
 });
 
+test('confirmed changes accumulate into one file-backed batch across the inline limit and restart',()=>{
+ const queue=new HomeVideoBatch();
+ for(let i=0;i<17;i++){
+  const id='change-'+i;
+  queue.add({...frame(id,i),window:{id,reason:'event_change_check'},tiles:[{id,at:i,original:id+'.jpg'}]},i);
+ }
+ const batch=queue.claim('file-batch',3000);
+ assert.equal(batch.localEvidence,true);
+ assert.equal(batch.frames.length,17);
+ assert.equal(queue.groups.length,0);
+ const restored=new HomeVideoBatch(JSON.parse(JSON.stringify(queue.snapshot())));
+ assert.deepEqual(restored.pending,batch);
+ assert.equal(restored.requeue(batch.id),true);
+ assert.deepEqual(restored.claim('retry',3001).frames,batch.frames);
+});
+
 test('closed windows roll a thirty-second merge wait capped by the oldest window',()=>{
  const windowFrame=(id,at,camera)=>({...frame(id,at,camera),window:{id}});
  const queue=new HomeVideoBatch();

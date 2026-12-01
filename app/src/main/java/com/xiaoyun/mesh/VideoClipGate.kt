@@ -21,6 +21,7 @@ class VideoClipGate internal constructor(private val kernel:MeshKernel){
   val input=JSONObject().put("time",frame.time).put("score",frame.score)
   val policy=JSONObject().put("changeThreshold",config.optDouble("changeThreshold",.02))
    .put("clipSeconds",config.optDouble("clipSeconds",4.0)).put("settleSeconds",config.optDouble("settleSeconds",1.0))
+   .put("quickCheck",config.optBoolean("quickCheck"))
   val reply=kernel.pushVideoFrame(gate,JSONArray().put(input).put(policy).put(attention).toString())
   if(reply=="null")return null
   val clip=JSONObject(reply)

@@ -115,6 +115,7 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
   if(!analysisEnabled&&manualSince==0L){stillness.reset();personTrack.clear();gate.reset();exerciseGate.reset();queue.forEach{it.video?.cancel(true)};queue.clear();cursor=now;return}
   val harnessHost=node.peers.values.filter{it.optBoolean("trusted")&&now-it.optLong("seenAt")<8000&&
    it.optJSONObject("resources")?.optBoolean("harness_video_coordinator")==true}.minByOrNull{it.optString("id")}
+  val quickHost=harnessHost?.optJSONObject("resources")?.optInt("harness_video_event_check")==1
   if(harnessHost==null&&node.modelScheduler.awaitingInitialVision()){
    node.health["vision"]="启动中"
    return
@@ -133,24 +134,28 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
    val gatePolicy=if(thresholds!=null)JSONObject(policy.toString()).put("changeThreshold",thresholds.global)else policy
    motionEarlier=previous?.second
    motionFrame=luma?.let{f.time to it}
-   val watch=stillnessClip(f)
    if(harnessHost!=null){
-    val selected=watch?:openEventReviewClip(f.time,focuses.isNotEmpty())?:gate.push(scored,gatePolicy,focuses.isNotEmpty())?:continue
-    val candidate=selected.frames.lastOrNull()?:continue
-    val frames=JSONArray().put(JSONObject().put("time",candidate.time).put("score",candidate.score.coerceIn(0.0,1.0))
-     .put("jpeg",android.util.Base64.encodeToString(candidate.jpeg,android.util.Base64.NO_WRAP)))
+    val change=if(quickHost)gate.push(scored,gatePolicy.put("quickCheck",true))else null
+    val selected=change?:stillnessClip(f)?:openEventReviewClip(f.time,focuses.isNotEmpty(),markReview=!quickHost)
+     ?:(if(quickHost)null else gate.push(scored,gatePolicy,focuses.isNotEmpty()))?:continue
+    val quick=quickHost&&selected.reason in setOf("event_change_check","open_event_review")
+    val candidates=selected.frames.takeLast(if(quick)4 else 1)
+    val frames=JSONArray(candidates.map{frame->JSONObject().put("time",frame.time).put("score",frame.score.coerceIn(0.0,1.0))
+     .put("jpeg",android.util.Base64.encodeToString(frame.jpeg,android.util.Base64.NO_WRAP))})
     val payload=JSONObject().put("camera",feed.sourceId).put("frames",frames).put("reason",selected.reason)
+    if(quick)payload.put("quick_check",true).put("start_ms",selected.start).put("end_ms",selected.end)
     node.pool.submit{runCatching{node.http(harnessHost.getString("url")+"/resource",
      JSONObject().put("capability","capture.harness.candidates").put("payload",payload),node.key())}
      .onFailure{android.util.Log.w("HarnessVideo","Unable to forward frame candidate",it)}}
     continue
    }
+   val watch=stillnessClip(f)
    val clip=watch?:reviewedFrameClip(f,baseThreshold,screenRegion,layout,luma,attentionScale)?:openEventReviewClip(f.time,focuses.isNotEmpty())?:gate.push(scored,gatePolicy,focuses.isNotEmpty())?:(if(!reviewedFrameGate.hasReference)activitySettledClip(f.time)else null)?:continue
    if(queue.size>=2){val discarded=queue.removeFirst();discarded.video?.cancel(true);val skipped=discarded.clip;node.record("video_gate_deferred",JSONObject().put("camera",feed.sourceId).put("started_ms",skipped.start).put("ended_ms",skipped.end).put("reason","analysis_backpressure").put("original_recording_retained",true))};val audio=if(settings.optBoolean("audioAnalysis",true))node.audioWindows.window(feed.sourceId,clip.start,clip.end)else JSONObject().put("audio_present",false).put("reason","disabled");val video=if(node.modelPolicy.needsVideo())node.pool.submit<JSONObject>{rawClip(clip)}else null;if(watch!=null)queue.addFirst(Job(clip,focuses,audio,video))else queue.add(Job(clip,focuses,audio,video))
   };stillness.expire(now);drain()
  }
  private var openReviewCheckedAt=0L
- private fun openEventReviewClip(end:Long,temporary:Boolean):VideoClipGate.Clip?{
+ private fun openEventReviewClip(end:Long,temporary:Boolean,markReview:Boolean=true):VideoClipGate.Clip?{
   if(busy||queue.isNotEmpty()||end-openReviewCheckedAt<(if(temporary)1000L else 15000L))return null
   openReviewCheckedAt=end
   val due=eventLifecycle.dueReviews(feed.sourceId,end,temporary)
@@ -158,8 +163,10 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
   val frames=feed.window(end-4000,end)
   if(frames.isEmpty())return null
   val start=if(frames.first().time==end)end-4000 else frames.first().time
-  eventLifecycle.markReview(feed.sourceId,end)
-  gate.reset()
+  if(markReview){
+   eventLifecycle.markReview(feed.sourceId,end)
+   gate.reset()
+  }
   return VideoClipGate.Clip(frames,start,end,"open_event_review",openEvents=due)
  }
  private fun stillnessClip(frame:ContinuousCamera.Frame):VideoClipGate.Clip?{

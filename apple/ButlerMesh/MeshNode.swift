@@ -164,6 +164,10 @@ final class MeshNode {
         media.usesHomeVideoBatch = { [weak self] in
             self?.live.contains { $0.1.resources["harness_video_coordinator"] as? Bool == true } ?? false
         }
+        media.usesVideoEventCheck = { [weak self] in
+            let coordinator = self?.live.first { $0.1.resources["harness_video_coordinator"] as? Bool == true }
+            return (coordinator?.1.resources["harness_video_event_check"] as? NSNumber)?.intValue == 1
+        }
         media.saveVoice = { [weak self] member, embedding, pcm, at in try self?.saveVoice(member, embedding, pcm: pcm, at: at) }
         media.onRecording = { [weak self] segment in self?.indexRecording(segment) }
 
@@ -1491,10 +1495,15 @@ final class MeshNode {
         } ?? live.first(where: {
             $0.1.resources["ios_capture_analysis"] as? Bool == true && $0.1.resources["vision"] as? Bool == true
         })) else { return false }
-        let candidates = peer.1.resources["harness_video_coordinator"] as? Bool == true ? Array(frames.suffix(1)) : frames
-        let payload: Fields = ["start_ms":from,"end_ms":to,"reason":reason,"frames":candidates.map{
+        let coordinator = peer.1.resources["harness_video_coordinator"] as? Bool == true
+        let quick = coordinator && (peer.1.resources["harness_video_event_check"] as? NSNumber)?.intValue == 1 &&
+            ["event_change_check", "open_event_review"].contains(reason)
+        if reason == "event_change_check" && !quick { return false }
+        let candidates = coordinator && !quick ? Array(frames.suffix(1)) : frames
+        var payload: Fields = ["start_ms":from,"end_ms":to,"reason":reason,"frames":candidates.map{
             ["time_ms":$0.time,"jpeg":$0.jpeg.base64EncodedString(),"score":$0.difference]
         }]
+        if quick { payload["quick_check"] = true }
         do {
             let reply = try await call(peer.0, "/resource", ["capability":"capture.ios.clip","payload":payload], timeout:6)
             return reply["accepted"] as? Bool == true

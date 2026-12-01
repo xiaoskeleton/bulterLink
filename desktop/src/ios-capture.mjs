@@ -22,6 +22,13 @@ export async function receiveIOSClip(node, payload, sender) {
  const attention=Object.values(node.store.prefix('config/attention/')).filter(row=>
   row.triggerMode!=='quick_check'&&!row.plan&&row.enabled!==false&&row.expiresAt>now&&(!row.camera||row.camera===sender));
  if((!enabled&&!attention.length)||node.store.value('config/model_runtime',{}).paused)return {accepted:false};
+ if(payload.quick_check===true){
+  if(!['event_change_check','open_event_review'].includes(payload.reason)||frames.length>4)
+   throw Error('事件初筛片段无效');
+  const openEvents=payload.reason==='open_event_review'?dueVideoEventReviews(node.store,sender,end,!!attention.length):undefined;
+  if(openEvents&&!openEvents.length)return {accepted:false};
+  return {accepted:!!node.harnessVideo?.screenChange(sender,{frames,start,end,reason:payload.reason,openEvents})};
+ }
  node.iosCapture??=new Map();
  for(const [id,entry] of node.iosCapture)if(!entry.job&&entry.end<now-300000)node.iosCapture.delete(id);
  let entry=node.iosCapture.get(sender);

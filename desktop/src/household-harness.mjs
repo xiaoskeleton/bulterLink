@@ -2,6 +2,7 @@ import path from 'node:path';
 import {existsSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {HarnessSession} from './harness-session.mjs';
 import {harnessMcp} from './harness-mcp.mjs';
+import {videoBatchFramesTool} from './harness-video-evidence.mjs';
 import {harnessInventory,harnessProviderConfig,harnessRoutes,harnessStages,providerId} from './harness-model-routes.mjs';
 
 export class HouseholdHarness {
@@ -55,7 +56,7 @@ export class HouseholdHarness {
    '\n- id: session-log-deepseek\n  config:\n    enabled: false\n- id: tool-bash\n  disabled: true\n- id: tool-pwsh\n  disabled: true\n');
   const lane={runtime:null,bridge:null,call:null,workspace,notes,version:config.version};
   lane.bridge=await harnessMcp({
-   tools:definitions,
+   tools:kind==='realtime'?[...definitions,videoBatchFramesTool]:definitions,
    call:(name,args)=>{
     if(!lane.call)throw Error('没有运行中的家庭任务');
     return lane.call(name,args);

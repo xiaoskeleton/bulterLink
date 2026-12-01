@@ -86,8 +86,11 @@ this.fragments.push({text:commandText,speaker:structuredClone(person),start,end,
  }
  if(wholeHome){
   this.n.harnessVideo.observeMotion(this.sourceId,input,motionPolicy.changeThreshold??.02);
-  const review=this.stillnessClip(time)||this.openEventReviewClip(time,!!attentions.length);
-  const clip=review||this.clipGate.push(input,motionPolicy,!!attentions.length);
+  const change=this.clipGate.push(input,{...motionPolicy,quickCheck:true});
+  const review=this.stillnessClip(time)||(!change&&!this.clipGate.frames.length&&
+   this.openEventReviewClip(time,!!attentions.length));
+  if(review&&change)this.n.harnessVideo.collect(review,this,attentions);
+  const clip=change||(review?.reason==='open_event_review'?{...review,quickCheck:true}:review);
   if(clip)this.n.harnessVideo.collect(clip,this,attentions);
   return {received:true,analysis:!!clip,batch:true};
  }
