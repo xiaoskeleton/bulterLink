@@ -62,6 +62,8 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
     var changed: (() -> Void)?
     var openEventReviewDue: ((Int64) -> Bool)?
     private var lastOpenEventCheck: Int64 = 0
+    var onAttentionFrame: ((CaptureFrame) async -> Bool)?
+    private var attentionSending = false
     var onClip: (([CaptureFrame], Int64, Int64, String) async -> Bool)?
     var usesHomeVideoBatch: (() -> Bool)?
     var onSpeech: (([SpeechPiece], Data, Int64) async -> Void)?
@@ -235,10 +237,18 @@ final class IOSMediaNode: NSObject, AVSpeechSynthesizerDelegate {
         if motionConfigAt == 0 || frame.time - motionConfigAt >= 1000 {
             updateMotionConfig(at: frame.time)
         }
+        if motionConfig["quick_attention"] as? Bool == true, !attentionSending, let onAttentionFrame {
+            attentionSending = true
+            Task {
+                defer { attentionSending = false }
+                _ = await onAttentionFrame(frame)
+            }
+        }
         var policy = motionConfig
         let base = (policy["changeThreshold"] as? NSNumber)?.doubleValue ?? 0.02
         let sensitivity = (policy["attention_scale"] as? NSNumber)?.doubleValue ?? 1
         let temporary = policy["temporary_attention"] as? Bool == true
+        if policy["enabled"] as? Bool != true && !temporary { return }
         policy["changeThreshold"] = base * sensitivity
         let sensors = js.objectForKeyedSubscript("MeshRules")
         var score = frame.difference

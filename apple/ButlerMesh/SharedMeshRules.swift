@@ -65,6 +65,13 @@ final class SharedMeshRules {
         rules.invokeMethod("openVideoEventReview", withArguments: [events, camera, at, lastReview, temporary])?.toArray() as? [String] ?? []
     }
 
+    func attentionLifecycle(_ task: Fields, action: String, at: Int64) throws -> Fields? {
+        context.exception = nil
+        let value = rules.invokeMethod("attentionLifecycle", withArguments:[task,action,at])
+        if context.exception != nil { throw MeshError("关注生命周期操作无效") }
+        return value?.toDictionary() as? Fields
+    }
+
     func videoAttention(_ tasks: [Fields], camera: String, at: Int64) -> [Fields] {
         rules.invokeMethod("activeVideoAttention", withArguments: [tasks, camera, at])?.toArray() as? [Fields] ?? []
     }

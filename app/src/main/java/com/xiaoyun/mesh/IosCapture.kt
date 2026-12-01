@@ -40,6 +40,10 @@ class IosCapture(private val node: MeshNode) {
             val score = row.optDouble("score", 0.0).takeIf { it.isFinite() }?.coerceIn(0.0, 1.0) ?: 0.0
             ContinuousCamera.Frame(time, Base64.decode(jpeg, Base64.DEFAULT), score)
         }
+        if(payload.optString("reason")=="attention_quick"){
+            for(frame in frames)node.attentionChecks.sample(sender,frame)
+            return JSONObject().put("accepted",true).put("quick_check",true)
+        }
         cameras.entries.removeAll { (_, camera) -> camera.end < now - 300000 && !camera.observer.processingRemote() }
         val camera = cameras.getOrPut(sender) {
             require(cameras.size < 12) { "画面分析来源过多" }

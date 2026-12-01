@@ -16,10 +16,11 @@ export async function receiveIOSClip(node, payload, sender) {
   if(!jpeg.startsWith('/9j/'))throw Error('画面帧无效');
   return {time,jpeg,score:Number.isFinite(score)?Math.max(0,Math.min(score,1)):0};
  });
+ if(payload.reason==='attention_quick'){for(const frame of frames)node.attention.sample(sender,frame);return {accepted:true,quick_check:true}}
  const config=node.store.value('config/video',{});
  const enabled=config.cameras?.[sender]?.enabled??config.enabled;
  const attention=Object.values(node.store.prefix('config/attention/')).filter(row=>
-  row.enabled!==false&&row.expiresAt>now&&(!row.camera||row.camera===sender));
+  row.triggerMode!=='quick_check'&&!row.plan&&row.enabled!==false&&row.expiresAt>now&&(!row.camera||row.camera===sender));
  if((!enabled&&!attention.length)||node.store.value('config/model_runtime',{}).paused)return {accepted:false};
  node.iosCapture??=new Map();
  for(const [id,entry] of node.iosCapture)if(!entry.job&&entry.end<now-300000)node.iosCapture.delete(id);

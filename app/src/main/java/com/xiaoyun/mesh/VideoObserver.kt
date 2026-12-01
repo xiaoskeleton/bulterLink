@@ -104,11 +104,13 @@ class VideoObserver(val node:MeshNode,val feed:VideoFeed=node.capture){
    finally{synchronized(this){inventoryBusy=false}}
   }
  }
- private fun activeAttention(now:Long)=node.store.prefix("config/attention/",100).let{data->data.keys().asSequence().filter{it.startsWith("config/attention/")}.mapNotNull{data.optJSONObject(it)}.filter{(it.optString("camera").isBlank()||it.optString("camera")==feed.sourceId)&&it.optLong("expiresAt")>now&&it.optBoolean("enabled",true)}.toList()}
+ private fun activeAttention(now:Long)=node.store.prefix("config/attention/",100).let{data->data.keys().asSequence().filter{it.startsWith("config/attention/")}.mapNotNull{data.optJSONObject(it)}.filter{(it.optString("camera").isBlank()||it.optString("camera")==feed.sourceId)&&it.optLong("expiresAt")>now&&it.optBoolean("enabled",true)&&!it.optBoolean("paused")&&it.optString("triggerMode")!="quick_check"&&!it.has("plan")}.toList()}
  @Synchronized fun tick(){
-  if(!node.running||!feed.running){stillness.reset();personTrack.clear();gate.reset();exerciseGate.reset();queue.forEach{it.video?.cancel(true)};queue.clear();return}
+  if(!node.running||!feed.running){if(node.running)node.attentionChecks.sample(feed.sourceId,null);stillness.reset();personTrack.clear();gate.reset();exerciseGate.reset();queue.forEach{it.video?.cancel(true)};queue.clear();return}
   val global=node.store.get("config/video")?.optJSONObject("value")?:JSONObject();val settings=JSONObject(global.toString());global.optJSONObject("cameras")?.optJSONObject(feed.sourceId)?.let{local->for(k in local.keys())settings.put(k,local.get(k))}
-  val now=System.currentTimeMillis();val focuses=activeAttention(now)
+  val now=System.currentTimeMillis();val focuses=activeAttention(now).filter{it.optString("triggerMode")!="quick_check"&&!it.has("plan")}
+  for(frame in feed.window(now-1500,now))node.attentionChecks.sample(feed.sourceId,frame)
+  node.attentionChecks.sample(feed.sourceId,null)
   val scene=node.timeline.sceneKnowledge;val manualSince=scene.manualSince(feed.sourceId);val analysisEnabled=settings.optBoolean("enabled")||focuses.isNotEmpty()
   if(!analysisEnabled&&manualSince==0L){stillness.reset();personTrack.clear();gate.reset();exerciseGate.reset();queue.forEach{it.video?.cancel(true)};queue.clear();cursor=now;return}
   val harnessHost=node.peers.values.filter{it.optBoolean("trusted")&&now-it.optLong("seenAt")<8000&&

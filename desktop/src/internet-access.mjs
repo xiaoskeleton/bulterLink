@@ -83,7 +83,7 @@ const householdCommands=new Set(`
  relations.list relations.entities relations.get relations.save relations.delete relations.core
  records.operations records.life records.errors records.errors.detail records.errors.unread records.profile records.evidence
  events.read events.query events.activities events.lifecycle household.recent household.data
- monitor.records monitor.frame monitor.tasks attention attention.stop rules.list rules.save rules.delete
+ monitor.records monitor.frame monitor.tasks monitor.view attention attention.stop attention.configure attention.focus attention.lifecycle rules.list rules.save rules.delete
  scene.map scene.baseline scene.baseline.frame scene.baseline.recalibrate camera.preview camera.snapshot
  household.region.initialize
  recordings.list recordings.open recordings.protect inputs.list

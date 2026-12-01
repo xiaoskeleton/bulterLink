@@ -664,7 +664,7 @@ async function monitorRuleEditor(s,rule={},onSaved=()=>{}){
 function monitorGuidance(s,camera,onSaved=()=>{}){const c=cfg('video'),local=camera?c.cameras?.[camera]||{}:c,d=modal(camera?monitorCameraName(s,camera)+' · 观察要求':'全局观察要求',{stack:true}),text=el('textarea');text.value=local.guidance||'';text.placeholder='希望重点观察什么，以及哪些变化值得记录';d.append(el('label','分析要求'),text);const clip=field(d,'片段最长 / 秒',local.clipSeconds??c.clipSeconds??4,'number'),settle=field(d,'画面静止多久结束片段 / 秒',local.settleSeconds??c.settleSeconds??1,'number');clip.min='.333';clip.max='4';clip.step='.1';settle.min='.333';settle.max='4';settle.step='.1';d.append(el('p','本地约每秒检查3帧。亮度差超过25的像素才计入变化面积；达到阈值才起片，普通静止画面不送模型。机位变化阈值可在高级设置中调整。','muted'));if(camera)d.append(btn('高级设置',()=>openCameraAdvanced(s,camera)),btn('设置电视区域',()=>monitorScreenRegion(s,camera)));d.append(btn('保存观察要求',async()=>{const patch={guidance:text.value.trim(),clipSeconds:+clip.value,settleSeconds:+settle.value};if(!(patch.clipSeconds>=.333&&patch.clipSeconds<=4&&patch.settleSeconds>=.333&&patch.settleSeconds<=4))throw Error('片段和静止时长应在0.333–4秒');const result=await api('configure',{key:'video',value:camera?{cameras:{[camera]:patch}}:patch,patch:true});const previous=cfg('video');(state?.data||s.data)['config/video']=result.value||(camera?{...previous,cameras:{...previous.cameras,[camera]:{...previous.cameras?.[camera],...patch}}}:{...previous,...patch});d.remove();notify('观察要求已保存');onSaved();scheduleRefresh()},'primary'))}
 async function monitorAttentionPage(main,s,camera){
  const head=toolbar(btn('新增临时关注',()=>monitorAttentionEditor(s,{camera:camera||monitorCameras(s)[0]?.id||''},refresh),'primary'));
- const description=el('p','最多同时关注两个机位，单次最长 2 小时。','muted');
+ const description=el('p','写下关注要求，管家自动安排检查周期、截图数量和处理流程。最多同时关注两个机位，单次最长 2 小时。','muted');
  const grid=el('div',undefined,'monitor-rule-grid');
  const status=el('p','','muted');
  main.append(head,description,status,grid);
@@ -681,9 +681,13 @@ async function monitorAttentionPage(main,s,camera){
     const id=key.split('/').pop(),active=task.enabled!==false&&task.expiresAt>Date.now();
     const item=el('section',undefined,'monitor-rule-card');
     item.append(el('h3',task.text),el('p',active?'进行中 · '+monitorDate(task.expiresAt)+' 结束':'已结束'),
-     el('small',(!camera?monitorCameraName(s,task.camera)+' · ':'')+'画面敏感度倍率 '+Number(MeshRules.videoSensitivity(task).toFixed(2))+'×'));
+     el('small',(!camera?monitorCameraName(s,task.camera)+' · ':'')+(task.plan?'每 '+task.plan.intervalSeconds+' 秒检查 · '+task.plan.frameCount+' 张截图拼接':'等待生成快速检查计划')));
+    const runtime=data.attentionRuntime?.['runtime/attention/'+id];
+    if(runtime)item.append(el('p',runtime.error||('最近检查：'+(runtime.label||'等待画面')+(runtime.checked_at?' · '+monitorDate(runtime.checked_at):'')),'muted'));
+    if(task.plan){item.append(el('small',task.plan.localReminder?'监控终端：本机同时提醒':'监控终端：不在本机提醒'));const detail=el('details'),summary=el('summary','管家生成的检查与处理流程');detail.append(summary,el('p',task.plan.question));for(const result of task.plan.results||[]){const names={record:'记录',review:'复核',notify:'发送通知',stop:'结束关注'};detail.append(el('p',result.label+'：'+result.criterion+'；'+(result.steps.length?result.steps.map(step=>(names[step.type]||step.type)+'：'+step.text).join(' → '):'继续观察')+'（连续 '+result.confirmations+' 次，间隔至少 '+result.cooldownSeconds+' 秒）'))}item.append(detail)}
     item.append(toolbar(
      btn(active?'调整关注':'再次关注',()=>monitorAttentionEditor(s,{...task,id},refresh)),
+     ...(active&&task.plan?[btn('高级设置',()=>monitorAttentionAdvanced(s,{...task,id},refresh))]:[]),
      monitorRemove(active?'停止关注':'移除记录',async()=>{
       await api('attention.stop',{attentionId:id});await refresh();
      })
@@ -702,17 +706,54 @@ function monitorAttentionEditor(s,task,onSaved){
  const cameras=new Map(monitorCameras(s).map(c=>[c.id,c.name]));
  if(task.camera&&!cameras.has(task.camera))cameras.set(task.camera,monitorCameraName(s,task.camera));
  const camera=monitorSelect(d,'机位',[...cameras],task.camera||cameras.keys().next().value||'');
- const duration=task.expiresAt>Date.now()?Math.max(1,Math.min(120,Math.ceil((task.expiresAt-Date.now())/60000))):10;
- const minutes=field(d,'从现在起关注 / 分钟',duration,'number');
- const scale=field(d,'画面敏感度倍率',Number(MeshRules.videoSensitivity(task).toFixed(2)),'number');
- minutes.min='1';minutes.max='120';scale.min='1';scale.max='10';scale.step='any';
- d.append(el('small','1–10 倍。倍率越高，越小的画面变化也能触发送审。','muted'),btn('开始关注',async()=>{
+ d.append(el('small','只需描述关注要求，包括希望关注多久、什么情况需要处理。检查配置和处理流程由管家生成。','muted'),btn('生成计划并开始关注',async()=>{
   if(!camera.value)throw Error('请选择可用机位');
-  await api('attention',{attentionId:task.id||'',text:text.value.trim(),camera:camera.value,
-   durationMinutes:+minutes.value,sensitivityMultiplier:+scale.value,thresholdScale:1/+scale.value,object_name:task.object_name});
+  await api('attention',{attentionId:task.id||'',text:text.value.trim(),camera:camera.value});
   d.remove();await onSaved();
  },'primary'));
 }
+function monitorAttentionAdvanced(s,task,onSaved){
+ const d=modal('临时关注 · 高级设置',{stack:true}),plan=structuredClone(task.plan);
+ d.classList.add('attention-advanced');
+ d.append(el('p','以下默认值由管家生成，可按需要调整。修改关注描述后会重新生成计划。','muted'));
+ const controls=el('div',undefined,'attention-settings-grid');d.append(controls);
+ const interval=field(controls,'送审周期 / 秒',plan.intervalSeconds,'number'),count=field(controls,'每次拼图张数',plan.frameCount,'number'),duration=field(controls,'关注时长 / 分钟',plan.durationMinutes,'number');
+ interval.min=1;interval.max=300;count.min=1;count.max=6;duration.min=1;duration.max=120;
+ const local=monitorSelect(controls,'监控终端本机提醒',[['false','不在本机提醒'],['true','本机同时提醒']],String(plan.localReminder));
+ const people=Object.entries(s.data||{}).filter(([key,p])=>/^people\/[^/]+\/profile$/.test(key)&&p.kind==='person'&&!['observed','removed','merged'].includes(p.status)).map(([key,p])=>[key.split('/')[1],p.name]);
+ const creator=monitorSelect(d,'发起人（未识别时可补充）',[['','尚未确认'],...people],task.creator_member_id||'');
+ d.append(el('small','优先通知观看此路视频的其他终端；无人观看则找发起人所在房间；找不到则向所有其他终端推送截图。监控终端始终单独服从本机提醒设置。','muted'));
+ const question=el('textarea');question.value=plan.question;question.maxLength=600;d.append(el('label','快速判断要求'),question);
+ const unknown=field(d,'证据不足时返回的标签',plan.unknownLabel);
+ const results=el('div');d.append(results);
+ function paint(){
+  results.replaceChildren();
+  for(const [index,result] of plan.results.entries()){
+   const section=el('section',undefined,'attention-result-editor');
+   const label=field(section,'结果标签',result.label);label.maxLength=12;label.oninput=()=>result.label=label.value;
+   const criterion=field(section,'判定依据',result.criterion);criterion.maxLength=160;criterion.oninput=()=>result.criterion=criterion.value;
+   const row=el('div',undefined,'attention-settings-grid');section.append(row);
+   const confirms=field(row,'连续确认次数',result.confirmations,'number'),cooldown=field(row,'处理冷却 / 秒',result.cooldownSeconds,'number');confirms.min=1;confirms.max=5;cooldown.min=1;cooldown.max=3600;
+   confirms.oninput=()=>result.confirmations=+confirms.value;cooldown.oninput=()=>result.cooldownSeconds=+cooldown.value;
+   section.append(el('h4','按顺序执行的处理步骤'));
+   for(const [i,step] of result.steps.entries()){
+    const wrap=el('div',undefined,'attention-step-editor');
+    const type=monitorSelect(wrap,'步骤 '+(i+1),[['record','记录事实'],['review','主任务复核（确认后继续）'],['notify','发送通知'],['stop','结束关注']],step.type);type.onchange=()=>step.type=type.value;
+    const text=field(wrap,'处理要求 / 通知内容',step.text);text.maxLength=240;text.oninput=()=>step.text=text.value;
+    wrap.append(btn('移除此步骤',()=>{result.steps.splice(i,1);paint()}));section.append(wrap);
+   }
+   section.append(toolbar(btn('添加步骤',()=>{if(result.steps.length>=4)throw Error('每个结果最多4个步骤');result.steps.push({type:'record',text:'记录本次检查事实'});paint()}),btn('删除此结果',()=>{plan.results.splice(index,1);paint()})));
+   results.append(section);
+  }
+ }
+ paint();
+ d.append(btn('添加结果标签',()=>{if(plan.results.length>=8)throw Error('最多8种结果');plan.results.push({label:'新状态',criterion:'填写直接可见的判定依据',confirmations:1,cooldownSeconds:30,steps:[]});paint()}),btn('保存高级设置',async()=>{
+  Object.assign(plan,{intervalSeconds:+interval.value,frameCount:+count.value,durationMinutes:+duration.value,localReminder:local.value==='true',question:question.value.trim(),unknownLabel:unknown.value.trim()});
+  const checked=MeshRules.attentionPlan(plan);
+  await api('attention.configure',{attentionId:task.id,expected_revision:task.revision,plan:checked,creator_member_id:creator.value});d.remove();await onSaved();
+ },'primary'));
+}
+
 function monitorRegionPicker(jpeg,initial,onSelect){
  const surface=el('div',undefined,'monitor-region-picker'),image=el('img'),box=el('span',undefined,'monitor-region-selection');
  image.src='data:image/jpeg;base64,'+jpeg;image.alt='用于框选的机位画面';image.draggable=false;
@@ -762,3 +803,76 @@ async function monitorScreenRegion(s,camera){
   status.textContent=suggested?'已标出两段画面中一致的疑似屏幕区域，确认后保存。':moved?'机位画面已移动，原电视区域已停用。请重新框选。':'框选电视屏幕内侧，避免盖住周围活动区域。';
  }catch(e){status.textContent=e.message}
 }
+
+function showAttentionNotification(event){
+ if(document.visibilityState==='hidden')return;
+ localHouseholdApi('attention.ack',{delivery_id:event.delivery_id}).catch(()=>{});
+ $('#standby').hidden=true;
+ const previous=[...document.querySelectorAll('[data-attention-notice]')].find(n=>n.dataset.attentionNotice===event.id);previous?.remove();
+ const image=[...document.querySelectorAll('img[data-terminal]')].find(n=>n.dataset.terminal===event.camera&&n.isConnected);
+ const host=!document.getElementById('attention-focus')&&(image?.closest('.terminal-preview,.terminal-preview-wrap,.camera-preview')||image?.parentElement);
+ const panel=host?el('section',undefined,'attention-notification-overlay'):modal('关注提醒');
+ panel.onclick=e=>e.stopPropagation();panel.dataset.attentionNotice=event.id;panel.setAttribute('role','alert');
+ panel.append(el('strong',event.label),el('p',event.text));
+ if(event.jpeg){const photo=el('img');photo.src='data:image/jpeg;base64,'+event.jpeg;photo.alt='本次关注判断的现场截图';photo.className='attention-notification-image';panel.append(photo)}
+ panel.append(btn('知道了',()=>panel.remove(),'primary'));
+ if(host){host.style.position='relative';host.append(panel)}
+}
+
+const monitorViewerSession=globalThis.crypto?.randomUUID?.()||('viewer-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));
+async function reportMonitorViewing(){
+ const cameras=document.visibilityState==='visible'?[...new Set([...document.querySelectorAll('img[data-terminal][data-preview-ready]')].filter(image=>{
+  const box=image.getBoundingClientRect();return image.isConnected&&Date.now()-Number(image.dataset.previewAt||0)<6000&&box.width>0&&box.height>0&&box.bottom>0&&box.right>0&&box.top<innerHeight&&box.left<innerWidth;
+ }).map(image=>image.dataset.terminal))].slice(0,16):[];
+ try{await localHouseholdApi('monitor.view',{session:monitorViewerSession,cameras})}catch{}
+}
+setInterval(reportMonitorViewing,4000);
+document.addEventListener('visibilitychange',reportMonitorViewing);
+
+
+let attentionFocusBusy=false,attentionPausePrompt='',attentionFocusSnapshot;
+function attentionClock(ms){const seconds=Math.max(0,Math.floor(ms/1000));return String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0')}
+async function attentionFocusAction(action,tasks){for(const task of tasks)await localHouseholdApi('attention.lifecycle',{attentionId:task.id,action});attentionPausePrompt='';await refreshAttentionFocus()}
+function attentionFocusChoice(tasks,paused=false){
+ const d=modal(paused?'关注已暂停':'是否结束关注？',{stack:true});
+ d.append(el('p',paused?'应用进入后台后已停止采样、模型检查和通知处理。请选择恢复关注，或结束本次关注。':'结束后将停止这些任务的快速检查与后续处理。'));
+ if(paused)d.append(btn('恢复关注',async()=>{await attentionFocusAction('resume',tasks);d.remove()},'primary'));
+ d.append(btn(tasks.length>1?'结束全部关注':'结束关注',async()=>{await attentionFocusAction('stop',tasks);d.remove()},paused?'':'primary'));
+ if(!paused)d.append(btn('继续关注',()=>d.remove()));
+}
+async function refreshAttentionFocus(){
+ if(attentionFocusBusy||document.visibilityState==='hidden')return;
+ attentionFocusBusy=true;
+ try{
+  const data=await localHouseholdApi('attention.focus'),tasks=data.tasks||[];attentionFocusSnapshot=data;
+  let page=document.getElementById('attention-focus');
+  if(!tasks.length){page?.remove();attentionPausePrompt='';return}
+  if(!page){page=el('section',undefined,'attention-focus');page.id='attention-focus';page.setAttribute('aria-label','实时关注状态');page.setAttribute('tabindex','0');document.body.append(page);page.onclick=()=>attentionFocusChoice(attentionFocusSnapshot.tasks,attentionFocusSnapshot.tasks.every(t=>t.paused));page.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();page.click()}}}
+  const paused=tasks.filter(t=>t.paused),at=data.now||Date.now();
+  const header=el('header');header.append(el('small','BUTLERLINK · 实时关注'),el('h1',tasks.every(t=>t.paused)?'关注已暂停':'正在为你留意'));
+  const grid=el('div',undefined,'attention-focus-grid');
+  for(const task of tasks){
+   const runtime=task.runtime||{},usage=runtime.usage||{},elapsed=(task.active_ms||0)+(task.paused?0:Math.max(0,at-(task.active_since||task.createdAt||at)));
+   const card=el('article',undefined,'attention-focus-task');
+   card.append(el('h2',task.text),el('p',task.paused?'已暂停 · 等待恢复':'每 '+task.plan.intervalSeconds+' 秒检查 · '+task.plan.frameCount+' 张截图','muted'),el('div',attentionClock(elapsed),'attention-focus-clock'));
+   card.append(el('small','已关注 · 剩余 '+attentionClock(task.paused?task.remaining_ms:task.expiresAt-at)));
+   const verdict=runtime.error||runtime.label||(task.paused?'暂停检查':'等待首轮检查');card.append(el('strong',verdict,'attention-focus-result'));
+   card.append(el('p','累计 '+Number(usage.total_tokens||0).toLocaleString()+' tokens','attention-focus-usage'),el('small','输入 '+(usage.input_tokens||0)+' · 输出 '+(usage.output_tokens||0)+' · 已回报用量 '+(usage.reported_calls||0)+' 次'));
+   if(runtime.checked_at)card.append(el('small','最近判断 '+new Date(runtime.checked_at).toLocaleTimeString('zh-CN')+(runtime.elapsed_ms?' · '+(runtime.elapsed_ms/1000).toFixed(2)+' 秒':'')));
+   grid.append(card);
+  }
+  page.replaceChildren(header,grid,el('p','轻点屏幕，可选择结束关注','attention-focus-hint'));
+  if(paused.length){const signature=paused.map(t=>t.id+':'+t.revision).sort().join('|');if(attentionPausePrompt!==signature){attentionPausePrompt=signature;attentionFocusChoice(paused,true)}}
+ }catch{document.getElementById('attention-focus')?.remove()}
+ finally{attentionFocusBusy=false}
+}
+document.addEventListener('visibilitychange',()=>{
+ localHouseholdApi('attention.foreground',{foreground:document.visibilityState!=='hidden'}).catch(()=>{});
+ if(document.visibilityState!=='hidden')refreshAttentionFocus();
+});
+setInterval(refreshAttentionFocus,1000);
+
+async function refreshAttentionInbox(){if(document.visibilityState==='hidden')return;try{const data=await localHouseholdApi('attention.inbox');for(const notice of data.notifications||[])showAttentionNotification(notice)}catch{}}
+setInterval(refreshAttentionInbox,5000);
+
+if(typeof window!=='undefined')window.addEventListener('pagehide',()=>{localHouseholdApi('attention.foreground',{foreground:false}).catch(()=>{})});

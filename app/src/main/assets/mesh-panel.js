@@ -44,6 +44,7 @@ function clearTerminalPreview(image){
  }
  image.removeAttribute('src');
  image.removeAttribute('data-preview-ready');
+ if(typeof reportMonitorViewing==='function')reportMonitorViewing();
 }
 function attachTerminalPreview(image,source){
  if(source&&previewReaders.get(image)?.source===source)return;
@@ -188,7 +189,7 @@ function dashboardPreviewImage(s,t,large=false,lazy=false){
    terminalCardPreviewObserver.observe(image);
   }else attachTerminalPreview(image,source);
  }
- image.onload=()=>{image.dataset.previewReady='true';const stamp=image.parentElement?.querySelector('.frame-stamp');if(stamp&&stamp.textContent!=='实时画面')stamp.textContent='实时画面'};
+ image.onload=()=>{image.dataset.previewReady='true';image.dataset.previewAt=Date.now();const stamp=image.parentElement?.querySelector('.frame-stamp');if(stamp&&stamp.textContent!=='实时画面')stamp.textContent='实时画面'};
  return image;
 }
 

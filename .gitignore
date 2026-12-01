@@ -28,6 +28,7 @@
 /desktop/tests/*
 !/desktop/tests/*.test.mjs
 !/desktop/tests/media-fixtures.mjs
+!/desktop/tests/attention-fixtures.mjs
 !/desktop/tests/setup.mjs
 # Household-specific reproduction fixtures stay local.
 /desktop/tests/archive-economy-180.test.mjs
@@ -39,6 +40,7 @@
 !/docs/
 /docs/*
 !/docs/agent-gateway-v1.md
+!/docs/short-term-attention.md
 !/tools/
 /tools/*
 !/tools/codex-agent-worker.mjs

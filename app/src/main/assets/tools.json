@@ -214,30 +214,15 @@
     "type": "function",
     "function": {
       "name": "adjust_video_analysis",
-      "description": "按任务语义配置临时关注，不依赖固定句式。仅降低本地变化触发阈值并设置观察要求，不定时强制送审静止画面。默认10分钟，最多120分钟、同时2机位。到期自动恢复。",
+      "description": "创建或更新短期关注。只提供住户的关注文字和机位，系统调用模型自动生成关注时长、送审周期、拼图数量、判断要求、简短结果标签及对应处理流程。每轮只进行无历史上下文的快速检查，异常分支才复核或找人提醒。最多120分钟、同时2机位。",
       "parameters": {
         "type": "object",
         "properties": {
-          "object_name": {
-            "type": "string",
-            "description": "具体要追踪的物体名称，有历史局部图时可比对外观"
-          },
           "camera": {
             "type": "string"
           },
           "text": {
             "type": "string"
-          },
-          "durationMinutes": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 120
-          },
-          "thresholdScale": {
-            "type": "number",
-            "minimum": 0.1,
-            "maximum": 1,
-            "description": "相对普通阈值的倍率，默认0.5。越低越敏感，仅对有变化的画面生效。"
           }
         },
         "required": [

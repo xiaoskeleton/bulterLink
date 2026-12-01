@@ -106,6 +106,7 @@ internal class AndroidHouseholdAssist(private val node: MeshNode) {
     }
 
     private fun recipient(row: JSONObject): Pair<String,String>? {
+        if(row.has("attention_id")){val task=value("config/attention/"+row.getString("attention_id"))?:return null;val state=value("runtime/attention/"+row.getString("attention_id"))?:return null;if(!task.optBoolean("enabled",true)||task.optLong("expiresAt")<=System.currentTimeMillis()||task.optLong("expiresAt")!=row.optLong("attention_expires_at")||task.optString("text")!=row.optString("attention_text")||state.optString("label")!=row.optString("attention_label")||state.optString("status")!="watching"||System.currentTimeMillis()-state.optLong("checked_at")>120000)return null}
         val target=row.optString("member_id")
         val terminals=rows(node.terminals.list()).filter { terminal ->
             val resources=terminal.optJSONObject("resources")
@@ -123,13 +124,61 @@ internal class AndroidHouseholdAssist(private val node: MeshNode) {
         return null
     }
 
+    private fun locateAttention(row:JSONObject) {
+        if(recipient(row)!=null)return
+        val cameras=(listOf(row.optString("source"))+rows(node.terminals.list()).filter{it.optBoolean("online")&&(it.optJSONObject("resources")?.optBoolean("camera")==true||it.optJSONObject("resources")?.optBoolean("preview")==true)}.map{it.optString("id")}).distinct().take(4)
+        for(camera in cameras)try {
+            val frame=node.route("camera.preview",JSONObject().put("device",camera))
+            val at=Instant.parse(frame.getString("captured_at")).toEpochMilli()
+            if(kotlin.math.abs(System.currentTimeMillis()-at)>5000)continue
+            val audit=JSONObject()
+            val raw=node.describeFrames(listOf(ContinuousCamera.Frame(at,Base64.decode(frame.getString("jpeg"),Base64.NO_WRAP))),
+                "只定位当前可接收提醒的清醒家人，婴幼儿或睡眠者不作为接收人。和档案参考图直接核验身份；无法确认返回{\"people\":[]}。只回JSON {\"people\":[{\"member_ref\":\"P1\",\"visible\":true,\"awake\":true,\"can_receive\":true,\"confidence\":0.99}]}。旧参考图不是现场。",audit=audit,referenceCamera=camera,maxTokens=180,attentionId=row.optString("attention_id"))
+            val refs=audit.optJSONArray("member_reference_ids")?:JSONArray()
+            for(person in rows(parse(raw).optJSONArray("people"))){
+                val index=Regex("^P([1-9][0-9]*)$").matchEntire(person.optString("member_ref"))?.groupValues?.get(1)?.toIntOrNull()?.minus(1)?:continue
+                val id=refs.optString(index)
+                if(member(id)!=null&&person.optBoolean("visible")&&person.optBoolean("awake")&&person.optBoolean("can_receive")&&person.optDouble("confidence") in .97..1.0)presence[id]=Presence(camera,at)
+            }
+            if(recipient(row)!=null)return
+        }catch(e:Exception){android.util.Log.w("Attention","Recipient not located",e)}
+    }
+
+    private fun dispatchAttention(row:JSONObject) {
+        val task=value("config/attention/"+row.getString("attention_id"));val check=value("runtime/attention/"+row.getString("attention_id"));val now=System.currentTimeMillis()
+        if(task==null||!task.optBoolean("enabled",true)||task.optBoolean("paused")||value("runtime/attention-foreground/"+task.optString("camera_terminal",task.optString("camera")))?.optBoolean("foreground",true)==false||task.optLong("expiresAt")<=now||row.optLong("expires_at")<=now||task.optString("revision")!=row.optString("attention_revision")||check?.optString("status")!="watching"||check.optString("label")!=row.optString("attention_label")){put(tasks+row.getString("id"),row.put("status","completed"));return}
+        fun targets():JSONArray {
+            val seen=JSONArray(presence.map{(id,p)->JSONObject().put("member_id",id).put("source",p.source).put("at",p.at).put("room_id",node.rooms.roomId(p.source))})
+            return JSONArray(node.meshKernel.call("attentionNotificationTargets",JSONArray().put(task).put(JSONArray(rows("runtime/monitor-viewers/"))).put(node.terminals.list()).put(seen).put(System.currentTimeMillis()).toString()))
+        }
+        var selected=targets()
+        if(task.optString("creator_member_id").isNotBlank()&&(0 until selected.length()).none{selected.getJSONObject(it).optString("reason") in setOf("watching","creator_room")}){locateAttention(JSONObject(row.toString()).put("member_id",task.getString("creator_member_id")));selected=targets()}
+        if(selected.length()==0)return
+        val token="attention:"+row.getString("id")+":"+row.getLong("first_at")
+        node.leases.withLease(token){
+            val saved=value(tasks+row.getString("id"))?:return@withLease JSONObject()
+            val live=value("config/attention/"+row.getString("attention_id"))?:return@withLease JSONObject()
+            if(saved.optString("status")!="watching"||saved.optLong("first_at")!=row.getLong("first_at")||live.optBoolean("paused")||!live.optBoolean("enabled",true)||live.optString("revision")!=task.getString("revision"))return@withLease JSONObject()
+            val receipts=saved.optJSONObject("deliveries")?:JSONObject()
+            for(i in 0 until selected.length()){
+                val target=selected.getJSONObject(i);val id=target.getString("id");if(receipts.optJSONObject(id)?.optBoolean("accepted")==true)continue
+                val body=JSONObject().put("delivery_id","$token:$id").put("id",row.getString("attention_id")).put("camera",task.getString("camera")).put("monitor_terminal",task.optString("camera_terminal",task.getString("camera"))).put("localReminder",task.getJSONObject("plan").getBoolean("localReminder")).put("label",row.getString("attention_label")).put("text",row.getString("note")).put("jpeg",row.getString("jpeg")).put("speak",target.getBoolean("speak")).put("reason",target.getString("reason"))
+                try{val receipt=if(id==node.id)node.attentionChecks.deliver(body)else{val peer=node.peers.values.first{it.optString("id")==id};node.http(peer.getString("url")+"/command",JSONObject().put("operation","attention.deliver").put("data",body),node.key())};receipts.put(id,receipt)}catch(e:Exception){receipts.put(id,JSONObject().put("error",e.message))}
+            }
+            val current=value(tasks+row.getString("id"))
+            if(current?.optString("status")=="watching"&&current.optLong("first_at")==row.getLong("first_at"))put(tasks+row.getString("id"),current.put("deliveries",receipts).put("status",if((0 until selected.length()).all{receipts.optJSONObject(selected.getJSONObject(it).getString("id"))?.optBoolean("accepted")==true})"notified" else "watching").put("notified_at",System.currentTimeMillis()))
+            JSONObject().put("deliveries",receipts)
+        }
+    }
+
     fun tick() {
         if(!busy.compareAndSet(false,true))return
         try {
             val now=System.currentTimeMillis()
             val active=rows(tasks).filter { it.optString("status") in setOf("watching","notified") }
             for(row in active)if(row.optLong("expires_at")<=now)put(tasks+row.getString("id"),row.put("status","expired"))
-            for(row in active.filter { it.optString("status")=="watching" && it.optLong("due_at")<=now &&
+            for(row in active.filter{it.has("attention_id")&&it.optString("status")=="watching"}.take(3))runCatching{dispatchAttention(row)}.onFailure{android.util.Log.w("Attention","Notification dispatch failed",it)}
+            for(row in active.filter { !it.has("attention_id") && it.optString("status")=="watching" && it.optLong("due_at")<=now &&
                 it.optLong("expires_at")>now && recipient(it)!=null }.take(3))runCatching {
                 val id=row.getString("id")
                 if(core("canNotify",row,now)!="true") {
@@ -174,7 +223,7 @@ internal class AndroidHouseholdAssist(private val node: MeshNode) {
         val id=row.getString("id")
         val delivery="assist:$id:"+row.getLong("first_at")
         val attempt=delivery+":"+ (presence[memberId]?.at ?: return)
-        val text=name+"，"+if(row.optString("origin")=="speech")"提醒你，之前提到："+row.optString("note")
+        val text=name+"，"+if(row.has("attention_id"))row.optString("note") else if(row.optString("origin")=="speech")"提醒你，之前提到："+row.optString("note")
             else "刚又看到"+row.optString("name")+"的情况："+row.optString("concern")+"。请确认一下。"
         node.leases.withLease("assist:"+id) {
             if(recipient(row)!=(memberId to target) || value(tasks+id)?.optString("status")!="watching")return@withLease JSONObject()

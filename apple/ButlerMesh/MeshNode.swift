@@ -159,6 +159,7 @@ final class MeshNode {
         media.gateConfig = { [weak self] in self?.videoConfig() ?? [:] }
         media.onSpeech = { [weak self] pieces, pcm, at in await self?.processSpeech(pieces, pcm: pcm, start: at) }
         media.openEventReviewDue = { [weak self] at in self?.openEventReviewDue(at) ?? false }
+        media.onAttentionFrame = { [weak self] frame in await self?.sendClip([frame], from: frame.time - 1, to: frame.time, reason: "attention_quick") ?? false }
         media.onClip = { [weak self] frames, from, to, reason in await self?.sendClip(frames, from: from, to: to, reason: reason) ?? false }
         media.usesHomeVideoBatch = { [weak self] in
             self?.live.contains { $0.1.resources["harness_video_coordinator"] as? Bool == true } ?? false
@@ -169,6 +170,7 @@ final class MeshNode {
     }
 
     func start() throws {
+        try store.put("runtime/attention-foreground/" + id,["foreground":true,"at":now()],node:id)
         requested = true
         watchNetwork()
         if let networkPath { try applyNetwork(MeshNetwork.lanIdentity(networkPath)) }
@@ -305,6 +307,22 @@ final class MeshNode {
     }
 
     func suspend() {
+        try? store.put("runtime/attention-foreground/" + id,["foreground":false,"at":now()],node:id)
+        try? attentionLifecycle(["action":"pause"])
+        // Push pause records before suspension so a peer discards in-flight inference results too.
+        if let secret = family {
+            let requests: [(URL,Fields)] = live.compactMap { url, peer in
+                guard let known = peers[url], let page = try? store.page(after:known.sent),
+                      let body = try? rules.request(id:id,members:members,page:page,cursor:known.received) else { return nil }
+                return (url,body)
+            }
+            let sender = id
+            let background = UIApplication.shared.beginBackgroundTask(withName:"Pause attention")
+            Task {
+                for (url,body) in requests { _ = try? await MeshTransport.call(url,"/sync",body,family:secret,sender:sender,timeout:3) }
+                if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
+            }
+        }
         stop()
         networkMonitor?.cancel()
         networkMonitor = nil
@@ -536,7 +554,7 @@ final class MeshNode {
         case "mesh.devices": return ["devices": terminals()]
         case "rooms.list": return try rooms()
         case "terminal.capture", "member.enroll.voice", "member.enroll.media", "recordings.list",
-             "recordings.protect", "member.assets.get", "member.assets.thumbnail", "camera.preview", "camera.snapshot", "schedule.deliver", "speak", "speech.status", "speech.cancel", "speech.cue":
+             "recordings.protect", "member.assets.get", "member.assets.thumbnail", "camera.preview", "camera.snapshot", "schedule.deliver", "attention.deliver", "speak", "speech.status", "speech.cancel", "speech.cue":
             guard members.contains(sender) else { throw MeshError("需要已入网的家庭终端") }
             if let device = data["device"] as? String, device != id { throw MeshError("不是本机操作") }
             return try await command(operation, data)
@@ -709,7 +727,7 @@ final class MeshNode {
     }
 
     private func resources() -> Fields {
-        let own: Fields = ["night_screen": true, "night_inputs": nightInputs(), "node_id": id, "platform": "ios", "preview_stream":1, "name": name, "service_running": running,
+        let own: Fields = ["attention_notifications":1,"night_screen": true, "night_inputs": nightInputs(), "node_id": id, "platform": "ios", "preview_stream":1, "name": name, "service_running": running,
                            "capacity": ["score": 0], "agent": false, "room_id": roomID(), "voice_claim_vote": false,
                            "sound_control":true, "sound_enabled":soundEnabled(),
                            "video_enabled": videoConfig()["enabled"] ?? false]
@@ -732,7 +750,8 @@ final class MeshNode {
         let pose = (try? store.value("scene/pose/" + id)) ?? [:]
         let revision = (pose["revision"] as? NSNumber)?.int64Value ?? 0
         let attention = videoAttention(at: now())
-        result["temporary_attention"] = !attention.isEmpty
+        result["quick_attention"] = !attention.isEmpty
+        result["temporary_attention"] = false
         result["attention_scale"] = rules.videoAttentionScale(attention)
         result["motion_pose"] = revision
         if pose["pending"] as? Bool == true { return result }
@@ -1060,6 +1079,27 @@ final class MeshNode {
         case "speech.status": return media.speechStatus(data["job_id"] as? String ?? "")
         case "speech.cancel": return media.cancelSpeech(data["job_id"] as? String)
         case "speech.cue": return try media.cue()
+        case "attention.foreground":
+            guard let foreground = data["foreground"] as? Bool else { throw MeshError("前台状态无效") }
+            try store.put("runtime/attention-foreground/" + id,["foreground":foreground,"at":now()],node:id)
+            return foreground ? ["changed":0] : try attentionLifecycle(["action":"pause"])
+        case "attention.inbox":
+            let rows = try store.prefix("attention-delivery/",limit:300).values.compactMap { $0 as? Fields }
+            return ["notifications":Array(rows.filter { $0["target"] as? String == id && $0["seen"] as? Bool != true && now() - (($0["at"] as? NSNumber)?.int64Value ?? 0) < 3600000 }.compactMap { $0["notification"] as? Fields }.prefix(8))]
+        case "attention.ack":
+            guard let token = data["delivery_id"] as? String else { throw MeshError("通知ID无效") }
+            if var row = try store.value("attention-delivery/" + token), row["target"] as? String == id { row["seen"] = true; try store.put("attention-delivery/" + token,row,node:id) }
+            return ["saved":true]
+        case "attention.focus": return try attentionFocus()
+        case "attention.lifecycle": return try attentionLifecycle(data)
+        case "monitor.view":
+            guard let session = data["session"] as? String, validID(session),
+                  let cameras = data["cameras"] as? [String], cameras.count <= 16,
+                  cameras.allSatisfy({ validID($0) }) else { throw MeshError("监控观看状态无效") }
+            try store.put("runtime/monitor-viewers/" + id + "/" + session,
+                          ["terminal":id,"cameras":cameras,"at":now(),"expiresAt":now()+12000],node:id)
+            return ["saved":true]
+        case "attention.deliver": return try deliverAttentionNotification(data)
         case "schedule.deliver": return try deliverReminder(data)
         case "recordings.list" where targetsSelf(data): return try recordingList(data)
         case "recordings.open" where targetsSelf(data):
@@ -1441,7 +1481,7 @@ final class MeshNode {
             }
             let lastReview = try store.value("life/event-reviewed/" + id)?["at"] as? NSNumber
             return !rules.openVideoEventReview(events, camera: id, at: at, lastReview: lastReview?.int64Value ?? 0,
-                                               temporary: !videoAttention(at: at).isEmpty).isEmpty
+                                               temporary: false).isEmpty
         } catch { return false }
     }
 
@@ -1562,6 +1602,66 @@ final class MeshNode {
         return ["source_device_id":id,"segments":Array(rows.dropFirst(offset).prefix(min(max((data["limit"] as? Int) ?? 200,1),1000))),
                 "bytes":rows.reduce(0) { $0 + (($1["bytes"] as? NSNumber)?.int64Value ?? 0) },
                 "storage_gb":videoConfig()["storageGB"] ?? 10,"retention_days":videoConfig()["retentionDays"] ?? 7]
+    }
+
+    private func attentionFocus() throws -> Fields {
+        let at = now()
+        let rows = try store.prefix("config/attention/",limit:100)
+        let tasks: [Fields] = try rows.compactMap { key, value in
+            guard var task = value as? Fields, task["enabled"] as? Bool != false,
+                  (task["camera_terminal"] as? String ?? task["camera"] as? String) == id,
+                  task["paused"] as? Bool == true || (task["expiresAt"] as? NSNumber)?.int64Value ?? 0 > at else { return nil }
+            let taskID = String(key.split(separator:"/").last ?? "")
+            task["id"] = taskID
+            task["runtime"] = try store.value("runtime/attention/" + taskID) ?? [:]
+            return task
+        }
+        return ["terminal":id,"now":at,"tasks":tasks]
+    }
+
+    @discardableResult
+    func attentionLifecycle(_ data: Fields) throws -> Fields {
+        let at = now(), tasks = try attentionFocus()["tasks"] as? [Fields] ?? []
+        if data["action"] as? String == "resume" { try store.put("runtime/attention-foreground/" + id,["foreground":true,"at":at],node:id) }
+        var changedCount = 0
+        for task in tasks {
+            guard let taskID = task["id"] as? String else { continue }
+            if let requested = data["attentionId"] as? String, requested != taskID { continue }
+            guard var next = try rules.attentionLifecycle(task, action:data["action"] as? String ?? "",at:at) else { continue }
+            next.removeValue(forKey:"id"); next.removeValue(forKey:"runtime")
+            let revision = UUID().uuidString
+            next["revision"] = revision
+            try store.put("config/attention/" + taskID,next,node:id)
+            var runtime = try store.value("runtime/attention/" + taskID) ?? [:]
+            runtime["revision"] = revision; runtime["label"] = ""; runtime["count"] = 0
+            runtime["status"] = next["paused"] as? Bool == true ? "paused" : next["enabled"] as? Bool == false ? "stopped" : "watching"
+            runtime["next_at"] = at + Int64(((next["plan"] as? Fields)?["intervalSeconds"] as? Int ?? 3) * 1000)
+            try store.put("runtime/attention/" + taskID,runtime,node:id)
+            changedCount += 1
+        }
+        changed?()
+        return ["changed":changedCount]
+    }
+
+    private func deliverAttentionNotification(_ data: Fields) throws -> Fields {
+        guard running, let token = data["delivery_id"] as? String, !token.isEmpty, token.count <= 160,
+              let text = data["text"] as? String, !text.isEmpty, text.count <= 700,
+              let label = data["label"] as? String, !label.isEmpty, label.count <= 12,
+              let jpeg = data["jpeg"] as? String, jpeg.hasPrefix("/9j/"), jpeg.count <= 800000,
+              let speak = data["speak"] as? Bool else { throw MeshError("关注通知参数无效") }
+        if data["monitor_terminal"] as? String == id && data["localReminder"] as? Bool != true { return ["accepted":false,"excluded":true] }
+        let key = "attention-delivery/" + token
+        if let old = try store.value(key) { return old.merging(["deduplicated":true]) { _,new in new } }
+        try store.put(key,["accepted":true,"status":"reserved","target":id,"notification":data,"seen":false,"at":now()],node:id)
+        notifyUI?(data.merging(["type":"attention_notification"]) { _,new in new })
+        var receipt: Fields = ["accepted":true,"status":"delivered","at":now(),"target":id]
+        if speak {
+            do { receipt.merge(try media.speak(text)) { _,new in new } }
+            catch { receipt["audio_error"] = error.localizedDescription }
+        }
+        receipt["notification"] = data; receipt["seen"] = (try store.value(key))?["seen"] as? Bool == true
+        try store.put(key,receipt,node:id)
+        return receipt
     }
 
     private func deliverReminder(_ data: Fields) throws -> Fields {

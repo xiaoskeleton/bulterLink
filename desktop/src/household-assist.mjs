@@ -1,3 +1,4 @@
+import {dispatchAttention} from './attention-delivery.mjs';
 import {digest} from './crypto.mjs';
 import assist from '../../app/src/main/assets/core/household-assist.js';
 
@@ -272,6 +273,29 @@ export class HouseholdAssist {
     return next;
   }
 
+  async locateAttention(row) {
+    if(this.recipient(row))return;
+    const source=row.source;
+    const cameras=[...new Set([source,...this.n.domain.terminals().filter(t=>t.online&&(t.resources?.camera||t.resources?.preview)).map(t=>t.id)])].slice(0,4);
+    for(const camera of cameras){
+      try{
+        const frame=await this.n.domain.preview({device:camera}),at=Date.parse(frame?.captured_at);
+        if(!jpeg(frame?.jpeg)||Math.abs(Date.now()-at)>5000)continue;
+        let refs=[];
+        const raw=await this.n.models.describe([{jpeg:frame.jpeg,time_ms:at}],
+          '只定位当前可接收提醒的清醒家人，婴幼儿或睡眠者不作为接收人。和档案参考图直接核验身份；无法确认返回{"people":[]}。只回JSON {"people":[{"member_ref":"P1","visible":true,"awake":true,"can_receive":true,"confidence":0.99}]}。旧参考图不是现场。',
+          {attentionId:row.attention_id,referenceCamera:camera,maxTokens:180,onMedia:media=>{refs=media.member_reference_ids||[]}});
+        const data=JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/g,''));
+        for(const person of data.people||[]){
+          const match=/^P([1-9][0-9]*)$/.exec(person.member_ref||'');
+          const id=match?refs[Number(match[1])-1]:null;
+          if(id&&this.member(id)&&person.visible===true&&person.awake===true&&person.can_receive===true&&person.confidence>=.97&&person.confidence<=1)this.seen(id,camera,at);
+        }
+        if(this.recipient(row))return;
+      }catch(error){this.n.log('attention_recipient',error.message)}
+    }
+  }
+
   async tick() {
     if (this.ticking || !this.n.running || this.coordinator() !== this.n.id) return;
     this.ticking = true;
@@ -286,7 +310,8 @@ export class HouseholdAssist {
       }
       const due = active.filter(row => row.status === 'watching' && row.due_at <= now && row.expires_at > now)
         .sort((a,b) => Number(b.horizon==='urgent') - Number(a.horizon==='urgent') || a.due_at - b.due_at);
-      for (let row of due.filter(row=>this.recipient(row)).slice(0, 3)) {
+      for(const row of due.filter(row=>row.attention_id).slice(0,3))try{await dispatchAttention(this.n,row)}catch(error){this.n.log('attention_delivery',error.message)}
+      for (let row of due.filter(row=>!row.attention_id&&this.recipient(row)).slice(0, 3)) {
         if (!assist.canNotify(row, now)) {
           if ((this.nextCheck.get(row.id) || 0) > now) continue;
           this.nextCheck.set(row.id, now + (row.horizon==='urgent' ? minute : 60 * minute));
@@ -304,6 +329,7 @@ export class HouseholdAssist {
   }
 
   recipient(row) {
+    if(row.attention_id){const task=this.n.store.value('config/attention/'+row.attention_id),state=this.n.store.value('runtime/attention/'+row.attention_id);if(!task||task.enabled===false||task.expiresAt<=Date.now()||task.expiresAt!==row.attention_expires_at||task.text!==row.attention_text||state?.label!==row.attention_label||state?.status!=='watching'||Date.now()-state.checked_at>120000)return null;}
     const resolver = this.n.scheduled.targetResolver;
     const speakers = resolver.speakers().filter(t=>!t.resources?.voice_presence?.speaking && !t.resources?.voice_presence?.processing);
     const candidates = row.member_id ? [[row.member_id,this.presence.get(row.member_id)]] : [...this.presence.entries()];
@@ -320,7 +346,7 @@ export class HouseholdAssist {
     const recipient = this.recipient(row);
     if (!recipient) return;
     const key = taskPrefix + row.id;
-    const message = recipient.name + '，' + (row.origin==='speech' ? '提醒你，之前提到：'+row.note :
+    const message = recipient.name + '，' + (row.attention_id ? row.note : row.origin==='speech' ? '提醒你，之前提到：'+row.note :
       '刚又看到'+row.name+'的情况：'+row.concern+'。请确认一下。');
     const deliveryId = 'assist:' + row.id + ':' + row.first_at;
     const attemptId = deliveryId + ':' + recipient.at;

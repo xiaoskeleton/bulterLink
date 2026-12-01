@@ -12,7 +12,7 @@ const call=(name,args={})=>({id:name,type:'function',function:{name,arguments:JS
 const ctx=()=>({mode:'task',session:'test-session',turn:'test-turn',text:'测试',receipts:[],input:'test'});
 function agentWith(messages){
  const requests=[],effects=[];
- const node={project,root:path.join(project,'test-results'),running:true,id:'test',assistantName:()=> '小云',record(){},
+ const node={private:{},project,root:path.join(project,'test-results'),running:true,id:'test',assistantName:()=> '小云',record(){},
   models:{run:async(_kind,b)=>{requests.push(b);return {choices:[{message:messages.shift()}]}}},
   store:{value:(_,d)=>d}};
  const agent=new Agent(node);

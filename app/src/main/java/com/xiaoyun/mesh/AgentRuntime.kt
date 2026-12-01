@@ -239,7 +239,7 @@ class AgentRuntime(val node:MeshNode){
   if(node.taskMedia.play(args,conversation,inputDevice))lastSpeechKind="answer"
   else visualPresented=true
   JSONObject().put("presented",true).put("media_id",args.getString("media_id"))
- };"read_observation_frame"->node.route("frame.describe",args);"review_audio"->node.route("audio.review",args);"read_camera"->node.route("camera.describe",JSONObject(args.toString()).apply{if(optString("camera").isBlank()&&inputDevice!=node.id)put("camera",inputDevice);put("_previewForTask",mode=="task")});"adjust_video_analysis"->node.route("attention",args);"stop_video_attention"->node.route("attention.stop",args);"wiki_check"->node.route("wiki.check",args);"wiki_maintain"->{
+ };"read_observation_frame"->node.route("frame.describe",args);"review_audio"->node.route("audio.review",args);"read_camera"->node.route("camera.describe",JSONObject(args.toString()).apply{if(optString("camera").isBlank()&&inputDevice!=node.id)put("camera",inputDevice);put("_previewForTask",mode=="task")});"adjust_video_analysis"->node.route("attention",JSONObject(args.toString()).put("_creator_member_id",ConversationPeople.id(speaker)).put("_creator_device",inputDevice));"stop_video_attention"->node.route("attention.stop",args);"wiki_check"->node.route("wiki.check",args);"wiki_maintain"->{
  require(wikiStaged!=null&&archiveBatch!=null){"仅归档可以暂存 Wiki"}
  val argv=args.getJSONArray("argv")
  require(wikiStaged.size<8||wikiStaged.containsKey(argv.optString(1))){"单批最多维护八份 Wiki 页面"}
@@ -266,7 +266,7 @@ class AgentRuntime(val node:MeshNode){
   val previous=node.agentGateway.current.get()
   node.agentGateway.current.remove()
   val call=try{runCatching{
-   node.route("model",JSONObject().put("_stage","task").put("request",JSONObject().put("messages",classifier)
+   node.route("model",JSONObject().apply{speaker?.optString("attention_id")?.takeIf{it.isNotBlank()}?.let{put("_attention_id",it)}}.put("_stage","task").put("request",JSONObject().put("messages",classifier)
     .put("tool_choice","none").put("temperature",0).put("max_tokens",80)))
   }.getOrNull()}finally{if(previous!=null)node.agentGateway.current.set(previous)}
   val message=call?.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
@@ -287,6 +287,7 @@ class AgentRuntime(val node:MeshNode){
  for(step in 0 until stepLimit){val submitting=mode=="archive"&&step>=submitAt;if(submitting&&step==submitAt)messages.put(JSONObject().put("role","system").put("content",if(archiveBatch?.has("object_job")==true)"即将结束本批。提交 finish_archive.object_organization。" else if(archiveBatch?.has("object_review")==true)"用 finish_archive 提交 object_merges、object_corrections，或 no_changes=true。" else if(archiveBatch!=null)"即将结束本批。用 finish_archive 提交有依据的 records 或 relationships。空批次用 no_changes=true。" else "即将结束本批。停止扩展阅读，调用 finish_archive 提交数据库结果或确认无变化。"));require(node.running){"管家已停止"};val activeTools=JSONArray();val gatewayTools=JSONArray()
  for(t in 0 until tools.length()){
   val name=tools.getJSONObject(t).getJSONObject("function").getString("name")
+  if(speaker?.optBoolean("attention_review")==true&&name !in setOf("read_camera","read_observation_frame","review_audio","read_life_events","query_household_events","read_device_state","read_indoor_air"))continue
   if(objectReview&&name !in reviewTools)continue
   if(name=="wiki_check"&&(mode !in listOf("archive","task")||wikiIndex==null&&mode!="archive"))continue
   if(name=="wiki_maintain"&&(mode!="archive"||archiveBatch==null||!node.wikiGit.enabled()))continue
@@ -317,7 +318,7 @@ class AgentRuntime(val node:MeshNode){
   if(name=="delegate")gatewayDelegated=true
   executeTool(gatewayTools,name,args,id)
  })
- val result=try{node.route("model",JSONObject().put("_stage",if(mode=="wiki_merge")"wiki_merge"else if(mode=="archive")"archive"else if(mode=="incident")"task"else mode).apply{if(mode=="wiki_merge")put("_route_stage","compression");if(archiveEscalated)put("_route_stage","task")}.put("request",request).apply{val voiceStage=if(decisionOnly)requestedMode else mode;if(voiceAudio!=null&&!voiceEvidenceUsed&&voiceEvidenceStage!=voiceStage){put("_voice_audio",voiceAudio);voiceEvidenceStage=voiceStage}})}finally{if(previousGateway==null)node.agentGateway.current.remove()else node.agentGateway.current.set(previousGateway)}
+ val result=try{node.route("model",JSONObject().apply{speaker?.optString("attention_id")?.takeIf{it.isNotBlank()}?.let{put("_attention_id",it)}}.put("_stage",if(mode=="wiki_merge")"wiki_merge"else if(mode=="archive")"archive"else if(mode=="incident")"task"else mode).apply{if(mode=="wiki_merge")put("_route_stage","compression");if(archiveEscalated)put("_route_stage","task")}.put("request",request).apply{val voiceStage=if(decisionOnly)requestedMode else mode;if(voiceAudio!=null&&!voiceEvidenceUsed&&voiceEvidenceStage!=voiceStage){put("_voice_audio",voiceAudio);voiceEvidenceStage=voiceStage}})}finally{if(previousGateway==null)node.agentGateway.current.remove()else node.agentGateway.current.set(previousGateway)}
  if(result.optString("_voice_evidence").isNotBlank())voiceEvidenceUsed=true
  terminalResult?.let{return@synchronized it}
  if(gatewayDelegated){gatewayDelegated=false;continue}

@@ -78,7 +78,7 @@ test('startup keeps the installed legacy pointer and prunes older package direct
 
 test('confirmed people and pet names replace description labels in video summaries',()=>{
  const source=readFileSync(resolve(project,'app/src/main/assets/monitoring-ui.js'),'utf8');
- const context={};vm.createContext(context);vm.runInContext(source,context);
+ const context={setInterval:()=>0,document:{addEventListener(){}}};vm.createContext(context);vm.runInContext(source,context);
  const state={data:{'people/a/profile':{name:'林远'},'people/b/profile':{name:'豆豆',kind:'pet'},'people/c/profile':{name:'陌生宠物 1',status:'observed'}}};
  const row={kind:'video_observation',analysis:{sightings:[{kind:'person',member_id:'a'},{kind:'pet',member_id:'b'}]},media:{member_reference_ids:['a','b','c']}};
  const title=text=>context.monitorObservationTitle(state,row,text);
