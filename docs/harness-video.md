@@ -1,4 +1,6 @@
-# 全屋视频 Harness 改造
+# 全屋视频快筛与 Agent 送审
+
+[视频理解](video-understanding.md) · [功能指南](feature-guide/cameras-and-monitoring.md) · [架构](architecture.md)
 
 ## 批次与证据
 
@@ -18,11 +20,20 @@
 - 批次完成后移出已用图片和长工具回执，保存证据引用。完整保留上一批已提交结果。较早历史按事件压缩，未结束事件、复查、待核身份和归档进度可从数据库重新装载。
 - 归档每天 03:00 由主设备执行，使用独立长期会话。从上次成功游标读取增量，必要时复查历史，更新详细档案、合并重复资料、总结规律和建立关系。独立记录处理进度。
 
-桌面内置运行路径为 `desktop/vendor/deepseek-harness`，在发布包制作时可用
-`npm install --prefix desktop/vendor/deepseek-harness --no-audit --no-fund @deepseek-ai/dsh@0.2.2-rc.5`
-安装。运行时通过本机 ACP 和带鉴权的 MCP 与 ButlerLink 对接。桌面私有配置的
-`harnessActive` 启用任务和归档会话，`harnessVideo` 启用全屋画面批次。`harnessModel`
-省略时使用 `deepseek-flash`。供应商密钥仍由本机独立配置提供。
+## 从源码启用
+
+1. 先启动一台 Windows 或 macOS 终端，完成家庭设置。在信息流中配置可接收图片的视觉模型，并为桌面协调端配置可用的 Harness 模型凭据。
+2. 在仓库根目录安装 Harness 运行时。运行时通过本机 ACP 和受授权的 MCP 工具与 ButlerLink 对接。
+
+   ```sh
+   npm install --prefix desktop/vendor/deepseek-harness --no-audit --no-fund @deepseek-ai/dsh@0.2.2-rc.5
+   ```
+
+3. 准备桌面媒体依赖。快筛拼图使用桌面 Python 环境中的 Pillow，关键帧预览及按需取图需要 FFmpeg。可在 macOS 建立 `desktop/.venv` 并安装 Pillow。在 Windows 可用相同的虚拟环境路径，由 PowerShell 下的 `desktop\.venv\Scripts\python.exe` 安装。参见 [桌面开发环境](../README.en.md#development)。
+4. 在协调端的运行数据目录编辑已有的 `private.json`，把 `harnessActive` 和 `harnessVideo` 都设为 `true`，然后重启。供应商凭据保存在本地。启动脚本和 `--data` 参数决定运行数据目录。
+5. 打开一个机位的采集和视频理解，在镜头前做一次清楚的动作。到 **监控 → 视频理解** 查事件变化，到用量或错误日志检查模型是否正常运行。
+
+Android 和 iPhone 可作为采集端加入家庭，把全屋视频候选提交给支持该功能的桌面协调端。iPhone 采集期间需保持 App 在前台。
 
 ## 按需取帧
 
@@ -34,4 +45,4 @@
 
 ## 验收
 
-验证多个机位共用 15 帧阈值、重复出入可查、预览与原图坐标一致、用户插话后未提交批次可恢复、重复回执无副作用、主设备换主后能续跑、03:00 归档不会重复执行。Windows 和 macOS 运行内核，Android 和 iPhone 可采集、供图、调用并同步结果。旧节点保持协议兼容。
+分别测试一次普通变化、连续变化和一批超过随请求附图上限的关键帧。核对快筛结果、积压批次的接续、分页读取的拍摄顺序，以及事件引用的帧号与原图坐标。交互打断后，检查未提交的证据是否回到待送队列。换用 Android 和 iPhone 机位时，再核对候选和事件同步。[视频快筛回归测试](../desktop/tests/video-event-check.test.mjs)

@@ -2,14 +2,35 @@
 
 [简体中文](README.md) · [Feature guide (Chinese)](docs/feature-guide/index.md) · [Architecture](docs/architecture.md) · [Issues](https://github.com/xiaoskeleton/bulterLink/issues)
 
-An AI home butler that automatically links your devices so they can work together.
+ButlerLink is a self-hosted, open-source AI home assistant for spare phones, computers, and cameras. Android, iPhone, Windows, and macOS terminals can join one household to share live previews, event records, and object sightings. You can ask where something was last seen or set a short-term watch on a camera. Xiaomi Home and Home Assistant are optional integrations.
 
-ButlerLink connects household terminals across Android, iPhone, Windows, and macOS. It combines smart-home controls, voice interaction, video understanding, and household memory across devices.
+## How household video works
 
-- Trusted household devices discover each other on the local network and synchronize configuration, events, and household profiles.
-- The shared control interface can manage devices connected through Xiaomi Home and Home Assistant.
-- Model routing supports local, peer-hosted, and cloud models. The [Agent gateway](docs/agent-gateway-v1.md) documents how to connect an external agent.
-- Video processing uses local change detection before model analysis. Original recordings stay on the recorder and can be read on demand.
+1. **Detect motion locally.** With the household video agent enabled, the camera collects about three seconds of frames after detecting a change. The shared core selects three high-change frames and the final frame.
+2. **Screen for event changes.** A desktop coordinator compresses the frames into a 2×2 montage and adds the previous screening window's final frame when available. A lightweight image model returns `0` or `1`. Visible event starts, ends, and meaningful changes qualify for review.
+3. **Review queued evidence.** Screening continues while the agent works. When it finishes, the coordinator combines queued windows. If the batch exceeds the inline image limit, the agent reads saved keyframes in chronological pages and links event updates to the camera, timestamp, and evidence.
+
+Short-term attention uses a separate plan. Select a camera and describe what to watch for. ButlerLink proposes the review interval, visual criteria, and actions, which you can edit in Advanced Settings. The monitoring screen shows progress and model usage. [Household video setup](docs/harness-video.md#从源码启用) · [Short-term attention](docs/short-term-attention.md)
+
+## Household memory
+
+Events link back to observations and source cameras. Member, pet, and object profiles show related events, including where and when an object was last seen. Household and entity wikis supplement the structured records with concise, editable notes. [Household memory guide](docs/feature-guide/household-memory.md)
+
+## Get started
+
+```sh
+git clone https://github.com/xiaoskeleton/bulterLink.git
+cd bulterLink
+```
+
+| Platform | Start here |
+| --- | --- |
+| Windows | Install Node.js 24+ and run `.\desktop\start.ps1` in PowerShell. |
+| macOS | Install Node.js 24+ and run `./desktop/start-mac.sh`. |
+| Android | Check Releases for an APK or build from source with the dependencies listed below. |
+| iPhone | Open `apple/ButlerMesh.xcodeproj` in Xcode and run the ButlerMesh scheme on a signed development device. |
+
+Open the desktop console at `http://127.0.0.1:18900/` if the launcher does not open it. Create a household, configure a model route, and enable one camera. To add a device, connect it to the same LAN, choose to join the household, and approve the request on an existing terminal. [GitHub Releases](https://github.com/xiaoskeleton/bulterLink/releases) · [Full setup guide](README.md#安装)
 
 ## Interface language
 
@@ -20,8 +41,10 @@ Open **System → Settings → Interface language** to switch between English an
 | Path | Contents |
 | --- | --- |
 | `app/src/main/java` | Android app and native mesh node |
+| `app/src/main/assets/core` | Shared mesh, media, and application rules |
 | `app/src/main/assets` | Shared control interface, agent prompts, and tool schemas |
-| `desktop/src` | Windows desktop node and web server |
+| `apple` | Native iPhone app and platform adapters |
+| `desktop/src` | Windows and macOS nodes, household video coordination, and the web server |
 | `desktop/web` | Desktop browser integration |
 | `desktop/tests` | Desktop regression tests |
 
@@ -35,7 +58,7 @@ The desktop node uses Node.js 24+ and SQLite. Run `npm --prefix desktop test` fr
 
 The Android build uses JDK 17, Gradle 8.9, and Android SDK 34. Configure the SDK locally and supply the AAR and JAR dependencies named in `app/build.gradle`. Native model libraries, model weights, and release signing configuration are provisioned separately. `build.ps1` uses the original Windows development environment paths. Use your own toolchain paths or invoke Gradle directly from a configured environment.
 
-Keep household data, installation credentials, signing material, and runtime databases outside version control. Use a fresh household and separate credentials for development.
+Keep household data, credentials, signing material, and runtime databases outside version control. Use an isolated household and test credentials for development. [Contribution guide](CONTRIBUTING.md)
 
 ## Optional local speech models
 
